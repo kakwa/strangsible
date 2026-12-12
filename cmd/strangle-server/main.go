@@ -343,6 +343,19 @@ func run(cmd *cobra.Command, args []string) error {
 		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
 	rotationDone := housekeeping.Start(ctx,
 		housekeeping.NewRotation(st, dbLG.Desugar()))
+	// Git-backed projects with a git.sync_interval pull their repository on
+	// that interval; a changed checkout refreshes the database rows and the
+	// applier's project view so playbooks match the fresh checkout.
+	gitSyncDone := housekeeping.NewGitSync(projectMgr,
+		func(rctx context.Context) error {
+			dctx, cancel := context.WithTimeout(rctx, 15*time.Second)
+			defer cancel()
+			if err := d.SyncProjects(dctx, projectMgr.Projects()); err != nil {
+				return err
+			}
+			apr.UpdateProjects(projectMgr.Projects())
+			return nil
+		}, dbLG.Desugar()).Start(ctx)
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -362,10 +375,10 @@ func run(cmd *cobra.Command, args []string) error {
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		apiLG.Errorw("server failed", "error", err)
-		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, mgr, st, jobQueue, lg)
+		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, mgr, st, jobQueue, lg)
 		return err
 	}
-	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, mgr, st, jobQueue, lg)
+	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangle stopped")
 	return nil
 }
@@ -603,16 +616,18 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	return jobworker.Serve(ctx, socketPath, srv, workerBase, 10*time.Second)
 }
 
-// shutdown stops the scheduler, drains the job queue (waiting for in-flight
-// playbook runs to finish and be recorded), then terminates the workers and
-// closes the store in that order: in-progress runs may still be writing to
-// the store while they finish, and they run inside the worker processes.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
+// shutdown stops the scheduler and the background passes (including the
+// periodic git pulls), drains the job queue (waiting for in-flight playbook
+// runs to finish and be recorded), then terminates the workers and closes
+// the store in that order: in-progress runs may still be writing to the
+// store while they finish, and they run inside the worker processes.
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone, gitSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone
 	<-cleanupDone
 	<-rotationDone
+	<-gitSyncDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))
 	cancel()

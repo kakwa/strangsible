@@ -86,6 +86,22 @@ projects:
       # token: <token>   # optional, for private HTTPS repos
 ```
 
+### Pull periodically (optional)
+
+By default a git-backed project syncs at startup and through the hook
+endpoint. Set `git.sync_interval` to pull the repository on an interval as
+well; a changed checkout refreshes the project's playbooks without a restart:
+
+```yaml
+projects:
+  - name: site
+    path: ./checkouts/site
+    git:
+      url: https://git.example.com/infra/site.git
+      branch: main
+      sync_interval: 15m
+```
+
 ### Authenticate over SSH
 
 For an SSH repository, set `git.ssh_key` to the name of a key in the project's

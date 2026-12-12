@@ -1377,3 +1377,50 @@ var _ = Describe("TestLoadCertificateValidation", func() {
 		})
 	}
 })
+
+var _ = Describe("TestLoadGitSyncInterval", func() {
+	It("parses a positive sync_interval", func() {
+		projectYAML := `
+projects:
+  - name: one
+    path: __TARGET__
+    git:
+      url: https://example.com/one.git
+      branch: main
+      sync_interval: 15m
+`
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectYAML, "")
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("one")
+		Expect(ok).To(BeTrue())
+		Expect(project.Git.SyncInterval).To(Equal(15 * time.Minute))
+	})
+
+	It("leaves sync_interval unset when the git block omits it", func() {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectGit, "")
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("one")
+		Expect(ok).To(BeTrue())
+		Expect(project.Git.SyncInterval).To(BeZero())
+	})
+
+	It("rejects a negative sync_interval", func() {
+		projectYAML := `
+projects:
+  - name: one
+    path: __TARGET__
+    git:
+      url: https://example.com/one.git
+      sync_interval: -5m
+`
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectYAML, "")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("sync_interval"))
+	})
+})

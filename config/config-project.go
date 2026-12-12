@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kakwa/strangle/auth"
 	"golang.org/x/crypto/ssh"
@@ -142,6 +143,11 @@ type GitConfig struct {
 	// stored as approved records at startup, like ssh_keys. Well-known keys
 	// for GitHub, GitLab and Codeberg are listed in the docs.
 	HostKeys []GitHostKeySpec `yaml:"host_keys,omitempty"`
+	// SyncInterval is how often the server pulls the repository in the
+	// background: with a positive value the checkout is re-synced to the
+	// tracked ref on that interval, in addition to the startup sync and the
+	// hook endpoint. Unset or zero keeps git sync to startup and hooks only.
+	SyncInterval time.Duration `yaml:"sync_interval,omitempty"`
 }
 
 // GitHostKeySpec is one host key of a project's git server, declared trusted
@@ -292,6 +298,9 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 // an upstream repository configured.
 func validateGit(label string, spec *ProjectSpec, dir string) error {
 	git := &spec.Git
+	if git.SyncInterval < 0 {
+		return fmt.Errorf("%s: git: sync_interval must not be negative", label)
+	}
 	policy := git.HostKeyPolicy
 	if policy == "" {
 		policy = PolicyAPI

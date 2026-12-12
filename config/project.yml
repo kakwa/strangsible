@@ -9,7 +9,8 @@
 #
 # A project may carry a `git` upstream: strangle clones the repository into
 # `path` and pins it to the tracked ref (branch, tag or commit) on startup
-# and on every sync. POST /api/v1/projects/{project}/hook
+# and on every sync; `git.sync_interval` additionally pulls on that
+# interval. POST /api/v1/projects/{project}/hook
 # re-syncs one project (and, with a `branch` field, switches the tracked
 # branch). In a project's strangle.yml the `working_dir`, `playbook`,
 # `inventory` and `schedule` fields may use Go templates with the variables
@@ -56,3 +57,4 @@ projects:
     #   url: https://github.com/kakwa/home.tf.git
     #   branch: main            # or `ref:` for a tag or commit
     #   token: <ghp_...>        # optional, embedded in https URLs
+    #   sync_interval: 15m      # optional: also pull on this interval
