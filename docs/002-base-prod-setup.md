@@ -57,6 +57,8 @@ CREATE DATABASE
 postgres=#
 ```
 
+## Create Base Server Configuration
+
 ```
 listen_addr: ":8080"
 
@@ -88,21 +90,6 @@ auth:
 sandbox:
   enabled: true
 ```
-
-```
-ssh-keygen -f /etc/strangle/ssh/backup.key
-ssh-keygen -f /etc/strangle/ssh/netbsd.key
-ssh-keygen -f /etc/strangle/ssh/homelab.key
-ssh-keygen -f /etc/strangle/ssh/mediacenter.key
-chown strangle:strangle /etc/strangle/ssh/*
-```
-
-go to:
-
-- https://github.com/kakwa/ansble-borg/settings/keys
-- https://github.com/kakwa/ansble-netbsd/settings/keys
-- https://github.com/kakwa/ansible-mediacenter/settings/keys
-- https://github.com/kakwa/home.tf/settings/keys
 
 ```
 projects:
@@ -166,12 +153,37 @@ projects:
 
 ```
 mkdir -p /etc/strangle/ssh/
-touch /etc/strangle/ssh/deploy.key
-chmod 640 /etc/strangle/ssh/deploy.key
-chown root:strangle /etc/strangle/ssh/deploy.key
-
-vim /etc/strangle/ssh/deploy.key
+ssh-keygen -f /etc/strangle/ssh/backup.key
+ssh-keygen -f /etc/strangle/ssh/netbsd.key
+ssh-keygen -f /etc/strangle/ssh/homelab.key
+ssh-keygen -f /etc/strangle/ssh/mediacenter.key
 ```
+
+go register the pub keys on github:
+
+- link: https://github.com/kakwa/ansble-borg/settings/keys
+
+```
+cat /etc/strangle/ssh/backup.key.pub
+```
+
+- https://github.com/kakwa/ansble-netbsd/settings/keys
+  TODO
+- https://github.com/kakwa/ansible-mediacenter/settings/keys
+  TODO
+- https://github.com/kakwa/home.tf/settings/keys
+  TODO
+
+Setup permissisions:
+
+```
+chown root:strangle /etc/strangle/ssh/*
+chmod 440 /etc/strangle/ssh/*
+chmod 640 server.yml /etc/strangle/server.yml /etc/strangle/project.yml
+chown root:kakwa server.yml /etc/strangle/server.yml /etc/strangle/project.yml
+```
+
+Create an admin user
 
 ```
 strangle-server user add admin --role admin -s server.yml
