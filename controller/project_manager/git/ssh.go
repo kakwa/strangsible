@@ -12,6 +12,21 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
+// defaultHostKeyAlgorithms is the host key algorithm preference list used for
+// git server connections: ed25519 first (the key type operators pin from
+// provider documentation, e.g. GitHub's published fingerprints), then the
+// ECDSA and RSA variants for servers that do not offer ed25519. The list must
+// be set explicitly: go-git's SSH transport loads a known_hosts database
+// whenever HostKeyAlgorithms is empty — even when a HostKeyCallback is set —
+// to derive per-host algorithms, and strangle manages host keys through its
+// own store and never reads known_hosts files.
+var defaultHostKeyAlgorithms = []string{
+	gossh.KeyAlgoED25519,
+	gossh.KeyAlgoECDSA256,
+	gossh.KeyAlgoRSASHA256,
+	gossh.KeyAlgoRSA,
+}
+
 // KeyStore is the part of the database store SSH git authentication needs:
 // the project's client key pool and its host key decisions. *store.DB (and
 // therefore the full store.Store interface) implements it; the narrow type
@@ -118,8 +133,9 @@ func (a *SSHAuth) ClientConfig(ctx context.Context, req *transport.Request) (*go
 	}
 
 	return &gossh.ClientConfig{
-		User:            user,
-		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer)},
-		HostKeyCallback: hostKeys.Callback(),
+		User:              user,
+		Auth:              []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		HostKeyCallback:   hostKeys.Callback(),
+		HostKeyAlgorithms: defaultHostKeyAlgorithms,
 	}, nil
 }

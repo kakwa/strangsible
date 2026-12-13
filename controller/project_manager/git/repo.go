@@ -45,13 +45,12 @@ func New(u, ref, dir, token string, logger *zap.Logger) *Repo {
 	return &Repo{url: u, ref: ref, dir: dir, token: token, logger: logging.Sugar(logger)}
 }
 
-// NewSSH returns a Repo that authenticates over SSH: auth produces the
-// client configuration (client key and host key verification) for every
-// connection, so no credential is embedded in the URL and no key material is
-// written to disk.
-func NewSSH(u, ref, dir string, auth gitclient.SSHAuth, logger *zap.Logger) *Repo {
-	return &Repo{url: u, ref: ref, dir: dir, sshAuth: auth, logger: logging.Sugar(logger)}
-}
+// SetSSHAuth attaches the SSH authentication used for every ssh:// request:
+// the superproject when it is an SSH remote, and any submodule that uses one.
+// Attaching it to an https superproject as well lets its ssh:// submodules
+// authenticate with the project's stored keys instead of falling back to the
+// SSH agent.
+func (r *Repo) SetSSHAuth(auth gitclient.SSHAuth) { r.sshAuth = auth }
 
 // URL is the remote repository URL, without credentials.
 func (r *Repo) URL() string { return r.url }
@@ -132,11 +131,13 @@ func (r *Repo) Status(_ context.Context) (branch, rev string, err error) {
 	return branch, rev, nil
 }
 
-// openOrClone opens the checkout if it exists, cloning it otherwise. For an
-// existing checkout it also returns the current HEAD revision, if any.
+// openOrClone opens the checkout if it exists, cloning it otherwise. A
+// directory that exists but holds no checkout is adopted instead (see
+// cloneOrAdopt). For an existing checkout it also returns the current HEAD
+// revision, if any.
 func (r *Repo) openOrClone(ctx context.Context) (*git.Repository, string, bool, error) {
 	if !r.IsCloned() {
-		repo, err := r.clone(ctx)
+		repo, err := r.cloneOrAdopt(ctx)
 		if err != nil {
 			return nil, "", false, err
 		}
@@ -151,6 +152,34 @@ func (r *Repo) openOrClone(ctx context.Context) (*git.Repository, string, bool, 
 		oldRev, hadOld = rev, true
 	}
 	return repo, oldRev, hadOld, nil
+}
+
+// cloneOrAdopt clones the remote into r.dir when the directory is missing or
+// empty, or adopts it in place when it already holds files: git init plus the
+// origin remote, leaving the fetch and the checkout to the sync flow. The
+// adoption discards drift in tracked paths exactly like every later sync's
+// force checkout, and keeps untracked files, so a directory left behind by an
+// earlier life (a converted non-git project, a partially failed clone)
+// recovers instead of failing every sync with "destination path already
+// exists and is not empty".
+func (r *Repo) cloneOrAdopt(ctx context.Context) (*git.Repository, error) {
+	if entries, err := os.ReadDir(r.dir); err == nil && len(entries) > 0 {
+		repo, err := git.PlainInit(r.dir, false)
+		if err != nil {
+			return nil, r.redactError(fmt.Errorf("git init: %w", err))
+		}
+		if _, err := repo.CreateRemote(&config.RemoteConfig{
+			Name: remoteName,
+			URLs: []string{r.url},
+		}); err != nil {
+			_ = repo.Close() //nolint:errcheck // best-effort cleanup of the repository handle
+			return nil, r.redactError(fmt.Errorf("register remote %q: %w", remoteName, err))
+		}
+		r.logger.Warnw("project directory was not empty; adopting it as the checkout",
+			"url", r.url, "dir", r.dir)
+		return repo, nil
+	}
+	return r.clone(ctx)
 }
 
 // clone clones the remote into r.dir. The directory must not exist or be
@@ -376,19 +405,22 @@ func headRev(repo *git.Repository) (string, error) {
 	return head.Hash().String(), nil
 }
 
-// clientOptions returns the go-git client options for the remote's transport.
-// SSH remotes authenticate with the stored-key configuration built by SSHAuth;
-// https remotes send the token as HTTP basic-auth credentials.
+// clientOptions returns the go-git client options for the remote's transports.
+// The SSH configuration authenticates every ssh:// request — the superproject
+// when it is an SSH remote and any submodule that uses one, so an https
+// superproject with ssh:// submodules still authenticates them with the
+// project's stored keys instead of falling back to the SSH agent; the token,
+// when set on an https remote, is sent as HTTP basic-auth credentials.
 func (r *Repo) clientOptions() []gitclient.Option {
+	var opts []gitclient.Option
 	if r.sshAuth != nil {
-		return []gitclient.Option{gitclient.WithSSHAuth(r.sshAuth)}
+		opts = append(opts, gitclient.WithSSHAuth(r.sshAuth))
 	}
-	if r.token == "" || !strings.HasPrefix(r.url, "https://") {
-		return nil
+	if r.token != "" && strings.HasPrefix(r.url, "https://") {
+		opts = append(opts,
+			gitclient.WithHTTPAuth(&githttp.BasicAuth{Username: r.token, Password: ""}))
 	}
-	return []gitclient.Option{
-		gitclient.WithHTTPAuth(&githttp.BasicAuth{Username: r.token, Password: ""}),
-	}
+	return opts
 }
 
 // redactError removes the credential from an error message before it reaches

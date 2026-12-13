@@ -170,6 +170,9 @@ var _ = Describe("SSHAuth", func() {
 		Expect(cc.User).To(Equal("git"))
 		Expect(cc.Auth).To(HaveLen(1))
 		Expect(cc.HostKeyCallback).ToNot(BeNil())
+		// go-git's SSH transport loads a known_hosts database whenever
+		// HostKeyAlgorithms is empty, so the list must always be set.
+		Expect(cc.HostKeyAlgorithms).ToNot(BeEmpty())
 	})
 
 	It("uses the user from the URL when present", func() {

@@ -20,6 +20,10 @@ type Config struct {
 	// Projects are the Ansible projects to apply, each resolved from a
 	// project.yml entry and its directory's strangle.yml.
 	Projects []ProjectConfig
+	// Warnings holds non-fatal configuration problems found while loading.
+	// They do not stop startup; the callers log them so operators can fix
+	// the configuration.
+	Warnings []string
 }
 
 // Project returns the project with the given name.
@@ -300,8 +304,9 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 
 // validateGit checks one project's git block and resolves its file paths
 // against the project file's directory. It is only called for projects with
-// an upstream repository configured.
-func validateGit(label string, spec *ProjectSpec, dir string) error {
+// an upstream repository configured. Non-fatal problems are appended to
+// warnings.
+func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string) error {
 	git := &spec.Git
 	if git.SyncInterval < 0 {
 		return fmt.Errorf("%s: git: sync_interval must not be negative", label)
@@ -340,7 +345,10 @@ func validateGit(label string, spec *ProjectSpec, dir string) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("%s: git: ssh_key %q is not one of the project's ssh_keys", label, git.SSHKey)
+			// The key may exist only in the database (added via the API or
+			// imported); syncs resolve the key by name from the DB, so this
+			// is a warning rather than a fatal error.
+			*warnings = append(*warnings, fmt.Sprintf("%s: git: ssh_key %q is not one of the project's ssh_keys; it may still resolve from the database", label, git.SSHKey))
 		}
 	}
 	seen := map[string]struct{}{}
@@ -381,6 +389,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 	// the projects it lists.
 	projectDir := filepath.Dir(projectPath)
 	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
+	var warnings []string
 	for i := range project.Projects {
 		spec := &project.Projects[i]
 		label := fmt.Sprintf("project: project %q", spec.Name)
@@ -408,7 +417,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 		}
 		spec.SSHKeys = keys
 		if spec.Git.IsSet() {
-			if err := validateGit(label, spec, projectDir); err != nil {
+			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
 			}
 		}
@@ -439,5 +448,6 @@ func Load(serverPath, projectPath string) (Config, error) {
 	if err := cfg.Server.validate(); err != nil {
 		return Config{}, err
 	}
+	cfg.Warnings = warnings
 	return cfg, nil
 }

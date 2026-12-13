@@ -16,6 +16,7 @@ const (
 	ComponentDB            = "db"
 	ComponentWorker        = "worker"
 	ComponentWorkerManager = "worker-manager"
+	ComponentConfig        = "config"
 )
 
 // Sugar converts a zap logger into a sugared logger. A nil logger yields a

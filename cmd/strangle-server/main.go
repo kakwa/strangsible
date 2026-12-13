@@ -112,6 +112,8 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = lg.Sync() }()
 
+	logConfigWarnings(logging.WithComponent(lg, logging.ComponentConfig), conf.Warnings)
+
 	// Set river (job scheduler) log level
 	riverLG, err := logging.New(conf.Server.RiverLogs.Level)
 	if err != nil {
@@ -496,6 +498,8 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = lg.Sync() }()
 
+	logConfigWarnings(logging.WithComponent(lg, logging.ComponentConfig), conf.Warnings)
+
 	// The worker's GORM statements (SSH key lookups on every dial) log at the
 	// configured database_logs level.
 	dbQueryLG, err := logging.New(conf.Server.DatabaseLogs.Level)
@@ -640,5 +644,13 @@ func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotatio
 func warnOn(lg *zap.SugaredLogger, what string, err error) {
 	if err != nil {
 		lg.Warnw(what, "error", err)
+	}
+}
+
+// logConfigWarnings logs each non-fatal configuration warning found while
+// loading. They do not stop startup; the operator fixes the configuration.
+func logConfigWarnings(lg *zap.SugaredLogger, warnings []string) {
+	for _, w := range warnings {
+		lg.Warnw("configuration warning", "warning", w)
 	}
 }

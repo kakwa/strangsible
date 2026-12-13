@@ -122,8 +122,10 @@ projects:
 ### Authenticate over SSH
 
 For an SSH repository, set `git.ssh_key` to the name of a key in the project's
-`ssh_keys` block; the key material is read from the database on every sync.
-Create the key pair as described in
+`ssh_keys` block; the key material is read from the database on every sync. A
+name that is not in `ssh_keys` is not fatal: it may resolve from the database
+(key added via the API or imported), and startup logs a warning instead of
+refusing to start. Create the key pair as described in
 [Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md):
 
 ```yaml

@@ -1455,3 +1455,55 @@ projects:
 		Expect(err.Error()).To(ContainSubstring("sync_interval"))
 	})
 })
+
+var _ = Describe("TestLoadGitSSHKeyWarning", func() {
+	// validPEM returns an unencrypted ed25519 private key in PEM form.
+	validPEM := func() string {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		block, err := ssh.MarshalPrivateKey(priv, "")
+		Expect(err).NotTo(HaveOccurred())
+		return string(pem.EncodeToMemory(block))
+	}
+
+	writeProject := func(sshKeyLine string) (string, string) {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", fmt.Sprintf(`
+projects:
+  - name: one
+    path: __TARGET__
+    ssh_keys:
+      - name: deploy
+        private_key_file: keys/deploy
+    git:
+      url: git@example.com:one.git
+      branch: main
+%s
+`, sshKeyLine), "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writeFile(filepath.Join(filepath.Dir(projectPath), "keys", "deploy"), validPEM())).To(Succeed())
+		return serverPath, projectPath
+	}
+
+	It("warns when git.ssh_key is not one of the project's ssh_keys", func() {
+		// The key may live only in the database (added via the API or
+		// imported), so this is a warning, not a fatal configuration error.
+		serverPath, projectPath := writeProject("      ssh_key: ops")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Warnings).To(ContainElement(ContainSubstring(`ssh_key "ops" is not one of the project's ssh_keys`)))
+	})
+
+	It("does not warn when git.ssh_key names a declared ssh key", func() {
+		serverPath, projectPath := writeProject("      ssh_key: deploy")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Warnings).To(BeEmpty())
+	})
+
+	It("does not warn when git.ssh_key is unset", func() {
+		serverPath, projectPath := writeProject("")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Warnings).To(BeEmpty())
+	})
+})

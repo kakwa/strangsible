@@ -8,6 +8,7 @@ title: 'Demo Base Production Setup'
 ## Setup kakwalab repository
 
 As Root
+
 ```
 # Get your OS version
 . /etc/os-release
@@ -53,7 +54,7 @@ postgres=# CREATE ROLE strangle LOGIN PASSWORD 'AAAAAAAAAAAAAAAAAA';
 CREATE ROLE
 postgres=# CREATE DATABASE strangle OWNER strangle;
 CREATE DATABASE
-postgres=# 
+postgres=#
 ```
 
 ```
@@ -89,22 +90,75 @@ sandbox:
 ```
 
 ```
+ssh-keygen -f /etc/strangle/ssh/backup.key
+ssh-keygen -f /etc/strangle/ssh/netbsd.key
+ssh-keygen -f /etc/strangle/ssh/homelab.key
+ssh-keygen -f /etc/strangle/ssh/mediacenter.key
+chown strangle:strangle /etc/strangle/ssh/*
+```
+
+go to:
+
+- https://github.com/kakwa/ansble-borg/settings/keys
+- https://github.com/kakwa/ansble-netbsd/settings/keys
+- https://github.com/kakwa/ansible-mediacenter/settings/keys
+- https://github.com/kakwa/home.tf/settings/keys
+
+```
 projects:
   - name: homelab
     path: /var/lib/strangle/homelab
     git:
-      url: https://github.com/kakwa/home.tf.git
+      url: git@github.com:kakwa/home.tf.git
       branch: main
-      sync_interval: 5m
+      sync_interval: 1m
+      ssh_key: homelab
       submodules_sync: true
+      host_keys:
+        - host: github.com
+          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+    ssh_keys:
+      - name: homelab
+        private_key_file: /etc/strangle/ssh/homelab.key
   - name: backup
     path: /var/lib/strangle/backup
+    ssh_keys:
+      - name: backup
+        private_key_file: /etc/strangle/ssh/backup.key
     git:
       url: git@github.com:kakwa/ansible-borg.git
       branch: main
-      sync_interval: 5m
+      sync_interval: 1m
       submodules_sync: true
-      ssh_key: deploy
+      ssh_key: backup
+      host_keys:
+        - host: github.com
+          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+  - name: netbsd
+    path: /var/lib/strangle/netbsd
+    ssh_keys:
+      - name: netbsd
+        private_key_file: /etc/strangle/ssh/netbsd.key
+    git:
+      url: git@github.com:kakwa/ansible-netbsd.git
+      branch: main
+      sync_interval: 1m
+      submodules_sync: true
+      ssh_key: netbsd
+      host_keys:
+        - host: github.com
+          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+  - name: mediacenter
+    path: /var/lib/strangle/mediacenter
+    ssh_keys:
+      - name: mediacenter
+        private_key_file: /etc/strangle/ssh/mediacenter.key
+    git:
+      url: git@github.com:kakwa/ansible-mediacenter.git
+      branch: main
+      sync_interval: 1m
+      submodules_sync: true
+      ssh_key: mediacenter
       host_keys:
         - host: github.com
           public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
@@ -117,12 +171,6 @@ chmod 640 /etc/strangle/ssh/deploy.key
 chown root:strangle /etc/strangle/ssh/deploy.key
 
 vim /etc/strangle/ssh/deploy.key
-```
-
-```
------BEGIN OPENSSH PRIVATE KEY-----
-[...]
------END OPENSSH PRIVATE KEY-----
 ```
 
 ```

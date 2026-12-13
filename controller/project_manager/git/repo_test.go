@@ -15,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/format/index"
 	"github.com/go-git/go-git/v6/plumbing/object"
+	"github.com/kakwa/strangle/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -263,6 +264,38 @@ var _ = Describe("Repo.Sync", func() {
 		Expect(err.Error()).To(ContainSubstring("is not a branch, tag or commit"))
 	})
 
+	It("adopts a pre-existing non-empty directory instead of failing", func() {
+		origin, revs := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
+		writeFixtureFile(GinkgoT(), dir, "leftover.txt", "old\n")
+		writeFixtureFile(GinkgoT(), dir, "file.txt", "drift\n")
+		repo := New(origin, "main", dir, "", zap.NewNop())
+
+		rev, changed, err := repo.Sync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["c3"]))
+		Expect(changed).To(BeTrue())
+		Expect(repo.IsCloned()).To(BeTrue())
+
+		// The tracked file matches the origin: drift in a path the remote
+		// tracks is discarded, exactly like every later sync's force
+		// checkout.
+		data, err := os.ReadFile(filepath.Join(dir, "file.txt"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(data)).To(Equal("c\n"))
+		// Untracked files are kept.
+		data, err = os.ReadFile(filepath.Join(dir, "leftover.txt"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(data)).To(Equal("old\n"))
+
+		// The adoption is a one-off: the next sync sees a normal checkout.
+		rev, changed, err = repo.Sync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeFalse())
+		Expect(rev).To(Equal(revs["c3"]))
+	})
+
 	It("does not leak the token in error messages", func() {
 		const token = "super-secret-token-xyz"
 		repo := New("https://127.0.0.1:9/x/y.git", "main", filepath.Join(GinkgoT().TempDir(), "work"), token, zap.NewNop())
@@ -297,16 +330,22 @@ var _ = Describe("clientOptions", func() {
 		name  string
 		url   string
 		token string
+		ssh   bool
 		want  int
 	}{
-		{"https with token", "https://github.com/o/r.git", "sekrit", 1},
-		{"https without token", "https://github.com/o/r.git", "", 0},
-		{"plain http with token", "http://github.com/o/r.git", "sekrit", 0},
-		{"local path with token", "/tmp/origin", "sekrit", 0},
+		{"https with token", "https://github.com/o/r.git", "sekrit", false, 1},
+		{"https without token", "https://github.com/o/r.git", "", false, 0},
+		{"plain http with token", "http://github.com/o/r.git", "sekrit", false, 0},
+		{"local path with token", "/tmp/origin", "sekrit", false, 0},
+		{"https with ssh auth only", "https://github.com/o/r.git", "", true, 1},
+		{"https with ssh auth and token", "https://github.com/o/r.git", "sekrit", true, 2},
 	}
 	for _, tc := range cases {
 		It(tc.name, func() {
 			r := New(tc.url, "", GinkgoT().TempDir(), tc.token, zap.NewNop())
+			if tc.ssh {
+				r.SetSSHAuth(NewSSHAuth("p", cfg.GitConfig{}, nil))
+			}
 			Expect(len(r.clientOptions())).To(Equal(tc.want))
 		})
 	}

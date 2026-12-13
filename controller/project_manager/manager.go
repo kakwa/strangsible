@@ -54,12 +54,12 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore) *M
 		if t.Git.IsSet() {
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
-			var repo *git.Repo
-			if t.Git.IsSSH() {
-				repo = git.NewSSH(t.Git.URL, ref, t.Path, git.NewSSHAuth(t.Name, t.Git, keys), logger)
-			} else {
-				repo = git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
-			}
+			repo := git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
+			// SSH auth is attached for every git project, not only SSH
+			// remotes: ssh:// submodule URLs of an https superproject then
+			// authenticate with the project's stored keys instead of
+			// falling back to the SSH agent.
+			repo.SetSSHAuth(git.NewSSHAuth(t.Name, t.Git, keys))
 			repo.SetSubmodulesSync(t.Git.SubmodulesSync)
 			m.repos[t.Name] = repo
 		}
