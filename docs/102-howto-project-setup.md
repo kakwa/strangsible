@@ -102,6 +102,23 @@ projects:
       sync_interval: 15m
 ```
 
+Git submodules of the repository can be synchronized as well: set
+`git.submodules_sync` and every sync initializes the submodules and updates
+them to the revisions recorded in the checkout, recursing into nested
+submodules. They authenticate with the same credential as the superproject
+(`token` or the project's SSH key). Submodule synchronization is off by
+default:
+
+```yaml
+projects:
+  - name: site
+    path: ./checkouts/site
+    git:
+      url: https://git.example.com/infra/site.git
+      branch: main
+      submodules_sync: true
+```
+
 ### Authenticate over SSH
 
 For an SSH repository, set `git.ssh_key` to the name of a key in the project's

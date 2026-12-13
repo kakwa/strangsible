@@ -12,6 +12,8 @@ import (
 
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/filemode"
+	"github.com/go-git/go-git/v6/plumbing/format/index"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -322,5 +324,189 @@ var _ = Describe("redactError", func() {
 		plain := New("u", "", "", "", zap.NewNop())
 		err := plain.redactError(errors.New("fatal: plain"))
 		Expect(err.Error()).To(ContainSubstring("plain"))
+	})
+})
+
+// commitFile writes name in repoDir with the given content, stages it and
+// commits it on the current branch, returning the new revision.
+func commitFile(t GinkgoTInterface, repoDir, name, content, msg string) string {
+	t.Helper()
+	repo, err := gogit.PlainOpen(repoDir)
+	if err != nil {
+		Fail(fmt.Sprintf("open %s: %v", repoDir, err))
+	}
+	defer repo.Close()
+	wt, err := repo.Worktree()
+	if err != nil {
+		Fail(fmt.Sprintf("worktree: %v", err))
+	}
+	writeFixtureFile(t, repoDir, name, content)
+	if _, err := wt.Add(name); err != nil {
+		Fail(fmt.Sprintf("add %s: %v", name, err))
+	}
+	h, err := wt.Commit(msg, &gogit.CommitOptions{Author: testSig})
+	if err != nil {
+		Fail(fmt.Sprintf("commit %s: %v", msg, err))
+	}
+	return h.String()
+}
+
+// newSubmoduleSuper builds two local repositories: a submodule repository
+// with one commit on main, and a superproject on main that records that
+// commit as a gitlink at path "sub" through a .gitmodules file. It returns
+// the superproject and submodule paths, the recorded submodule revision and
+// the superproject HEAD revision.
+func newSubmoduleSuper(t GinkgoTInterface) (super, sub, subRev, superRev string) {
+	t.Helper()
+	tmp := t.TempDir()
+
+	sub = filepath.Join(tmp, "sub")
+	subRepo, err := gogit.PlainInit(sub, false, gogit.WithDefaultBranch(plumbing.ReferenceName("refs/heads/main")))
+	if err != nil {
+		Fail(fmt.Sprintf("init sub: %v", err))
+	}
+	subWt, err := subRepo.Worktree()
+	if err != nil {
+		Fail(fmt.Sprintf("sub worktree: %v", err))
+	}
+	writeFixtureFile(t, sub, "file.txt", "sub1\n")
+	if _, err := subWt.Add("file.txt"); err != nil {
+		Fail(fmt.Sprintf("add: %v", err))
+	}
+	subHash, err := subWt.Commit("sub1", &gogit.CommitOptions{Author: testSig})
+	if err != nil {
+		Fail(fmt.Sprintf("commit sub1: %v", err))
+	}
+	if err := subRepo.Close(); err != nil {
+		Fail(fmt.Sprintf("close sub: %v", err))
+	}
+
+	super = filepath.Join(tmp, "super")
+	superRepo, err := gogit.PlainInit(super, false, gogit.WithDefaultBranch(plumbing.ReferenceName("refs/heads/main")))
+	if err != nil {
+		Fail(fmt.Sprintf("init super: %v", err))
+	}
+	wt, err := superRepo.Worktree()
+	if err != nil {
+		Fail(fmt.Sprintf("super worktree: %v", err))
+	}
+	writeFixtureFile(t, super, ".gitmodules",
+		"[submodule \"sub\"]\n\tpath = sub\n\turl = "+sub+"\n")
+	if _, err := wt.Add(".gitmodules"); err != nil {
+		Fail(fmt.Sprintf("add .gitmodules: %v", err))
+	}
+	if _, err := wt.Commit("add .gitmodules", &gogit.CommitOptions{Author: testSig}); err != nil {
+		Fail(fmt.Sprintf("commit .gitmodules: %v", err))
+	}
+	setGitlink(t, superRepo, "sub", subHash.String())
+	h, err := wt.Commit("add submodule", &gogit.CommitOptions{Author: testSig})
+	if err != nil {
+		Fail(fmt.Sprintf("commit submodule: %v", err))
+	}
+	if err := superRepo.Close(); err != nil {
+		Fail(fmt.Sprintf("close super: %v", err))
+	}
+	return super, sub, subHash.String(), h.String()
+}
+
+// setGitlink stages (or replaces) the gitlink entry of path name in the
+// repository's index, pinning it to the given revision.
+func setGitlink(t GinkgoTInterface, repo *gogit.Repository, name, rev string) {
+	t.Helper()
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		Fail(fmt.Sprintf("index: %v", err))
+	}
+	h := plumbing.NewHash(rev)
+	for i, e := range idx.Entries {
+		if e.Name == name && e.Mode == filemode.Submodule {
+			idx.Entries[i].Hash = h
+			if err := repo.Storer.SetIndex(idx); err != nil {
+				Fail(fmt.Sprintf("set index: %v", err))
+			}
+			return
+		}
+	}
+	idx.Entries = append(idx.Entries, &index.Entry{
+		Name: name,
+		Mode: filemode.Submodule,
+		Hash: h,
+	})
+	if err := repo.Storer.SetIndex(idx); err != nil {
+		Fail(fmt.Sprintf("set index: %v", err))
+	}
+}
+
+var _ = Describe("Repo.Sync with submodules", func() {
+	It("clones and checks out the submodule on first sync", func() {
+		super, _, _, superRev := newSubmoduleSuper(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(super, "main", dir, "", zap.NewNop())
+		repo.SetSubmodulesSync(true)
+
+		ctx := context.Background()
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(superRev))
+		Expect(changed).To(BeTrue())
+
+		content, err := os.ReadFile(filepath.Join(dir, "sub", "file.txt"))
+		Expect(err).ToNot(HaveOccurred(), "submodule should be checked out")
+		Expect(strings.TrimSpace(string(content))).To(Equal("sub1"))
+	})
+
+	It("updates the submodule when the superproject records a new revision", func() {
+		super, sub, _, _ := newSubmoduleSuper(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(super, "main", dir, "", zap.NewNop())
+		repo.SetSubmodulesSync(true)
+
+		ctx := context.Background()
+		_, _, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		// A new commit in the submodule, recorded by the superproject.
+		subRev := commitFile(GinkgoT(), sub, "file.txt", "sub2\n", "sub2")
+		superRepo, err := gogit.PlainOpen(super)
+		Expect(err).ToNot(HaveOccurred())
+		setGitlink(GinkgoT(), superRepo, "sub", subRev)
+		wt, err := superRepo.Worktree()
+		Expect(err).ToNot(HaveOccurred())
+		_, err = wt.Commit("bump submodule", &gogit.CommitOptions{Author: testSig})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(superRepo.Close()).To(Succeed())
+
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
+
+		content, err := os.ReadFile(filepath.Join(dir, "sub", "file.txt"))
+		Expect(err).ToNot(HaveOccurred(), "submodule should be updated")
+		Expect(strings.TrimSpace(string(content))).To(Equal("sub2"))
+		Expect(rev).ToNot(BeEmpty())
+	})
+
+	It("leaves submodules untouched while synchronization is disabled", func() {
+		super, _, _, _ := newSubmoduleSuper(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(super, "main", dir, "", zap.NewNop())
+
+		rev, changed, err := repo.Sync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(rev).ToNot(BeEmpty())
+
+		_, err = os.Stat(filepath.Join(dir, "sub", "file.txt"))
+		Expect(err).To(HaveOccurred(), "submodule should not be checked out")
+	})
+
+	It("leaves checkouts without submodules untouched", func() {
+		origin, _ := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "main", dir, "", zap.NewNop())
+
+		_, changed, err := repo.Sync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeTrue())
 	})
 })

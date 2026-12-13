@@ -148,6 +148,11 @@ type GitConfig struct {
 	// tracked ref on that interval, in addition to the startup sync and the
 	// hook endpoint. Unset or zero keeps git sync to startup and hooks only.
 	SyncInterval time.Duration `yaml:"sync_interval,omitempty"`
+	// SubmodulesSync enables git submodule synchronization: on every sync
+	// the repository's submodules are initialized and updated to the
+	// revisions recorded in the checkout, recursing into nested submodules,
+	// over the superproject's transport (token or SSH key). Off by default.
+	SubmodulesSync bool `yaml:"submodules_sync,omitempty"`
 }
 
 // GitHostKeySpec is one host key of a project's git server, declared trusted

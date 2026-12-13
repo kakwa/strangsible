@@ -10,7 +10,9 @@
 # A project may carry a `git` upstream: strangle clones the repository into
 # `path` and pins it to the tracked ref (branch, tag or commit) on startup
 # and on every sync; `git.sync_interval` additionally pulls on that
-# interval. POST /api/v1/projects/{project}/hook
+# interval. With `git.submodules_sync` enabled, the checkout's git
+# submodules are initialized and updated to the recorded revisions on every
+# sync. POST /api/v1/projects/{project}/hook
 # re-syncs one project (and, with a `branch` field, switches the tracked
 # branch). In a project's strangle.yml the `working_dir`, `playbook`,
 # `inventory` and `schedule` fields may use Go templates with the variables
@@ -58,3 +60,4 @@ projects:
     #   branch: main            # or `ref:` for a tag or commit
     #   token: <ghp_...>        # optional, embedded in https URLs
     #   sync_interval: 15m      # optional: also pull on this interval
+    #   submodules_sync: true   # optional: init/update git submodules on every sync

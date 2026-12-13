@@ -27,6 +27,7 @@ project's playbooks.
 | `projects[].git.ca_files`         | `[]`                         | `[./host_ca.pub]`                 | Host CA public keys (authorized_keys format) for the `ca` policy.                                                                                |
 | `projects[].git.host_keys`        | `[]`                         | `[{host, public_key}]`            | Git server host keys trusted up front; stored as approved records at startup.                                                                    |
 | `projects[].git.sync_interval`    | `0`                          | `15m`                             | Pull the repository on this interval, in addition to the startup sync and the hook endpoint; zero or unset syncs on startup and hooks only.      |
+| `projects[].git.submodules_sync`  | `false`                      | `true`                            | Initialize and update the checkout's git submodules (recursively) to the recorded revisions on every sync, over the superproject's transport.    |
 | `projects[].retention.max_age`    | no limit                     | `720h`                            | Delete finished runs older than this; `-1h` (any negative) never cleans.                                                                         |
 | `projects[].retention.max_count`  | no limit                     | `1000`                            | Keep the newest N finished runs; `-1` never cleans.                                                                                              |
 | `projects[].host_cleanup.delay`   | server policy                | `720h`                            | Remove hosts unseen for this long once they leave the inventory; `-1h` (any negative) never cleans.                                              |
@@ -66,6 +67,7 @@ projects:
       branch: main # branch, tag or commit
       token: '...' # optional HTTPS credential
       sync_interval: 15m # optional: also pull on this interval
+      submodules_sync: true # optional: init/update submodules on every sync
     retention: { max_age: 720h, max_count: 1000 }
     host_cleanup: { delay: 720h }
     roles: # project-scoped group-to-role mapping

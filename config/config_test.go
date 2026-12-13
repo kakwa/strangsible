@@ -1408,6 +1408,37 @@ projects:
 		Expect(project.Git.SyncInterval).To(BeZero())
 	})
 
+	var _ = Describe("TestLoadGitSubmodulesSync", func() {
+		It("parses submodules_sync: true", func() {
+			projectYAML := `
+projects:
+  - name: one
+    path: __TARGET__
+    git:
+      url: https://example.com/one.git
+      branch: main
+      submodules_sync: true
+`
+			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectYAML, "")
+			Expect(err).NotTo(HaveOccurred())
+			cfg, err := Load(serverPath, projectPath)
+			Expect(err).NotTo(HaveOccurred())
+			project, ok := cfg.Project("one")
+			Expect(ok).To(BeTrue())
+			Expect(project.Git.SubmodulesSync).To(BeTrue())
+		})
+
+		It("leaves submodules_sync off when the git block omits it", func() {
+			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectGit, "")
+			Expect(err).NotTo(HaveOccurred())
+			cfg, err := Load(serverPath, projectPath)
+			Expect(err).NotTo(HaveOccurred())
+			project, ok := cfg.Project("one")
+			Expect(ok).To(BeTrue())
+			Expect(project.Git.SubmodulesSync).To(BeFalse())
+		})
+	})
+
 	It("rejects a negative sync_interval", func() {
 		projectYAML := `
 projects:

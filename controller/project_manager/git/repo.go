@@ -1,6 +1,8 @@
 // Package git manages a local checkout of a remote repository: it clones the
 // repository on first use and keeps the checkout pinned to a tracked ref
-// (branch, tag or commit) on every sync.
+// (branch, tag or commit) on every sync. When submodule synchronization is
+// enabled, the repository's git submodules are initialized and updated to the
+// revisions recorded in the checkout on every sync as well.
 //
 // The package is built on go-git and does not require a system git binary.
 package git
@@ -27,12 +29,13 @@ const remoteName = "origin"
 
 // Repo is a local checkout of a remote repository, pinned to a tracked ref.
 type Repo struct {
-	url     string
-	ref     string
-	dir     string
-	token   string
-	sshAuth gitclient.SSHAuth
-	logger  *zap.SugaredLogger
+	url            string
+	ref            string
+	dir            string
+	token          string
+	sshAuth        gitclient.SSHAuth
+	submodulesSync bool
+	logger         *zap.SugaredLogger
 }
 
 // New returns a Repo for the given remote. dir is the directory the checkout
@@ -63,6 +66,11 @@ func (r *Repo) Ref() string { return r.ref }
 // project to another branch.
 func (r *Repo) SetRef(ref string) { r.ref = ref }
 
+// SetSubmodulesSync enables or disables git submodule synchronization: with
+// it on, every sync initializes and updates the checkout's submodules to the
+// revisions it records. It is off by default.
+func (r *Repo) SetSubmodulesSync(on bool) { r.submodulesSync = on }
+
 // IsCloned reports whether dir holds a git checkout.
 func (r *Repo) IsCloned() bool {
 	_, err := os.Stat(filepath.Join(r.dir, ".git"))
@@ -87,6 +95,10 @@ func (r *Repo) Sync(ctx context.Context) (string, bool, error) {
 		err = r.trackDefaultBranch(ctx, repo)
 	}
 	if err != nil {
+		return "", false, err
+	}
+
+	if err := r.syncSubmodules(ctx, repo); err != nil {
 		return "", false, err
 	}
 
@@ -258,6 +270,37 @@ func (r *Repo) fetchBranch(ctx context.Context, repo *git.Repository, name strin
 		return plumbing.Hash{}, fmt.Errorf("resolve origin/%s: %w", name, err)
 	}
 	return ref.Hash(), nil
+}
+
+// syncSubmodules initializes and updates every submodule to the revision
+// recorded in the checkout, recursing into nested submodules. Submodules are
+// fetched with the same transport credentials as the superproject, and a
+// checkout without any submodule is a no-op. It does nothing unless submodule
+// synchronization is enabled (see SetSubmodulesSync).
+func (r *Repo) syncSubmodules(ctx context.Context, repo *git.Repository) error {
+	if !r.submodulesSync {
+		return nil
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return err
+	}
+	subs, err := wt.Submodules()
+	if err != nil {
+		return r.redactError(fmt.Errorf("list submodules: %w", err))
+	}
+	if len(subs) == 0 {
+		return nil
+	}
+	if err := subs.UpdateContext(ctx, &git.SubmoduleUpdateOptions{
+		Init:              true,
+		RecurseSubmodules: git.DefaultSubmoduleRecursionDepth,
+		ClientOptions:     r.clientOptions(),
+	}); err != nil {
+		return r.redactError(fmt.Errorf("git submodule update: %w", err))
+	}
+	r.logger.Infow("git submodules synced", "url", r.url, "count", len(subs))
+	return nil
 }
 
 // checkoutBranch pins the local branch name to the given commit and checks

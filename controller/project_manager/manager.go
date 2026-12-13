@@ -54,11 +54,14 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore) *M
 		if t.Git.IsSet() {
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
+			var repo *git.Repo
 			if t.Git.IsSSH() {
-				m.repos[t.Name] = git.NewSSH(t.Git.URL, ref, t.Path, git.NewSSHAuth(t.Name, t.Git, keys), logger)
+				repo = git.NewSSH(t.Git.URL, ref, t.Path, git.NewSSHAuth(t.Name, t.Git, keys), logger)
 			} else {
-				m.repos[t.Name] = git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
+				repo = git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
 			}
+			repo.SetSubmodulesSync(t.Git.SubmodulesSync)
+			m.repos[t.Name] = repo
 		}
 	}
 	return m
