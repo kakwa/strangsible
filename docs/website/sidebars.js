@@ -24,6 +24,7 @@ const sidebars = {
         'howto-vault-secrets',
         'howto-facts',
         'howto-sandbox-troubleshooting',
+        'base-prod-setup',
       ],
     },
     {

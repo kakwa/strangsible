@@ -1,15 +1,27 @@
 ---
 id: base-prod-setup
-title: 'Demo Base Production Setup'
+title: "Kakwa's Personal Prod-like Setup"
 ---
 
-# Base installation, step by step.
+# Toward a more production setup
 
-## Setup kakwalab repository
+This page should not be treated as a setup to reproduce:
+these Ansible playbooks are specific to the author's home infrastructure.
 
-As Root
+But it will walk you through a more real-world basic setup:
+install from a package, PostgreSQL setup, SSH deploy keys, GitHub integration,
+multi-project configuration and short-lived SSH certificates.
 
-```
+This page serves as inspiration for documenting your own base deployment.
+
+Run the commands as `root` unless stated otherwise.
+
+## 1. Set up the kakwalab repository
+
+Register the repository signing key and apt source, then refresh the package
+index.
+
+```sh
 # Get your OS version
 . /etc/os-release
 
@@ -32,35 +44,54 @@ EOF
 apt update
 ```
 
-## Install strangle package
+## 2. Install the Strangle package
 
-```
-apt install strangle
+Install the server, its systemd unit and the default configuration under
+`/etc/strangle/`. The service is installed but not enabled automatically.
+
+```sh
+apt install strangle-server
 ```
 
-## Install & create PostgreSQL DB
+## 3. Install and create the PostgreSQL database
 
-```
+Strangle stores runs, users, tokens, secrets and the job queue in PostgreSQL.
+Install the server, then create a dedicated role and database.
+
+```sh
 apt install postgresql
 ```
 
-```
+Connect to PostgreSQL as its administrator:
+
+```sh
 su - postgres
 ```
 
-```
--- replace AAAAAAAAAAAAAAAAAA  with an actual password
-postgres=# CREATE ROLE strangle LOGIN PASSWORD 'AAAAAAAAAAAAAAAAAA';
-CREATE ROLE
-postgres=# CREATE DATABASE strangle OWNER strangle;
-CREATE DATABASE
-postgres=#
+```sql
+-- replace AAAAAAAAAAAAAAAAAA with an actual password
+CREATE ROLE strangle LOGIN PASSWORD 'AAAAAAAAAAAAAAAAAA';
+CREATE DATABASE strangle OWNER strangle;
 ```
 
-## Create Base Server Configuration
+## 4. Create the server configuration
 
+Write `/etc/strangle/server.yml`: listen address, logs, scheduler, database DSN,
+encryption key, workers, local authentication and sandboxing.
+
+Generate the encryption key first. Strangle uses it to encrypt secrets and SSH
+private keys at rest and refuses to start without it:
+
+```sh
+openssl rand -base64 32
 ```
-listen_addr: ":8080"
+
+The example below uses the `AAAAAAAA...` key and `BBBBBBBB...` database password
+placeholders; replace them with the generated key and the password from the
+previous step:
+
+```yaml
+listen_addr: ':8080'
 
 log_level: info
 
@@ -70,7 +101,7 @@ river_logs:
 database_logs:
   level: warn
 
-schedule: "@every 15m"
+schedule: '@every 15m'
 
 database:
   dsn: postgres://strangle:BBBBBBBBBBBB@127.0.0.1:5432/strangle
@@ -78,20 +109,28 @@ database:
 encryption:
   key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
-
 workers: 2
 workdir: /var/lib/strangle/
 
-
 auth:
   local:
-    enabled: true        # default off
+    enabled: true # default off
 
 sandbox:
   enabled: true
 ```
 
-```
+## 5. Create the project list
+
+Write `/etc/strangle/project.yml` with the author's project list. Each entry
+registers an Ansible project, clones its git repository into `path`, pulls it
+every minute and authenticates with the named SSH key. All four checkouts live
+under `/var/lib/strangle/`.
+
+Each cloned repository must contain its own `strangle.yml` declaring the
+playbooks to run; see [Set up an Ansible project](./102-howto-project-setup.md).
+
+```yaml
 projects:
   - name: homelab
     path: /var/lib/strangle/homelab
@@ -151,40 +190,140 @@ projects:
           public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
 ```
 
-```
+## 6. Create the SSH deploy keys
+
+Generate one deploy key per project. Strangle uses these keys to clone and
+update the repositories, so leave them without a passphrase.
+
+```sh
 mkdir -p /etc/strangle/ssh/
-ssh-keygen -f /etc/strangle/ssh/backup.key
-ssh-keygen -f /etc/strangle/ssh/netbsd.key
-ssh-keygen -f /etc/strangle/ssh/homelab.key
-ssh-keygen -f /etc/strangle/ssh/mediacenter.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/backup.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/netbsd.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/homelab.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/mediacenter.key
 ```
 
-go register the pub keys on github:
+## 7. Register the deploy keys on GitHub
 
-- link: https://github.com/kakwa/ansble-borg/settings/keys
+In each of the example repositories, open **Settings → Deploy keys → Add deploy
+key**, paste the matching public key and leave write access disabled.
 
+| Repository                                                                        | Show the public key                         |
+| --------------------------------------------------------------------------------- | ------------------------------------------- |
+| [ansible-borg](https://github.com/kakwa/ansible-borg/settings/keys)               | `cat /etc/strangle/ssh/backup.key.pub`      |
+| [ansible-netbsd](https://github.com/kakwa/ansible-netbsd/settings/keys)           | `cat /etc/strangle/ssh/netbsd.key.pub`      |
+| [home.tf](https://github.com/kakwa/home.tf/settings/keys)                         | `cat /etc/strangle/ssh/homelab.key.pub`     |
+| [ansible-mediacenter](https://github.com/kakwa/ansible-mediacenter/settings/keys) | `cat /etc/strangle/ssh/mediacenter.key.pub` |
+
+## 8. Set up short-lived SSH certificates
+
+The example uses short-lived SSH user certificates, signed locally by a CA,
+instead of authorizing a long-lived key on each host for the playbook
+connections. Generate the CA and the subject key on the Strangle host:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C strangle-user-ca -f /etc/strangle/ssh/user_ca
+ssh-keygen -t ed25519 -N '' -C strangle-ansible -f /etc/strangle/ssh/ansible.key
 ```
-cat /etc/strangle/ssh/backup.key.pub
+
+### Deploy the user CA on a Debian target
+
+The targets only need the CA public key in `TrustedUserCAKeys`. On a Debian
+target (such as `ansible-master.int.kakwalab.ovh`), drop the key into
+`/etc/ssh/sshd_config.d/` and restart `ssh`:
+
+```sh
+TARGET=ansible-master.int.kakwalab.ovh
+
+SSH_USER=kakwa
+SUDO=sudo # empty when logging in as root
+
+cat /etc/strangle/ssh/user_ca.pub | ssh "$SSH_USER@$TARGET" "
+  set -eu
+  $SUDO mkdir -p /etc/ssh/sshd_config.d
+  $SUDO tee /etc/ssh/sshd_config.d/99-strangle.conf > /dev/null <<'EOF'
+TrustedUserCAKeys /etc/ssh-ca/user_ca.pub
+EOF
+  $SUDO mkdir -p /etc/ssh-ca
+  $SUDO tee /etc/ssh-ca/user_ca.pub > /dev/null
+  $SUDO chmod 0644 /etc/ssh-ca/user_ca.pub
+  $SUDO systemctl restart ssh
+"
 ```
 
-- https://github.com/kakwa/ansble-netbsd/settings/keys
-  TODO
-- https://github.com/kakwa/ansible-mediacenter/settings/keys
-  TODO
-- https://github.com/kakwa/home.tf/settings/keys
-  TODO
+The playbooks run with `become: true`, so this assumes the login account has
+passwordless `sudo`.
 
-Setup permissisions:
+### Basic setup for the NetBSD `sun-v100` target
 
+The `sun.kakwalab.ovh` NetBSD host is the target of the `netbsd` project's
+`sun-v100` playbook. Instead of a short-lived certificate, it uses a static
+key deployed via `ssh-copy-id`:
+
+```sh
+# Bootstrap NetBSD prerequisites first
+ssh kakwa@sun.kakwalab.ovh '
+  pkg_add https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -m)/$(uname -r)/All/pkgin
+  pkgin update
+  pkgin install sudo python312
+  usermod -G wheel kakwa
+'
+
+# Copy the static SSH key for the ansible connection
+ssh-copy-id -i /etc/strangle/ssh/ansible.key.pub kakwa@sun.kakwalab.ovh
 ```
+
+Its `strangle.yml` uses the `kakwa` account, enables privilege escalation for
+the playbook and authenticates with the static `netbsd` key:
+
+```yaml
+playbooks:
+  - name: sun-v100
+    playbook: netbsd-kakwa.yml
+    inventory: 'sun.kakwalab.ovh,'
+    options:
+      user: kakwa
+      become: true
+      private_key_file: /etc/strangle/ssh/netbsd.key
+```
+
+With the default `api` host-key policy, approve the target host key in the UI
+on the first run. See
+[Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md)
+for static key configuration.
+
+## 9. Set file permissions
+
+Make the private keys and configuration readable by the `strangle` service
+group, while keeping them writable only by root.
+
+```sh
 chown root:strangle /etc/strangle/ssh/*
-chmod 440 /etc/strangle/ssh/*
-chmod 640 server.yml /etc/strangle/server.yml /etc/strangle/project.yml
-chown root:kakwa server.yml /etc/strangle/server.yml /etc/strangle/project.yml
+chmod 640 /etc/strangle/ssh/*
+
+chown root:strangle /etc/strangle/server.yml /etc/strangle/project.yml
+chmod 640 /etc/strangle/server.yml /etc/strangle/project.yml
 ```
 
-Create an admin user
+## 10. Create an admin user
 
+Create the author's local administrator account (`kakwa`) used to log in to the
+web UI and API. The command prompts for the password; set
+`STRANGLE_USER_ADD_PASSWORD` to avoid the prompt in scripts.
+
+```sh
+strangle-server user add kakwa --role admin -s /etc/strangle/server.yml
 ```
-strangle-server user add admin --role admin -s server.yml
+
+## 11. Start the service
+
+Enable the service at boot and start it now. The database schema is
+created/migrated automatically at startup.
+
+```sh
+systemctl enable --now strangle-server
+systemctl status strangle-server
+journalctl -u strangle-server -f
 ```
+
+The UI and API should then be available at `http://<host>:8080/`.
