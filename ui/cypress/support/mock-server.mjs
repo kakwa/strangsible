@@ -332,6 +332,11 @@ const PROJECT_RUNS = {
       state: 'completed',
       hosts: 5,
       failed_hosts: 1,
+      error:
+        'ssh connection failure: ansible-playbook exited with code 2; last output:\n' +
+        '[WARNING]: Unable to parse inventory\n' +
+        'fatal: [web-01]: UNREACHABLE! => {"msg": "ssh: handshake failed"}\n' +
+        'PLAY RECAP *********************************************************************',
     },
   ],
   beta: [

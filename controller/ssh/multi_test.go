@@ -45,10 +45,12 @@ var _ = Describe("Multi", func() {
 		}
 	})
 
-	It("returns nil for a manager-less dispatcher", func() {
+	It("builds an empty dispatcher when no manager is given", func() {
 		m, err := NewMulti(nil)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(m).To(BeNil())
+		Expect(m).ToNot(BeNil())
+		Expect(m.SetActive("home/site")).ToNot(Succeed())
+		m.Close() // must not panic
 		var nilMulti *Multi
 		nilMulti.Close() // must not panic
 	})
@@ -344,9 +346,78 @@ var _ = Describe("BuildMulti", func() {
 		Expect(err.Error()).To(ContainSubstring("site"))
 	})
 
-	It("returns nil when no playbook is configured", func() {
+	It("builds an empty dispatcher when no playbook is configured", func() {
 		multi, err := BuildMulti(nil, nil, nil)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(multi).To(BeNil())
+		Expect(multi).ToNot(BeNil())
+		multi.Close()
+	})
+})
+
+var _ = Describe("Multi.Replace", func() {
+	It("keeps managers of unchanged scopes and adopts new ones", func() {
+		ts := newTestServer(GinkgoT())
+		keyPath, _ := writeKeyPEM(GinkgoT(), GinkgoT().TempDir())
+		conf := cfg.SSHConfig{User: "test", Port: 22, PrivateKeyFile: keyPath, HostKeyPolicy: cfg.PolicyInsecure}
+		homeA, err := New(conf)
+		Expect(err).ToNot(HaveOccurred())
+		homeB, err := New(conf) // identical configuration
+		Expect(err).ToNot(HaveOccurred())
+		defer homeB.Close()
+		lab, _ := newTestManager(GinkgoT(), ts)
+
+		multi, err := NewMulti(map[string]*Manager{"home/site": homeA})
+		Expect(err).ToNot(HaveOccurred())
+		defer multi.Close()
+
+		next, err := NewMulti(map[string]*Manager{"home/site": homeB, "lab/dns": lab})
+		Expect(err).ToNot(HaveOccurred())
+		multi.Replace(next)
+
+		Expect(multi.managers["home/site"]).To(BeIdenticalTo(homeA))
+		Expect(multi.managers["lab/dns"]).To(Equal(lab))
+		Expect(multi.SetActive("home/site")).To(Succeed())
+		Expect(multi.SetActive("lab/dns")).To(Succeed())
+		Expect(multi.SetActive("other/none")).ToNot(Succeed())
+	})
+
+	It("adopts managers whose configuration changed and drops removed scopes", func() {
+		keyA, _ := writeKeyPEM(GinkgoT(), GinkgoT().TempDir())
+		keyB, _ := writeKeyPEM(GinkgoT(), GinkgoT().TempDir())
+		confA := cfg.SSHConfig{User: "test", Port: 22, PrivateKeyFile: keyA, HostKeyPolicy: cfg.PolicyInsecure}
+		confB := cfg.SSHConfig{User: "other", Port: 22, PrivateKeyFile: keyB, HostKeyPolicy: cfg.PolicyInsecure}
+		oldMgr, err := New(confA)
+		Expect(err).ToNot(HaveOccurred())
+		newMgr, err := New(confB)
+		Expect(err).ToNot(HaveOccurred())
+
+		multi, err := NewMulti(map[string]*Manager{"home/site": oldMgr})
+		Expect(err).ToNot(HaveOccurred())
+		defer multi.Close()
+
+		next, err := NewMulti(map[string]*Manager{"home/site": newMgr})
+		Expect(err).ToNot(HaveOccurred())
+		multi.Replace(next)
+
+		Expect(multi.managers["home/site"]).To(BeIdenticalTo(newMgr))
+		Expect(multi.SetActive("home/site")).To(Succeed())
+	})
+
+	It("drops the active scope when its manager disappears", func() {
+		ts := newTestServer(GinkgoT())
+		mgr, ep := newTestManager(GinkgoT(), ts)
+
+		multi, err := NewMulti(map[string]*Manager{"home/site": mgr})
+		Expect(err).ToNot(HaveOccurred())
+		defer multi.Close()
+		Expect(multi.SetActive("home/site")).To(Succeed())
+
+		empty, err := NewMulti(nil)
+		Expect(err).ToNot(HaveOccurred())
+		multi.Replace(empty)
+
+		_, err = multi.Exec(ep, "echo hi", nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no active scope"))
 	})
 })

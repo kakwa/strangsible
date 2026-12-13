@@ -5,7 +5,10 @@ package ansible_playbook_wrapper
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -223,8 +226,8 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cf
 }
 
 // runPlaybook dispatches one playbook to the worker pool and persists the
-// structured results it returns. The display output is stored as-is; it is
-// never parsed for recap lines or task outcomes.
+// structured results it returns. The tail of the display output is kept only
+// to explain failures; it is never parsed for recap lines or task outcomes.
 func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb cfg.PlaybookConfig, sshScope string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -281,6 +284,11 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		})
 	}
 
+	failure := runFailure(result, runErr)
+	if !canceled {
+		failure = inventoryFailure(pb, result, failure)
+	}
+
 	run := store.RunRecord{
 		ID:               id,
 		Project:          pb.ProjectName,
@@ -289,7 +297,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		FinishedAt:       finished,
 		DurationMS:       finished.Sub(started).Milliseconds(),
 		ExitCode:         result.ExitCode,
-		Success:          !canceled && runErr == nil && result.ExitCode == 0,
+		Success:          !canceled && failure == nil,
 		Hosts:            len(summaries),
 		ChangedHosts:     changedHosts,
 		FailedHosts:      failedHosts,
@@ -298,6 +306,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		Canceled:         canceled,
 		Check:            check,
 		Inventory:        pb.Inventory,
+		ErrorMessage:     failureMessage(failure),
 	}
 
 	// The run has completed: persist its results even if the context was
@@ -327,20 +336,75 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		"playbook_errors", len(result.Errors),
 	)
 
-	if runErr != nil {
-		if isSSHConnectionFailure(result) {
-			return fmt.Errorf("%w: %v", ErrSSHConnection, runErr)
-		}
-		return runErr
-	}
-	if result.ExitCode != 0 {
-		if isSSHConnectionFailure(result) {
-			return fmt.Errorf("%w: ansible-playbook exited with code %d",
-				ErrSSHConnection, result.ExitCode)
-		}
-		return playbookError(result)
+	if failure != nil {
+		return failure
 	}
 	return nil
+}
+
+// runFailure renders the reason a run failed, or nil when it succeeded. The
+// message is both returned to the queue and persisted on the run record, so it
+// carries the display tail that explains failures without a task result.
+func runFailure(result Result, runErr error) error {
+	if runErr != nil {
+		err := withDisplayTail(runErr, result.DisplayTail)
+		if isSSHConnectionFailure(result) {
+			return fmt.Errorf("%w: %v", ErrSSHConnection, err)
+		}
+		return err
+	}
+	if result.ExitCode == 0 {
+		return nil
+	}
+	err := playbookError(result)
+	if isSSHConnectionFailure(result) {
+		return fmt.Errorf("%w: %v", ErrSSHConnection, err)
+	}
+	return err
+}
+
+// inventoryFailure adds a missing-inventory diagnosis to a run failure. An
+// Ansible inventory passed to -i may be a path (file, directory or executable
+// script) or an inline comma-separated host list; only a path that does not
+// exist is a strangle-side error. Ansible silently falls back to implicit
+// localhost in that case, which makes a misconfigured run look successful.
+func inventoryFailure(pb cfg.PlaybookConfig, result Result, failure error) error {
+	inv := strings.TrimSpace(pb.Inventory)
+	if inv == "" || strings.Contains(inv, ",") {
+		// No -i argument (implicit localhost) or an inline host list.
+		return failure
+	}
+	path := pb.InventoryPath()
+	if _, err := os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return failure
+	}
+	invErr := fmt.Errorf("inventory %s does not exist", path)
+	if failure == nil {
+		return withDisplayTail(invErr, result.DisplayTail)
+	}
+	if strings.Contains(failure.Error(), invErr.Error()) {
+		return failure
+	}
+	return withDisplayTail(fmt.Errorf("%v; %w", invErr, failure), result.DisplayTail)
+}
+
+// withDisplayTail appends a run's captured output to a transport/setup error
+// when it is not already part of the message. Runs that die inside Ansible can
+// return a generic error while the explanation is only in the display output.
+func withDisplayTail(err error, tail string) error {
+	tail = strings.TrimSpace(tail)
+	if tail == "" || strings.Contains(err.Error(), tail) {
+		return err
+	}
+	return fmt.Errorf("%w; last output:\n%s", err, tail)
+}
+
+// failureMessage is the persisted form of a run failure.
+func failureMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // playbookError renders a non-zero exit code together with the tail of the

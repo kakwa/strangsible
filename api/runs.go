@@ -182,6 +182,7 @@ type runDetailResponse struct {
 	Comment          string                `json:"comment,omitempty"`
 	Limit            string                `json:"limit,omitempty"`
 	Inventory        string                `json:"inventory,omitempty"`
+	Error            string                `json:"error,omitempty"`
 	Tasks            []store.TaskRunRecord `json:"tasks"`
 }
 
@@ -216,6 +217,7 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		UnreachableHosts: run.UnreachableHosts,
 		State:            run.State, Canceled: run.Canceled, Check: run.Check,
 		Comment: run.Comment, Limit: run.Limit, Inventory: run.Inventory,
+		Error: run.ErrorMessage,
 		Tasks: tasks,
 	}
 }

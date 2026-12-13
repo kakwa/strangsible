@@ -3,6 +3,7 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -29,7 +30,16 @@ func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDi
 	return f(ctx, project, scope, workingDir, secrets, externalFacts, args...)
 }
 
+// writeInventory creates the inventory file test targets point at, so their
+// runs are not rejected by the missing-inventory guard.
+func writeInventory(dir string) {
+	if err := os.WriteFile(filepath.Join(dir, "inventory"), []byte("localhost\n"), 0o600); err != nil {
+		panic(err)
+	}
+}
+
 func testTarget(dir string) cfg.ProjectConfig {
+	writeInventory(dir)
 	return cfg.ProjectConfig{
 		Name:       "prod",
 		WorkingDir: dir,
@@ -88,6 +98,87 @@ var _ = Describe("Ansible", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(run.Comment).To(Equal("one host"))
 		Expect(run.Limit).To(Equal("web1"))
+	})
+
+	It("persists the run failure with the captured display tail", func() {
+		st := testutil.OpenDB(GinkgoT(), "applier-run-error")
+		apr := ansible_playbook_wrapper.NewAnsible(
+			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
+			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+				return ansible_playbook_wrapper.Result{
+					ExitCode:    4,
+					DisplayTail: "ERROR! the playbook could not be found",
+				}, nil
+			}),
+			st, zap.NewNop(),
+		)
+		err := apr.Trigger(context.Background(), "prod", "site")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("ERROR! the playbook could not be found"))
+
+		runs, err := st.ListRuns(context.Background(), 10)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(runs).To(HaveLen(1))
+		Expect(runs[0].Success).To(BeFalse())
+		Expect(runs[0].ErrorMessage).To(ContainSubstring("exited with code 4"))
+		Expect(runs[0].ErrorMessage).To(ContainSubstring("ERROR! the playbook could not be found"))
+	})
+
+	It("fails a run whose configured inventory file is missing", func() {
+		dir := GinkgoT().TempDir()
+		target := cfg.ProjectConfig{
+			Name: "prod", WorkingDir: dir,
+			Playbooks: []cfg.PlaybookConfig{{
+				Name: "site", ProjectName: "prod", Playbook: "site.yml",
+				Inventory: "hosts.yml", WorkingDir: dir,
+			}},
+		}
+		st := testutil.OpenDB(GinkgoT(), "applier-missing-inventory")
+		apr := ansible_playbook_wrapper.NewAnsible(
+			[]cfg.ProjectConfig{target},
+			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+				// Ansible no-ops on a missing -i path and exits 0.
+				return ansible_playbook_wrapper.Result{ExitCode: 0}, nil
+			}),
+			st, zap.NewNop(),
+		)
+		err := apr.Trigger(context.Background(), "prod", "site")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(filepath.Join(dir, "hosts.yml")))
+		Expect(err.Error()).To(ContainSubstring("does not exist"))
+
+		runs, err := st.ListRuns(context.Background(), 10)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(runs).To(HaveLen(1))
+		Expect(runs[0].Success).To(BeFalse())
+		Expect(runs[0].ErrorMessage).To(ContainSubstring("does not exist"))
+	})
+
+	It("accepts an inline inventory host list", func() {
+		dir := GinkgoT().TempDir()
+		target := cfg.ProjectConfig{
+			Name: "netbsd", WorkingDir: dir,
+			Playbooks: []cfg.PlaybookConfig{{
+				Name: "sun-v100", ProjectName: "netbsd", Playbook: "netbsd.yml",
+				Inventory: "sun.kakwalab.ovh,", WorkingDir: dir,
+			}},
+		}
+		st := testutil.OpenDB(GinkgoT(), "applier-inline-inventory")
+		apr := ansible_playbook_wrapper.NewAnsible(
+			[]cfg.ProjectConfig{target},
+			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+				return ansible_playbook_wrapper.Result{
+					Hosts: []ansible_playbook_wrapper.HostSummary{{Host: "sun.kakwalab.ovh"}},
+				}, nil
+			}),
+			st, zap.NewNop(),
+		)
+		Expect(apr.Trigger(context.Background(), "netbsd", "sun-v100")).ToNot(HaveOccurred())
+
+		runs, err := st.ListRuns(context.Background(), 10)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(runs).To(HaveLen(1))
+		Expect(runs[0].Success).To(BeTrue())
 	})
 
 	It("keeps task results for every run", func() {

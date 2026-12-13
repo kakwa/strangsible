@@ -80,6 +80,33 @@ describe('Run detail', () => {
     cy.contains('button', 'Load more tasks').should('not.exist')
   })
 
+  it('shows the run error summary and opens the raw logs in a modal', () => {
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/common/runs/41').as(
+      'run41',
+    )
+    cy.visit('/runs/41?project=alpha&playbook=common')
+    cy.wait('@run41')
+
+    // The alert carries the diagnosis only; the appended Ansible output is
+    // kept out of the page and opened on demand.
+    cy.get('main')
+      .contains('.mantine-Alert-root', 'Run error')
+      .should('contain.text', 'ssh connection failure')
+      .and('not.contain.text', 'PLAY RECAP')
+
+    cy.get('main').contains('button', 'Raw logs').click()
+    cy.get('[role="dialog"]')
+      .should('be.visible')
+      .and('contain.text', 'Run error — raw logs')
+      .and('contain.text', 'PLAY RECAP')
+      .and('contain.text', 'ssh: handshake failed')
+
+    cy.get('[role="dialog"]')
+      .find('button[aria-label="Close raw logs"]')
+      .click()
+    cy.get('[role="dialog"]').should('not.exist')
+  })
+
   it('shows only the requested host on a host-scoped run', () => {
     cy.intercept(
       'GET',

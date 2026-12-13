@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 )
 
@@ -18,14 +19,52 @@ type Multi struct {
 	active   string
 }
 
-// NewMulti builds a dispatcher over the given per-playbook managers. A nil
-// Multi is returned when no playbook uses the Go-managed SSH transport, in
-// which case no connection plugin is installed.
+// NewMulti builds a dispatcher over the given per-playbook managers. The
+// result is never nil: a dispatcher without managers serves no scope, and
+// workers swap in managers for playbooks that appear after startup (see
+// Replace), so the SSH plugins and bridge are installed either way.
 func NewMulti(managers map[string]*Manager) (*Multi, error) {
-	if len(managers) == 0 {
-		return nil, nil
+	if managers == nil {
+		managers = map[string]*Manager{}
 	}
 	return &Multi{managers: managers}, nil
+}
+
+// Replace swaps the dispatcher's manager set for next's. A scope present in
+// both sets keeps its existing manager (preserving its connection pool and
+// signer providers) when the SSH configuration is unchanged; changed or new
+// scopes adopt next's manager, and managers whose scope disappeared are
+// closed. Runs must be serialized by the caller (they are, through the
+// worker's run mutex).
+func (m *Multi) Replace(next *Multi) {
+	if m == nil || next == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	merged := make(map[string]*Manager, len(next.managers))
+	for scope, newMgr := range next.managers {
+		old, ok := m.managers[scope]
+		if !ok {
+			merged[scope] = newMgr
+			continue
+		}
+		if reflect.DeepEqual(old.conf, newMgr.conf) {
+			merged[scope] = old
+			continue
+		}
+		old.Close()
+		merged[scope] = newMgr
+	}
+	for scope, old := range m.managers {
+		if _, ok := next.managers[scope]; !ok {
+			old.Close()
+		}
+	}
+	m.managers = merged
+	if _, ok := merged[m.active]; !ok {
+		m.active = ""
+	}
 }
 
 // SetActive marks the playbook scope whose manager will serve the bridge
@@ -55,7 +94,11 @@ func (m *Multi) activeManager() (*Manager, error) {
 	if m.active == "" {
 		return nil, fmt.Errorf("ssh: no active scope (set one before running playbooks)")
 	}
-	return m.managers[m.active], nil
+	mgr, ok := m.managers[m.active]
+	if !ok || mgr == nil {
+		return nil, fmt.Errorf("ssh: no SSH manager for active scope %q", m.active)
+	}
+	return mgr, nil
 }
 
 // Exec runs a command over a reused SSH connection of the active project.

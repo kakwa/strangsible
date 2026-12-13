@@ -7,6 +7,7 @@ import {
   Center,
   Group,
   Loader,
+  Modal,
   Stack,
   Table,
   Text,
@@ -24,6 +25,18 @@ import {
   runState,
 } from './StatusBadge'
 
+// The run error starts with the diagnosis and appends the raw Ansible output.
+// Keep the alert to that first line; the output belongs in the raw logs modal
+// rather than expanding the page with potentially hundreds of lines.
+function runErrorSummary(error) {
+  const firstLine = String(error ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean)
+  if (!firstLine) return 'The run failed; open the raw logs for details.'
+  return firstLine.replace(/;\s*last output:\s*$/i, '')
+}
+
 // RunDetail shows one scoped run: aggregate metadata and every per-task result
 // embedded in the run detail response. Tasks are filterable by status and
 // expand in place to show their captured diff/error. The same screen handles
@@ -36,6 +49,7 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
   // tasks are hidden by default; "All" adds them back.
   const [statusFilter, setStatusFilter] = useState(() => defaultTaskStatuses())
   const [expandedID, setExpandedID] = useState(null)
+  const [rawLogsOpen, setRawLogsOpen] = useState(false)
   const scope = playbook || ''
 
   useEffect(() => {
@@ -44,6 +58,7 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
     setError(null)
     setStatusFilter(defaultTaskStatuses())
     setExpandedID(null)
+    setRawLogsOpen(false)
     if (loading || !project || !scope || !runID) return undefined
     let active = true
 
@@ -184,6 +199,43 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
           {run.limit && <Text size="sm">Limit: {run.limit}</Text>}
         </Group>
       </Card>
+
+      {run.error && (
+        <>
+          <Alert color="red" title="Run error">
+            <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+              <Text size="sm" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                {runErrorSummary(run.error)}
+              </Text>
+              <Button
+                size="compact-xs"
+                variant="light"
+                color="red"
+                aria-haspopup="dialog"
+                aria-expanded={rawLogsOpen}
+                onClick={() => setRawLogsOpen(true)}
+              >
+                Raw logs
+              </Button>
+            </Group>
+          </Alert>
+          <Modal
+            opened={rawLogsOpen}
+            onClose={() => setRawLogsOpen(false)}
+            title="Run error — raw logs"
+            size="xl"
+            centered
+            transitionProps={{ duration: 0 }}
+            closeButtonProps={{ 'aria-label': 'Close raw logs' }}
+          >
+            <CodeView
+              code={run.error}
+              language="text"
+              style={{ maxHeight: '70vh' }}
+            />
+          </Modal>
+        </>
+      )}
 
       {error && (
         <Alert color="red" title="Could not refresh run">
@@ -342,7 +394,9 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                     {tasks.length === 0
                       ? state === 'queued'
                         ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
-                        : 'No per-task results were recorded for this run.'
+                        : run.error
+                          ? 'No per-task results were recorded; see the run error above.'
+                          : 'No per-task results were recorded for this run.'
                       : 'No tasks match the selected filters.'}
                   </Table.Td>
                 </Table.Tr>

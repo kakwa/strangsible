@@ -35,6 +35,12 @@ type Server struct {
 	// scratch is the worker's private directory, where the per-run secrets
 	// file is created and removed.
 	scratch string
+	// refresh re-resolves the worker's projects and swaps in SSH managers
+	// for playbooks that appeared after startup (e.g. a strangle.yml that
+	// arrived via a git sync while this process was starting). It is nil
+	// when the worker cannot rebuild its transport, in which case a run
+	// for an unknown scope fails instead of being healed.
+	refresh func() error
 	logger  *zap.SugaredLogger
 }
 
@@ -70,6 +76,15 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secret
 // declares secrets on a worker without a store.
 func (s *Server) WithExternalFacts(p ExternalFactsProvider) *Server {
 	s.facts = p
+	return s
+}
+
+// WithRefresh sets the callback that re-resolves the worker's projects and
+// rebuilds its SSH managers. It is invoked once, transparently, when a run
+// arrives for a scope the worker does not know — typically a playbook whose
+// strangle.yml was synced into the checkout after this worker started.
+func (s *Server) WithRefresh(refresh func() error) *Server {
+	s.refresh = refresh
 	return s
 }
 
@@ -118,9 +133,27 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	if s.multi != nil {
 		if req.Scope != "" {
 			if err := s.multi.SetActive(req.Scope); err != nil {
-				s.logger.Errorw("worker SSH scope failed",
+				// The scope may name a playbook that appeared after this
+				// worker started (its strangle.yml arrived via a git sync
+				// while the process was coming up). Re-resolve the projects
+				// and rebuild the managers once before giving up.
+				if s.refresh == nil {
+					s.logger.Errorw("worker SSH scope failed",
+						"scope", req.Scope, "error", err)
+					return RunReply{Error: err.Error()}
+				}
+				s.logger.Warnw("worker SSH scope unknown; refreshing projects",
 					"scope", req.Scope, "error", err)
-				return RunReply{Error: err.Error()}
+				if rerr := s.refresh(); rerr != nil {
+					s.logger.Errorw("worker project refresh failed",
+						"scope", req.Scope, "error", rerr)
+					return RunReply{Error: err.Error()}
+				}
+				if err := s.multi.SetActive(req.Scope); err != nil {
+					s.logger.Errorw("worker SSH scope failed",
+						"scope", req.Scope, "error", err)
+					return RunReply{Error: err.Error()}
+				}
 			}
 		} else {
 			s.multi.ClearActive()
@@ -130,10 +163,11 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	result, err := s.runner.RunDir(req.WorkingDir, args...)
 	redactResult(&result, anon)
 	reply := RunReply{
-		ExitCode: result.ExitCode,
-		Error:    redactString(anon, errorString(err)),
-		Facts:    result.Facts,
-		Errors:   result.Errors,
+		ExitCode:    result.ExitCode,
+		Error:       redactString(anon, errorString(err)),
+		DisplayTail: result.DisplayTail,
+		Facts:       result.Facts,
+		Errors:      result.Errors,
 	}
 	for _, h := range result.Hosts {
 		reply.Hosts = append(reply.Hosts, jobprotocol.HostCounters{Host: h.Host, TaskCounters: h.TaskCounters})
@@ -154,6 +188,9 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 		fields = append(fields, "error", reply.Error)
 	}
 	if reply.Error != "" || reply.ExitCode != 0 {
+		if reply.DisplayTail != "" {
+			fields = append(fields, "display_tail", reply.DisplayTail)
+		}
 		s.logger.Errorw("worker playbook failed", fields...)
 	} else {
 		s.logger.Infow("worker playbook finished", fields...)

@@ -121,9 +121,10 @@ func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir str
 	}
 
 	result := ansible.Result{
-		ExitCode: reply.ExitCode,
-		Facts:    reply.Facts,
-		Errors:   reply.Errors,
+		ExitCode:    reply.ExitCode,
+		DisplayTail: reply.DisplayTail,
+		Facts:       reply.Facts,
+		Errors:      reply.Errors,
 	}
 	for _, h := range reply.Hosts {
 		result.Hosts = append(result.Hosts, ansible.HostSummary{Host: h.Host, TaskCounters: h.TaskCounters})

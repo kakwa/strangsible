@@ -15,6 +15,7 @@ import (
 )
 
 func namedTarget(name string, dir string) cfg.ProjectConfig {
+	writeInventory(dir)
 	return cfg.ProjectConfig{
 		Name: name,
 		Playbooks: []cfg.PlaybookConfig{{

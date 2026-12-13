@@ -43,6 +43,11 @@ type RunRecord struct {
 	// Inventory is the inventory file/path used by this run. Together with
 	// Project and Playbook it identifies a host's context.
 	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
+	// ErrorMessage explains why the run failed, including the tail of the
+	// captured Ansible output when available. It is empty for successful
+	// runs and survives the run's per-task rows, so a failure that produced
+	// no task result (e.g. a playbook parser error) is still diagnosable.
+	ErrorMessage string `gorm:"column:error_message;type:text" json:"error,omitempty"`
 }
 
 func (RunRecord) TableName() string { return "runs" }

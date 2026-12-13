@@ -234,6 +234,7 @@ func runUpdates(r RunRecord) map[string]any {
 		"state":    r.State,
 		"canceled": r.Canceled, "check": r.Check, "comment": r.Comment,
 		"host_limit": r.Limit, "job_id": r.JobID, "inventory": r.Inventory,
+		"error_message": r.ErrorMessage,
 	}
 }
 

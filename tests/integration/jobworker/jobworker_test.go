@@ -175,6 +175,7 @@ var _ = Describe("Jobworker", func() {
 		Expect(reply.Tasks).To(HaveLen(1))
 		Expect(reply.Tasks[0].Status).To(Equal("failed"))
 		Expect(reply.Tasks[0].Error).To(ContainSubstring("expected failure"))
+		Expect(reply.DisplayTail).To(ContainSubstring("expected failure"))
 	})
 
 	It("injects an internal secret, and masks it in the reported diff", func() {

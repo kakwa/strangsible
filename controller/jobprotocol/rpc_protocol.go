@@ -54,10 +54,14 @@ type HostCounters struct {
 // master builds task states only from the structured results, never from any
 // captured display output.
 type RunReply struct {
-	ExitCode int                        `json:"exit_code"`
-	Error    string                     `json:"error,omitempty"`
-	Facts    map[string]json.RawMessage `json:"facts,omitempty"`
-	Hosts    []HostCounters             `json:"hosts,omitempty"`
-	Tasks    []TaskOutcome              `json:"tasks,omitempty"`
-	Errors   []store.PlaybookLog        `json:"errors,omitempty"`
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
+	// DisplayTail is the tail of the run's captured display output, already
+	// redacted by the worker. It explains failures (for example a playbook
+	// parser error) that leave no structured task result behind.
+	DisplayTail string                     `json:"display_tail,omitempty"`
+	Facts       map[string]json.RawMessage `json:"facts,omitempty"`
+	Hosts       []HostCounters             `json:"hosts,omitempty"`
+	Tasks       []TaskOutcome              `json:"tasks,omitempty"`
+	Errors      []store.PlaybookLog        `json:"errors,omitempty"`
 }

@@ -27,6 +27,7 @@ var _ = Describe("Project Run Detail", func() {
 		Expect(st.SaveRun(ctx, store.RunInput{
 			Run: store.RunRecord{
 				Project: "home", Playbook: "site", Success: false, Hosts: 2, FailedHosts: 1,
+				ErrorMessage: "ansible-playbook exited with code 4; last output:\nERROR! the playbook could not be found",
 			},
 			Hosts: []store.HostRunRecord{
 				{Host: "web1", Status: "changed", Changed: 1},
@@ -53,6 +54,7 @@ var _ = Describe("Project Run Detail", func() {
 		var run struct {
 			ID      uint64 `json:"id"`
 			Success bool   `json:"success"`
+			Error   string `json:"error"`
 			Tasks   []struct {
 				Host   string `json:"host"`
 				Task   string `json:"task"`
@@ -64,6 +66,7 @@ var _ = Describe("Project Run Detail", func() {
 		Expect(json.Unmarshal(detail.Body.Bytes(), &run)).To(Succeed())
 		Expect(run.ID).To(Equal(runs[0].ID))
 		Expect(run.Success).To(BeFalse())
+		Expect(run.Error).To(ContainSubstring("ERROR! the playbook could not be found"))
 		Expect(run.Tasks).To(HaveLen(2), "want the two per-task results")
 		Expect(run.Tasks[0].Host).To(Equal("web1"))
 		Expect(run.Tasks[0].Status).To(Equal("changed"))

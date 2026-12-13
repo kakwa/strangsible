@@ -65,10 +65,11 @@ var _ = Describe("RPCServer", func() {
 		cli := startServer(GinkgoT(), testHandler{run: func(args RunArgs) RunReply {
 			got = args
 			return RunReply{
-				ExitCode: 7,
-				Facts:    map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
-				Hosts:    []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
-				Tasks:    []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+				ExitCode:    7,
+				DisplayTail: "ERROR! the playbook could not be found",
+				Facts:       map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
+				Hosts:       []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
+				Tasks:       []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
 			}
 		}})
 
@@ -84,6 +85,7 @@ var _ = Describe("RPCServer", func() {
 		}
 		Expect(got).To(Equal(wantArgs))
 		Expect(result.ExitCode).To(Equal(7))
+		Expect(result.DisplayTail).To(Equal("ERROR! the playbook could not be found"))
 		Expect(string(result.Facts["host"])).To(Equal(`{"ok":true}`))
 		Expect(result.Hosts).To(HaveLen(1))
 		Expect(result.Hosts[0].Host).To(Equal("web1"))
@@ -95,13 +97,14 @@ var _ = Describe("RPCServer", func() {
 
 	It("propagates a handler error to the client", func() {
 		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
-			return RunReply{ExitCode: 3, Error: "setup failed"}
+			return RunReply{ExitCode: 3, Error: "setup failed", DisplayTail: "ERROR! setup failed"}
 		}})
 
 		result, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("setup failed"))
 		Expect(result.ExitCode).To(Equal(3))
+		Expect(result.DisplayTail).To(Equal("ERROR! setup failed"))
 	})
 
 	It("cancels an in-flight run and keeps the connection usable", func() {

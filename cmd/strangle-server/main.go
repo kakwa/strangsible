@@ -531,7 +531,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// here fail with a clear error if anything ever tries to sync them.
 	projectMgr := project_manager.New(conf.Projects, workerBase, nil)
 	if err := projectMgr.Reload(); err != nil {
-		workerLG.Errorw("failed to fully resolve project for worker", "error", err)
+		workerLG.Warnw("failed to resolve projects at startup; will retry when a run needs them", "error", err)
 	}
 
 	// The worker's managers consult the project's stored private keys on
@@ -566,17 +566,39 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	providers := map[string]ssh.SignerProvider{}
-	for _, t := range projectMgr.Projects() {
-		for _, pb := range t.Playbooks {
-			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, t.Name)
+	buildProviders := func() map[string]ssh.SignerProvider {
+		providers := map[string]ssh.SignerProvider{}
+		for _, t := range projectMgr.Projects() {
+			for _, pb := range t.Playbooks {
+				providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, t.Name)
+			}
 		}
+		return providers
 	}
-	multi, err := ssh.BuildMulti(projectMgr.Projects(), providers, keyStore)
+	multi, err := ssh.BuildMulti(projectMgr.Projects(), buildProviders(), keyStore)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}
 	defer multi.Close()
+
+	// refresh re-resolves the projects and swaps in SSH managers for
+	// playbooks that appeared after startup (e.g. a strangle.yml that a
+	// git sync brought into the checkout while this process was coming
+	// up). It is called on demand when a run arrives for an unknown scope,
+	// so the worker heals itself instead of failing until the next restart.
+	refresh := func() error {
+		if rerr := projectMgr.Reload(); rerr != nil {
+			// Reload keeps the previous playbook list for projects that
+			// failed; rebuilding below still picks up whatever resolved.
+			workerLG.Warnw("worker project reload incomplete", "error", rerr)
+		}
+		next, berr := ssh.BuildMulti(projectMgr.Projects(), buildProviders(), keyStore)
+		if berr != nil {
+			return berr
+		}
+		multi.Replace(next)
+		return nil
+	}
 
 	// The worker's runtime files (embedded plugins, SSH bridge lock) go to
 	// its per-project runtime directory when the master assigned one
@@ -611,7 +633,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// The store resolves the stored facts of every project host for runs
 	// that opt into external facts (only the flag crosses the wire; the
 	// facts themselves stay in this process).
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase).WithExternalFacts(keyStore))
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
