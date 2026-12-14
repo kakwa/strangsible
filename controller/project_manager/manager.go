@@ -218,13 +218,15 @@ func (m *Manager) Reload() error {
 func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) {
 	previous := m.projects[name]
 	spec := cfg.ProjectSpec{
-		Name:        previous.Name,
-		Path:        previous.Path,
-		Git:         previous.Git,
-		Retention:   previous.Retention,
-		HostCleanup: previous.HostCleanup,
-		Vars:        previous.Vars,
-		SSHKeys:     previous.SSHKeys,
+		Name:            previous.Name,
+		Path:            previous.Path,
+		Git:             previous.Git,
+		Retention:       previous.Retention,
+		HostCleanup:     previous.HostCleanup,
+		Vars:            previous.Vars,
+		SSHKeys:         previous.SSHKeys,
+		SSHCertificates: previous.SSHCertificates,
+		SSHHostKeys:     previous.SSHHostKeys,
 	}
 	return cfg.LoadProject(spec, previous.Path, map[string]string{
 		"Name":   previous.Name,

@@ -10,7 +10,7 @@ The keys strangle authenticates with, the second of three SSH guides. See the
 others cover [host keys](./106-howto-ssh-host-keys.md) and
 [short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
 
-A playbook combines static options (`private_key_file`, `use_agent`,
+A playbook combines static options (the `private_key` label, `use_agent`,
 `password`) and private keys stored for the project in the database. Static
 and agent keys are offered as public-key methods; `password` is a fallback.
 
@@ -51,14 +51,15 @@ DELETE /api/v1/projects/{project}/ssh-keys/{name}
 
 ## Use the keys in a playbook
 
-Then point the playbook at what to use:
+Then point the playbook at what to use, by label — `strangle.yml` never names
+a file path:
 
 ```yaml
 options:
   ssh:
     user: deploy
     port: 22
-    private_key_file: /run/secrets/ssh/id_ed25519
+    private_key: deploy # the ssh_keys name from project.yml
     # or: use_agent: true — keys from SSH_AUTH_SOCK
 ```
 

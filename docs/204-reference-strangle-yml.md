@@ -48,7 +48,7 @@ the fields it names.
 | `become_method`                                                           | Ansible default | `sudo`                   | Escalation method.                                                                                                                                                |
 | `become_user`                                                             | remote user     | `root`                   | Account to escalate to.                                                                                                                                           |
 | `become_password_file`, `connection_password_file`, `vault_password_file` | —               | `/run/secrets/become_pw` | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                    |
-| `ssh`                                                                     | see below       |                          | SSH transport options: user, port (`22`), key sources, agent, host-key policy (`api`), short-lived certificates. See the [SSH reference](./205-reference-ssh.md). |
+| `ssh`                                                                     | see below       |                          | SSH transport options: user, port (`22`), agent, host-key policy (`api`), and **labels** (`private_key`, `certificate`, `host_key`) naming mechanisms declared in `project.yml` — never file paths. See the [SSH reference](./205-reference-ssh.md). |
 
 `--diff` is always passed to Ansible.
 

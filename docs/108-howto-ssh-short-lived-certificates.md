@@ -10,11 +10,13 @@ guides. See the [SSH overview](./106-howto-ssh.md) for the transport and shared
 options; the others cover [host keys](./106-howto-ssh-host-keys.md) and
 [static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
-`options.ssh.certificate` issues a user certificate instead of using a static
+A `ssh_certificates` entry in `project.yml`, referenced by name through
+`options.ssh.certificate`, issues a user certificate instead of using a static
 `-cert.pub`:
 
-- `private_key_file` is the subject key; `use_agent` is rejected and an
-  adjacent `-cert.pub` is ignored.
+- `ssh.private_key` names the subject key; it must be file-backed (a
+  `private_key_file` declaration), and `use_agent` is rejected. An adjacent
+  `-cert.pub` is ignored.
 - `ttl` defaults to `10m` and must be between `1m` and `24h`.
 - Certificates are issued on first dial and reissued before expiry. Pooled
   connections close at the refresh deadline, never during a task.
@@ -22,19 +24,32 @@ options; the others cover [host keys](./106-howto-ssh-host-keys.md) and
 
 ## Internal CA
 
-With your own CA key:
+With your own CA key, declare the mechanism in `project.yml`:
+
+```yaml
+projects:
+  - name: site
+    path: /opt/strangle/site
+    ssh_keys:
+      - name: deploy
+        private_key_file: /run/secrets/ssh/id_ed25519
+    ssh_certificates:
+      - name: lab
+        backend: internal
+        ttl: 10m
+        principals: [deploy]
+        key_id_prefix: strangle
+        internal:
+          ca_key_file: /run/secrets/ssh_ca_key
+```
+
+and reference it by label from `strangle.yml`:
 
 ```yaml
 options:
   ssh:
-    private_key_file: /run/secrets/ssh/id_ed25519
-    certificate:
-      backend: internal
-      ttl: 10m
-      principals: [deploy]
-      key_id_prefix: strangle
-      internal:
-        ca_key_file: /run/secrets/ssh_ca_key
+    private_key: deploy # the ssh_keys name
+    certificate: lab # the ssh_certificates name
 ```
 
 The CA key must be unencrypted PEM and readable by the worker; keep it outside
@@ -51,21 +66,25 @@ ssh-keygen -t ed25519 -N '' -C strangle-user-ca -f ssh-user-ca
 Or have Vault/OpenBao sign for you:
 
 ```yaml
-options:
-  ssh:
-    private_key_file: /run/secrets/ssh/id_ed25519
-    certificate:
-      backend: vault
-      ttl: 15m
-      vault:
-        addr: https://vault.example.com
-        namespace: team-a # optional
-        mount: ssh # default ssh
-        role: strangle
-        auth_mount: approle # default approle
-        role_id_file: /run/secrets/vault_role_id
-        secret_id_file: /run/secrets/vault_secret_id
-        ca_cert_file: /etc/ssl/vault-ca.pem
+projects:
+  - name: site
+    path: /opt/strangle/site
+    ssh_keys:
+      - name: deploy
+        private_key_file: /run/secrets/ssh/id_ed25519
+    ssh_certificates:
+      - name: lab
+        backend: vault
+        ttl: 15m
+        vault:
+          addr: https://vault.example.com
+          namespace: team-a # optional
+          mount: ssh # default ssh
+          role: strangle
+          auth_mount: approle # default approle
+          role_id_file: /run/secrets/vault_role_id
+          secret_id_file: /run/secrets/vault_secret_id
+          ca_cert_file: /etc/ssl/vault-ca.pem
 ```
 
 Inline `role_id`/`secret_id` work, but files are preferable. The subject key

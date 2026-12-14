@@ -31,7 +31,9 @@ project's playbooks.
 | `projects[].retention.max_age`    | no limit                     | `720h`                            | Delete finished runs older than this; `-1h` (any negative) never cleans.                                                                                                                                                           |
 | `projects[].retention.max_count`  | no limit                     | `1000`                            | Keep the newest N finished runs; `-1` never cleans.                                                                                                                                                                                |
 | `projects[].host_cleanup.delay`   | server policy                | `720h`                            | Remove hosts unseen for this long once they leave the inventory; `-1h` (any negative) never cleans.                                                                                                                                |
-| `projects[].ssh_keys`             | —                            | see below                         | Private keys loaded into the database at startup and offered to workers dialing this project's hosts.                                                                                                                              |
+| `projects[].ssh_keys`             | —                            | `[{name, private_key(_file)}]`   | Private keys loaded into the database at startup and offered to workers dialing this project's hosts; `strangle.yml` references them by name.                                                                                      |
+| `projects[].ssh_certificates`     | —                            | `[{name, backend}]`              | Short-lived user certificate signing mechanisms, referenced by name from `strangle.yml` (`ssh.certificate`); see the [SSH reference](./205-reference-ssh.md).                                                                         |
+| `projects[].ssh_host_keys`        | —                            | `[{name, known_hosts_file}]`     | Host-key verification material (known-hosts files, host CA public keys), referenced by name from `strangle.yml` (`ssh.host_key`).                                                                                                   |
 | `projects[].roles`                | `{}`                         | `{ ops: secret-manager }`         | Project-scoped `group: role` mappings applied on top of server.yml's `auth.roles` (see [Roles](./202-reference-server-yml.md#roles)).                                                                                              |
 
 A project's `roles` block maps directory group names to the role they grant in
@@ -48,6 +50,13 @@ inherited), and the maintenance interval is process-wide.
 (inline PEM) or `private_key_file` (relative paths resolve against
 `project.yml`), plus an optional `passphrase`. See the
 [Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md).
+
+`ssh_certificates[]` and `ssh_host_keys[]` entries also need a unique `name`.
+All paths in these blocks resolve against `project.yml` and must exist when
+the config loads; a certificate subject key referenced from `strangle.yml`
+must be file-backed (a `private_key_file` declaration). The certificate and
+host-key blocks are validated at load time (backend, TTL bounds, Vault role
+and credentials); see the [SSH reference](./205-reference-ssh.md).
 
 Vars keys follow `[A-Za-z0-9._-]`; `Name` and `Branch` are reserved.
 
@@ -75,4 +84,14 @@ projects:
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
+    ssh_certificates:
+      - name: lab
+        backend: internal
+        ttl: 15m
+        principals: [deploy]
+        internal:
+          ca_key_file: /run/secrets/ssh/user_ca
+    ssh_host_keys:
+      - name: gh
+        known_hosts_file: /etc/strangle/known_hosts
 ```

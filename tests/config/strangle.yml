@@ -68,21 +68,30 @@ playbooks:
 #   vault_password_file: /run/secrets/ansible_vault
 #
 # Optional Go-managed SSH transport (persistent connections, no ssh process).
+# This file comes from a (possibly semi-trusted) Ansible repository, so it
+# references auth mechanisms by label only — the labeled mechanisms and their
+# paths are declared in the project's project.yml (ssh_keys,
+# ssh_certificates, ssh_host_keys). File paths here are rejected outright.
 # The default host_key_policy is api; see the README for the full option set.
 #   ssh:
 #     enabled: true
-#     private_key_file: ~/.ssh/id_ed25519
+#     private_key: deploy      # name of an ssh_keys entry in project.yml
 #     use_agent: true
 #     host_key_policy: api
 #
-# Short-lived SSH user certificates (requires private_key_file, ignores
-# use_agent and an adjacent -cert.pub). See docs/013-howto-ssh.md:
-#   certificate:
-#     backend: internal        # or vault
-#     ttl: 10m
-#     principals: [deploy]
-#     internal:
-#       ca_key_file: /run/secrets/ssh_ca_key
+# Short-lived SSH user certificates (requires private_key, ignores use_agent
+# and an adjacent -cert.pub). `certificate` names an ssh_certificates entry
+# in project.yml:
+#   private_key: deploy        # the ssh_keys name; must be file-backed
+#   certificate: lab           # the ssh_certificates name
+# The entry in project.yml then carries, for example:
+#   ssh_certificates:
+#     - name: lab
+#       backend: internal      # or vault
+#       ttl: 10m
+#       principals: [deploy]
+#       internal:
+#         ca_key_file: /run/secrets/ssh_ca_key
 #   # For Vault, use instead:
 #   #   backend: vault
 #   #   vault:
@@ -90,3 +99,8 @@ playbooks:
 #   #     role: strangle
 #   #     role_id_file: /run/secrets/vault_role_id
 #   #     secret_id_file: /run/secrets/vault_secret_id
+#
+# Host-key verification files (known_hosts, host CAs) are declared under
+# ssh_host_keys in project.yml and referenced by label:
+#   host_key_policy: known_hosts   # or ca
+#   host_key: lab                 # name of an ssh_host_keys entry

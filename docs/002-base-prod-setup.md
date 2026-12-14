@@ -127,6 +127,13 @@ registers an Ansible project, clones its git repository into `path`, pulls it
 every minute and authenticates with the named SSH key. All four checkouts live
 under `/var/lib/strangle/`.
 
+The `ssh_keys` entries are **deploy keys for GitHub sync only**: GitHub
+authenticates with a static public key and does not accept SSH user
+certificates, so the repository clones keep a long-lived key. The connections
+from the playbooks to the managed hosts use short-lived SSH certificates
+instead (section 8); those are declared here in `project.yml` and referenced
+by label from each project's `strangle.yml`.
+
 Each cloned repository must contain its own `strangle.yml` declaring the
 playbooks to run; see [Set up an Ansible project](./102-howto-project-setup.md).
 
@@ -226,6 +233,66 @@ ssh-keygen -t ed25519 -N '' -C strangle-user-ca -f /etc/strangle/ssh/user_ca
 ssh-keygen -t ed25519 -N '' -C strangle-ansible -f /etc/strangle/ssh/ansible.key
 ```
 
+The CA private key never leaves the Strangle host: Strangle signs a
+certificate for the subject key on first dial and reissues it before expiry,
+so no long-lived key is stored on the targets.
+
+### Issue the certificates from each project
+
+The mechanism declarations are admin-controlled and go in each project's
+`project.yml`; the `strangle.yml` files from the Ansible repositories only
+reference them by label (see
+[Set up SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md)).
+Add the subject key and the certificate mechanism to each project entry:
+
+```yaml
+# project.yml, one project entry
+projects:
+  - name: homelab
+    path: /var/lib/strangle/homelab
+    # ... git: block as above ...
+    ssh_keys:
+      - name: homelab # GitHub sync key (above)
+        private_key_file: /etc/strangle/ssh/homelab.key
+      - name: ansible # certificate subject key
+        private_key_file: /etc/strangle/ssh/ansible.key
+    ssh_certificates:
+      - name: lab
+        backend: internal # sign locally with the CA key, no Vault needed
+        ttl: 10m # default; between 1m and 24h
+        principals:
+          - kakwa # login account on the targets
+        key_id_prefix: strangle
+        internal:
+          ca_key_file: /etc/strangle/ssh/user_ca
+```
+
+and reference the labels once at the project level in `strangle.yml`, so every
+playbook inherits them:
+
+```yaml
+# strangle.yml, at the root of each project repository
+options:
+  ssh:
+    # Subject key: Strangle sends a short-lived certificate signed with the
+    # CA above instead of the raw key.
+    private_key: ansible
+    certificate: lab
+```
+
+Notes:
+
+- The endpoint user is always added as a principal, so `principals` only needs
+  the extra accounts the playbooks dial.
+- Use either a static key (`private_key`/`use_agent`/`password`) or a
+  `certificate` label, not both; with `certificate` set, the `private_key`
+  above is the subject key the certificate is issued for.
+- File paths in `strangle.yml` are rejected outright, so a compromised
+  repository cannot point Strangle at server-side files; unknown labels fail
+  the config load.
+- `options.ssh` is frozen at worker start, so changing it requires a restart of
+  `strangle-server`.
+
 ### Deploy the user CA on a Debian target
 
 The targets only need the CA public key in `TrustedUserCAKeys`. On a Debian
@@ -273,8 +340,10 @@ ssh kakwa@sun.kakwalab.ovh '
 ssh-copy-id -i /etc/strangle/ssh/ansible.key.pub kakwa@sun.kakwalab.ovh
 ```
 
-Its `strangle.yml` uses the `kakwa` account, enables privilege escalation for
-the playbook and authenticates with the static `netbsd` key:
+The project's `project.yml` declares the static `netbsd` key as an `ssh_keys`
+entry (see the example above) but no `ssh_certificates` entry, and its
+`strangle.yml` uses the `kakwa` account, enables privilege escalation for the
+playbook and authenticates with the static key by label:
 
 ```yaml
 playbooks:
@@ -284,7 +353,12 @@ playbooks:
     options:
       user: kakwa
       become: true
-      private_key_file: /etc/strangle/ssh/netbsd.key
+      ssh:
+        # Static key: this target does not trust the user CA, so it dials
+        # with the static netbsd key instead of a certificate. No certificate
+        # label here (a project-level certificate would apply to every
+        # playbook of this project).
+        private_key: netbsd
 ```
 
 With the default `api` host-key policy, approve the target host key in the UI

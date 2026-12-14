@@ -3,6 +3,7 @@ package cfg
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,15 @@ type ProjectSpec struct {
 	// SSHKeys are private keys loaded into the database at startup and
 	// offered to workers dialing hosts of this project.
 	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
+	// SSHCertificates are the short-lived certificate authorities the
+	// project's strangle.yml may reference by name through
+	// `ssh.certificate`. The signing material paths resolve against
+	// project.yml, like ssh_keys.
+	SSHCertificates []SSHCertificateSpec `yaml:"ssh_certificates,omitempty"`
+	// SSHHostKeys are the host-key verification sources the project's
+	// strangle.yml may reference by name through `ssh.host_key`. The
+	// paths resolve against project.yml.
+	SSHHostKeys []SSHHostKeySpec `yaml:"ssh_host_keys,omitempty"`
 	// Roles maps directory (LDAP/OAuth2) group names to the role they grant
 	// in this project, on top of server.yml's auth.roles mapping. Project
 	// mappings only raise the role for this project; they never lower it.
@@ -107,12 +117,77 @@ type ProjectSpec struct {
 // SSHKeySpec is one private key declared in project.yml. PrivateKey may
 // hold the PEM material inline, or PrivateKeyFile may point at a file (paths
 // resolve against project.yml). Managers load the resolved key into the
-// database at startup, so the YAML stays the source of truth for these keys.
+// database at startup, so the YAML stays the source of truth for these keys;
+// the resolved absolute path stays in PrivateKeyFile so a playbook can
+// reference the key by name and still read it when it dials.
 type SSHKeySpec struct {
 	Name           string `yaml:"name"`
 	PrivateKey     string `yaml:"private_key,omitempty"`
 	PrivateKeyFile string `yaml:"private_key_file,omitempty"`
 	Passphrase     string `yaml:"passphrase,omitempty"`
+}
+
+// SSHCertificateSpec is one short-lived certificate authority declared in
+// project.yml. The project's strangle.yml references it by name through
+// `ssh.certificate`; the repository itself never names signing material.
+// File paths resolve against project.yml's directory at load time.
+type SSHCertificateSpec struct {
+	// Name identifies the certificate authority in the project; it is
+	// referenced by `ssh.certificate` in strangle.yml.
+	Name string `yaml:"name"`
+	// Backend selects how certificates are signed: internal (a local CA
+	// private key) or vault (Vault's SSH secrets engine).
+	Backend CertificateBackend `yaml:"backend"`
+	// TTL is the requested certificate validity, between 1m and 24h. It
+	// defaults to 10m.
+	TTL string `yaml:"ttl,omitempty"`
+	// Principals are the additional identity principals requested for the
+	// certificate; the connecting user is always added.
+	Principals []string `yaml:"principals,omitempty"`
+	// KeyIDPrefix prefixes the certificate key IDs; it defaults to
+	// strangle.
+	KeyIDPrefix string `yaml:"key_id_prefix,omitempty"`
+	// Internal configures the internal backend.
+	Internal *SSHCertInternalSpec `yaml:"internal,omitempty"`
+	// Vault configures the vault backend.
+	Vault *SSHCertVaultSpec `yaml:"vault,omitempty"`
+}
+
+// SSHCertInternalSpec configures signing with a local CA private key.
+type SSHCertInternalSpec struct {
+	// CAKeyFile is the CA private key in PEM form.
+	CAKeyFile string `yaml:"ca_key_file"`
+}
+
+// SSHCertVaultSpec configures Vault's SSH secrets engine. Credentials can
+// come from YAML or, preferably, from files (e.g. mounted AppRole secrets).
+// File paths resolve against project.yml's directory at load time.
+type SSHCertVaultSpec struct {
+	Addr         string `yaml:"addr"`
+	Namespace    string `yaml:"namespace,omitempty"`
+	Mount        string `yaml:"mount,omitempty"`
+	Role         string `yaml:"role"`
+	AuthMount    string `yaml:"auth_mount,omitempty"`
+	RoleID       string `yaml:"role_id,omitempty"`
+	RoleIDFile   string `yaml:"role_id_file,omitempty"`
+	SecretID     string `yaml:"secret_id,omitempty"`
+	SecretIDFile string `yaml:"secret_id_file,omitempty"`
+	CACertFile   string `yaml:"ca_cert_file,omitempty"`
+}
+
+// SSHHostKeySpec is one host-key verification source declared in
+// project.yml. The project's strangle.yml references it by name through
+// `ssh.host_key`;
+// which half the policy uses depends on the playbook's host_key_policy. File
+// paths resolve against project.yml's directory at load time.
+type SSHHostKeySpec struct {
+	// Name identifies the host-key source in the project; it is referenced
+	// by `ssh.host_keys` in strangle.yml.
+	Name string `yaml:"name"`
+	// KnownHostsFile is the known_hosts file of the known_hosts policy.
+	KnownHostsFile string `yaml:"known_hosts_file,omitempty"`
+	// CAFiles are the host-certificate CA files of the ca policy.
+	CAFiles []string `yaml:"ca_files,omitempty"`
 }
 
 // GitConfig describes the upstream git repository of a project. When set,
@@ -255,7 +330,8 @@ func validateProjectVars(spec *ProjectSpec) error {
 // resolveSSHKeys reads the key material of one project's ssh_keys list
 // and validates that every entry parses as an SSH private key. Relative
 // private_key_file paths resolve against project.yml's directory, the same
-// way project paths do.
+// way project paths do; the resolved absolute path is kept so a playbook
+// can reference the key by name and still read it at dial time.
 func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
 	out := make([]SSHKeySpec, 0, len(specs))
 	seen := map[string]struct{}{}
@@ -282,8 +358,8 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 				return nil, fmt.Errorf("%s: read private key: %w", where, err)
 			}
 			spec.PrivateKey = string(data)
+			spec.PrivateKeyFile = path
 		}
-		spec.PrivateKeyFile = ""
 		out = append(out, spec)
 	}
 	// Parse after every entry has been checked so structural mistakes (such
@@ -300,6 +376,154 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 		}
 	}
 	return out, nil
+}
+
+// resolveSSHCertificates validates one project's ssh_certificates list and
+// resolves its signing material paths against project.yml's directory. The
+// project's strangle.yml references these entries by name only; everything a
+// semi-trusted repository could point at arbitrary paths with lives here.
+func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label string) ([]SSHCertificateSpec, error) {
+	out := make([]SSHCertificateSpec, 0, len(specs))
+	seen := map[string]struct{}{}
+	for i, spec := range specs {
+		where := fmt.Sprintf("%s: ssh_certificates[%d]", label, i)
+		if spec.Name == "" {
+			return nil, errors.New(where + " needs a name")
+		}
+		if _, dup := seen[spec.Name]; dup {
+			return nil, fmt.Errorf("%s: duplicate certificate name %q", where, spec.Name)
+		}
+		seen[spec.Name] = struct{}{}
+		if !spec.Backend.Valid() {
+			return nil, fmt.Errorf("%s: backend must be %q or %q (got %q)",
+				where, CertificateInternal, CertificateVault, spec.Backend)
+		}
+		if spec.TTL == "" {
+			spec.TTL = "10m"
+		} else {
+			ttl, err := time.ParseDuration(spec.TTL)
+			if err != nil {
+				return nil, fmt.Errorf("%s: ttl %q is not a duration: %w", where, spec.TTL, err)
+			}
+			if ttl < time.Minute || ttl > 24*time.Hour {
+				return nil, fmt.Errorf("%s: ttl %q must be between 1m and 24h", where, spec.TTL)
+			}
+		}
+		if spec.KeyIDPrefix == "" {
+			spec.KeyIDPrefix = "strangle"
+		}
+
+		switch spec.Backend {
+		case CertificateInternal:
+			if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
+				return nil, errors.New(where + ": internal requires internal.ca_key_file")
+			}
+			if spec.Vault != nil {
+				return nil, errors.New(where + ": the internal backend does not take a vault block")
+			}
+			internal := *spec.Internal
+			caKeyFile, err := resolveConfigPath(dir, where, "ca_key_file", internal.CAKeyFile)
+			if err != nil {
+				return nil, err
+			}
+			internal.CAKeyFile = caKeyFile
+			spec.Internal = &internal
+		case CertificateVault:
+			if spec.Vault == nil {
+				return nil, errors.New(where + ": vault requires a vault block")
+			}
+			if spec.Internal != nil {
+				return nil, errors.New(where + ": the vault backend does not take an internal block")
+			}
+			v := spec.Vault
+			u, err := url.Parse(v.Addr)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return nil, fmt.Errorf("%s: vault.addr %q must be an http(s) URL", where, v.Addr)
+			}
+			if v.Role == "" {
+				return nil, errors.New(where + ": vault.role is required")
+			}
+			if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
+				return nil, errors.New(where + ": vault requires role_id/secret_id or role_id_file/secret_id_file")
+			}
+			if v.Mount == "" {
+				v.Mount = "ssh"
+			}
+			if v.AuthMount == "" {
+				v.AuthMount = "approle"
+			}
+			v.RoleIDFile, err = resolveConfigPath(dir, where, "role_id_file", v.RoleIDFile)
+			if err != nil {
+				return nil, err
+			}
+			v.SecretIDFile, err = resolveConfigPath(dir, where, "secret_id_file", v.SecretIDFile)
+			if err != nil {
+				return nil, err
+			}
+			v.CACertFile, err = resolveConfigPath(dir, where, "ca_cert_file", v.CACertFile)
+			if err != nil {
+				return nil, err
+			}
+			spec.Vault = v
+		}
+		out = append(out, spec)
+	}
+	return out, nil
+}
+
+// resolveSSHHostKeys validates one project's ssh_host_keys list and resolves
+// its verification file paths against project.yml's directory.
+func resolveSSHHostKeys(specs []SSHHostKeySpec, dir, label string) ([]SSHHostKeySpec, error) {
+	out := make([]SSHHostKeySpec, 0, len(specs))
+	seen := map[string]struct{}{}
+	for i, spec := range specs {
+		where := fmt.Sprintf("%s: ssh_host_keys[%d]", label, i)
+		if spec.Name == "" {
+			return nil, errors.New(where + " needs a name")
+		}
+		if _, dup := seen[spec.Name]; dup {
+			return nil, fmt.Errorf("%s: duplicate host key name %q", where, spec.Name)
+		}
+		seen[spec.Name] = struct{}{}
+		if spec.KnownHostsFile == "" && len(spec.CAFiles) == 0 {
+			return nil, errors.New(where + " needs a known_hosts_file or ca_files")
+		}
+		if spec.KnownHostsFile != "" {
+			path, err := resolveConfigPath(dir, where, "known_hosts_file", spec.KnownHostsFile)
+			if err != nil {
+				return nil, err
+			}
+			spec.KnownHostsFile = path
+		}
+		caFiles := make([]string, len(spec.CAFiles))
+		for j, ca := range spec.CAFiles {
+			path, err := resolveConfigPath(dir, where, "ca_files", ca)
+			if err != nil {
+				return nil, err
+			}
+			caFiles[j] = path
+		}
+		spec.CAFiles = caFiles
+		out = append(out, spec)
+	}
+	return out, nil
+}
+
+// resolveConfigPath resolves one declared file path against the directory of
+// project.yml and requires that it exists, so a typo fails at load instead of
+// at the first dial. Empty paths pass through untouched.
+func resolveConfigPath(dir, where, field, path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	//nolint:gosec // G304: path is an operator-specified configuration file
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("%s: %s: %w", where, field, err)
+	}
+	return path, nil
 }
 
 // validateGit checks one project's git block and resolves its file paths
@@ -416,6 +640,16 @@ func Load(serverPath, projectPath string) (Config, error) {
 			return Config{}, err
 		}
 		spec.SSHKeys = keys
+		certs, err := resolveSSHCertificates(spec.SSHCertificates, projectDir, label)
+		if err != nil {
+			return Config{}, err
+		}
+		spec.SSHCertificates = certs
+		hostKeys, err := resolveSSHHostKeys(spec.SSHHostKeys, projectDir, label)
+		if err != nil {
+			return Config{}, err
+		}
+		spec.SSHHostKeys = hostKeys
 		if spec.Git.IsSet() {
 			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
@@ -426,15 +660,17 @@ func Load(serverPath, projectPath string) (Config, error) {
 			// and may not exist before the first clone; the project
 			// manager loads it once the checkout is in place.
 			cfg.Projects = append(cfg.Projects, ProjectConfig{
-				Name:        spec.Name,
-				Path:        path,
-				Git:         spec.Git,
-				Retention:   spec.Retention,
-				HostCleanup: spec.HostCleanup,
-				WorkingDir:  path,
-				Vars:        spec.Vars,
-				SSHKeys:     keys,
-				Roles:       spec.Roles,
+				Name:            spec.Name,
+				Path:            path,
+				Git:             spec.Git,
+				Retention:       spec.Retention,
+				HostCleanup:     spec.HostCleanup,
+				WorkingDir:      path,
+				Vars:            spec.Vars,
+				SSHKeys:         keys,
+				SSHCertificates: certs,
+				SSHHostKeys:     hostKeys,
+				Roles:           spec.Roles,
 			})
 			continue
 		}

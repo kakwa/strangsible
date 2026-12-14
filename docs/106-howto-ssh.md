@@ -46,9 +46,11 @@ depends on how host keys are provisioned — pre-signed certificates or manual
 approval of pending keys — and on the acceptance policy for the remaining
 cases.
 
-Once the host is trusted, strangle authenticates with either a static key
-(`private_key_file` or `use_agent`) or a short-lived certificate. A `password`
-fallback exists but is discouraged.
+Once the host is trusted, strangle authenticates with a static key
+(`private_key` label or `use_agent`) or a short-lived certificate
+(`certificate` label). `strangle.yml` references authentication and host-key
+mechanisms by the labels declared in `project.yml`, never by file path. A
+`password` fallback exists but is discouraged.
 
 ## Next steps
 

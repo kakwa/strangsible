@@ -19,15 +19,27 @@ cases.
 ## Pre-signed host keys
 
 With the `ca` policy, strangle trusts any host presenting a certificate signed
-by one of the `ca_files` CAs — no per-host approval, scales to a fleet:
+by one of the `ca_files` CAs — no per-host approval, scales to a fleet.
+Declare the CA public keys in `project.yml` and reference them by label:
 
 ```yaml
+# project.yml
+projects:
+  - name: site
+    path: /opt/strangle/site
+    ssh_host_keys:
+      - name: lab
+        ca_files:
+          - /run/secrets/ssh_host_ca.pub # host CA public key, authorized_keys format
+```
+
+```yaml
+# strangle.yml — labels only; the material lives in project.yml
 options:
   ssh:
     user: deploy
     host_key_policy: ca
-    ca_files:
-      - /run/secrets/ssh_host_ca.pub # host CA public key, authorized_keys format
+    host_key: lab
 ```
 
 Generate the host CA once, out of band; the private key stays with the hosts,
@@ -97,13 +109,14 @@ optional `fingerprint` must match the pending key. Changed keys are rejected.
 The `host_key_policy` option decides what happens when a host's key is
 unknown or changes:
 
-| Policy          | Behavior                                                                         |
-| --------------- | -------------------------------------------------------------------------------- |
-| `api` (default) | Unknown keys become pending and block the connection; changed keys are rejected. |
-| `known_hosts`   | Strict check against `known_hosts_file`.                                         |
-| `ca`            | Trust host certificates signed by `ca_files`.                                    |
-| `auto`          | Trust the first key, reject later changes.                                       |
-| `insecure`      | Accept anything; development only.                                               |
+| Policy          | Behavior                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `api` (default) | Unknown keys become pending and block the connection; changed keys are rejected.                                          |
+| `known_hosts`   | Strict check against the `known_hosts_file` of the referenced `ssh_host_keys` entry (`host_key`).                          |
+| `ca`            | Trust host certificates signed by the `ca_files` of the referenced entry (`host_key`).                                    |
+| `auto`          | Trust the first key, reject later changes.                                                                                |
+| `insecure`      | Accept anything; development only.                                                                                         |
 
 Trust decisions live in the database, per project, and are shared by all its
-playbooks. Only `known_hosts_file` is file-based.
+playbooks. The `known_hosts` and `ca` policies require `host_key`; the other
+policies reject it.

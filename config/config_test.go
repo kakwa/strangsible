@@ -167,8 +167,10 @@ database:
 		Expect(site.Options.SSH.Port).To(Equal(2222))
 		Expect(site.Options.SSH.HostKeyPolicy).To(Equal(PolicyAuto))
 		Expect(site.Options.SSH.User).To(Equal("deploy"))
-		prefix := filepath.Join(targetDir, "strangle.site")
-		Expect(site.Options.SSH.KnownHostsFile).To(Equal(prefix + ".known_hosts"))
+		// Host-key files only come from project.yml declarations; the
+		// auto policy needs no path.
+		Expect(site.Options.SSH.KnownHostsFile).To(BeEmpty())
+		Expect(site.Options.SSH.CAFiles).To(BeEmpty())
 
 		dns := tr.Playbooks[1]
 		Expect(dns.Name).To(Equal("dns"))
@@ -440,15 +442,13 @@ playbooks:
 		Expect(pb.Schedule).To(BeEmpty())
 		// Every playbook resolves to a complete SSH configuration: the
 		// strangle_ssh connection is always used, so even a playbook without
-		// an ssh block gets defaults (user fallback, port, policy, known
-		// hosts path).
+		// an ssh block gets defaults (user fallback, port, policy).
 		Expect(pb.Options.Connection).To(Equal("strangle_ssh"))
 		Expect(pb.Options.SSH.Enabled).To(BeTrue())
 		Expect(pb.Options.SSH.User).To(BeEmpty())
 		Expect(pb.Options.SSH.Port).To(Equal(22))
 		Expect(pb.Options.SSH.HostKeyPolicy).To(Equal(PolicyAPI))
-		prefix := filepath.Join(targetDir, "strangle.site")
-		Expect(pb.Options.SSH.KnownHostsFile).To(Equal(prefix + ".known_hosts"))
+		Expect(pb.Options.SSH.KnownHostsFile).To(BeEmpty())
 		Expect(pb.Options.Become).To(BeFalse())
 		Expect(pb.Options.User).To(BeEmpty())
 		Expect(pb.PlaybookPath()).To(Equal("/abs/site.yml"))
@@ -1052,18 +1052,23 @@ projects:
 	})
 })
 
-var _ = Describe("TestLoadSSHKeys", func() {
-	// testPEM returns an unencrypted ed25519 private key in PEM form.
-	testPEM := func() string {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		block, err := ssh.MarshalPrivateKey(priv, "")
-		Expect(err).NotTo(HaveOccurred())
-		return string(pem.EncodeToMemory(block))
+// testKeyPEM returns an unencrypted ed25519 private key in PEM form.
+func testKeyPEM() (string, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
 	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(block)), nil
+}
 
+var _ = Describe("TestLoadSSHKeys", func() {
 	It("loads inline and file-based keys into the resolved project", func() {
-		material := testPEM()
+		material, err := testKeyPEM()
+		Expect(err).NotTo(HaveOccurred())
 		inline := strings.ReplaceAll(strings.TrimSpace(material), "\n", "\n          ")
 		serverPath, projectPath, err := writeTree("", fmt.Sprintf(`
 projects:
@@ -1089,7 +1094,9 @@ projects:
 		Expect(keys[0].PrivateKeyFile).To(BeEmpty())
 		Expect(strings.TrimSpace(keys[0].PrivateKey)).To(Equal(strings.TrimSpace(material)))
 		Expect(keys[1].Name).To(Equal("from_file"))
-		Expect(keys[1].PrivateKeyFile).To(BeEmpty())
+		// File-based keys keep their resolved absolute path so a playbook
+		// can reference them by name and read the key when it dials.
+		Expect(keys[1].PrivateKeyFile).To(Equal(filepath.Join(dir, "keys", "id_ed25519")))
 		Expect(strings.TrimSpace(keys[1].PrivateKey)).To(Equal(strings.TrimSpace(material)))
 	})
 
@@ -1128,7 +1135,58 @@ var _ = Describe("TestHostKeyPolicyValid", func() {
 	})
 })
 
-const strangleInternalCert = `
+// writeTouch creates an empty file under dir so a declared config path
+// passes the load-time existence check. Only private keys need parseable
+// content; the resolvers just stat the other files.
+func writeTouch(dir, rel string) string {
+	path := filepath.Join(dir, rel)
+	Expect(writeFile(path, "")).To(Succeed())
+	return path
+}
+
+// projectSSHLabels declares one file-backed key, an internal certificate CA
+// and two host-key sources; the tests reference them by label only.
+const projectSSHLabels = `
+projects:
+  - name: one
+    path: __TARGET__
+    ssh_keys:
+      - name: deploy
+        private_key_file: keys/id_ed25519
+    ssh_certificates:
+      - name: lab
+        backend: internal
+        principals: [ubuntu]
+        internal:
+          ca_key_file: ca/id_ed25519_ca
+    ssh_host_keys:
+      - name: gh
+        known_hosts_file: known_hosts
+      - name: hosts
+        ca_files: [hosts_ca.pub]
+`
+
+// writeLabelFiles writes the key material and touches the other declared
+// files of projectSSHLabels, returning the server and project paths plus
+// the resolved absolute paths of every declared file.
+func writeLabelFiles(server, project, strangle string) (string, string, map[string]string) {
+	serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", project, strangle)
+	Expect(err).NotTo(HaveOccurred())
+	dir := filepath.Dir(projectPath)
+	material, err := testKeyPEM()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(writeFile(filepath.Join(dir, "keys", "id_ed25519"), material)).To(Succeed())
+	return serverPath, projectPath, map[string]string{
+		"key":      filepath.Join(dir, "keys", "id_ed25519"),
+		"ca":       writeTouch(dir, "ca/id_ed25519_ca"),
+		"kh":       writeTouch(dir, "known_hosts"),
+		"hosts_ca": writeTouch(dir, "hosts_ca.pub"),
+	}
+}
+
+var _ = Describe("TestLoadSSHNameReferences", func() {
+	It("resolves private key and certificate labels into the runtime config", func() {
+		strangle := `
 playbooks:
   - name: site
     playbook: site.yml
@@ -1136,78 +1194,196 @@ playbooks:
     options:
       ssh:
         enabled: true
-        private_key_file: id_ed25519
+        private_key: deploy
+        certificate: lab
         host_key_policy: auto
-        certificate:
-          backend: internal
-          principals: [deploy, ubuntu]
-          internal:
-            ca_key_file: /etc/strangle/ssh_ca
 `
-
-var _ = Describe("TestLoadInternalCertificateConfig", func() {
-	It("loads an internal CA certificate configuration with defaults", func() {
-		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangleInternalCert)
-		Expect(err).NotTo(HaveOccurred())
+		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangle)
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		project, ok := cfg.Project("one")
 		Expect(ok).To(BeTrue())
 		Expect(project.Playbooks).To(HaveLen(1))
-		cert := project.Playbooks[0].Options.SSH.Certificate
+		ssh := project.Playbooks[0].Options.SSH
+		Expect(ssh.PrivateKeyFile).To(Equal(paths["key"]))
+		cert := ssh.Certificate
 		Expect(cert).NotTo(BeNil())
 		Expect(cert.Backend).To(Equal(CertificateInternal))
 		Expect(cert.TTL).To(Equal(10 * time.Minute))
 		Expect(cert.KeyIDPrefix).To(Equal("strangle"))
-		Expect(cert.Internal.CAKeyFile).To(Equal("/etc/strangle/ssh_ca"))
-		Expect(cert.Principals).To(ConsistOf("deploy", "ubuntu"))
+		Expect(cert.Internal.CAKeyFile).To(Equal(paths["ca"]))
+		Expect(cert.Principals).To(ConsistOf("ubuntu"))
+		// The auto policy trusts the database, so no verification files.
+		Expect(ssh.KnownHostsFile).To(BeEmpty())
+		Expect(ssh.CAFiles).To(BeEmpty())
 	})
-})
 
-var _ = Describe("TestLoadCertificateMergeAndVaultDefaults", func() {
-	It("merges project-level and playbook certificate options with vault defaults", func() {
+	It("resolves host_key labels for the known_hosts and ca policies", func() {
+		strangle := `
+playbooks:
+  - name: kh
+    playbook: site.yml
+    inventory: inventory
+    options:
+      ssh:
+        host_key_policy: known_hosts
+        host_key: gh
+  - name: ca
+    playbook: site.yml
+    inventory: inventory
+    options:
+      ssh:
+        host_key_policy: ca
+        host_key: hosts
+`
+		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangle)
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, _ := cfg.Project("one")
+		khPB, ok := project.Playbook("kh")
+		Expect(ok).To(BeTrue())
+		Expect(khPB.Options.SSH.KnownHostsFile).To(Equal(paths["kh"]))
+		Expect(khPB.Options.SSH.CAFiles).To(BeEmpty())
+		caPB, ok := project.Playbook("ca")
+		Expect(ok).To(BeTrue())
+		Expect(caPB.Options.SSH.KnownHostsFile).To(BeEmpty())
+		Expect(caPB.Options.SSH.CAFiles).To(ConsistOf(paths["hosts_ca"]))
+	})
+
+	It("merges project-level and playbook-level SSH labels", func() {
 		strangle := `
 options:
   ssh:
-    enabled: true
-    private_key_file: id_ed25519
-    host_key_policy: auto
-    certificate:
-      backend: vault
-      ttl: 15m
-      key_id_prefix: lab
-      vault:
-        addr: https://vault.example.com
-        role: strangle
-        role_id_file: /run/secrets/role_id
-        secret_id_file: /run/secrets/secret_id
-        ca_cert_file: /etc/ssl/vault-ca.pem
+    private_key: deploy
 playbooks:
   - name: site
     playbook: site.yml
     inventory: inventory
     options:
       ssh:
-        certificate:
-          ttl: 30m
-          principals: [deploy]
-          vault:
-            mount: ssh-lab
+        certificate: lab
 `
-		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangle)
-		Expect(err).NotTo(HaveOccurred())
+		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangle)
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		project, _ := cfg.Project("one")
-		cert := project.Playbooks[0].Options.SSH.Certificate
+		ssh := project.Playbooks[0].Options.SSH
+		Expect(ssh.PrivateKeyFile).To(Equal(paths["key"]))
+		Expect(ssh.Certificate).NotTo(BeNil())
+		Expect(ssh.Certificate.Internal.CAKeyFile).To(Equal(paths["ca"]))
+	})
+
+	It("applies the vault defaults at project.yml load time", func() {
+		project := `
+projects:
+  - name: one
+    path: __TARGET__
+    ssh_keys:
+      - name: deploy
+        private_key_file: keys/id_ed25519
+    ssh_certificates:
+      - name: lab
+        backend: vault
+        ttl: 15m
+        key_id_prefix: lab
+        vault:
+          addr: https://vault.example.com
+          role: strangle
+          role_id: r
+          secret_id: s
+`
+		strangle := `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    options:
+      ssh:
+        private_key: deploy
+        certificate: lab
+`
+		serverPath, projectPath, _ := writeLabelFiles("", project, strangle)
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project2, _ := cfg.Project("one")
+		cert := project2.Playbooks[0].Options.SSH.Certificate
 		Expect(cert).NotTo(BeNil())
-		Expect(cert.TTL).To(Equal(30 * time.Minute))
+		Expect(cert.Backend).To(Equal(CertificateVault))
+		Expect(cert.TTL).To(Equal(15 * time.Minute))
 		Expect(cert.KeyIDPrefix).To(Equal("lab"))
-		Expect(cert.Principals).To(ConsistOf("deploy"))
-		Expect(cert.Vault.Mount).To(Equal("ssh-lab"))
+		Expect(cert.Vault.Addr).To(Equal("https://vault.example.com"))
+		Expect(cert.Vault.Mount).To(Equal("ssh"))
 		Expect(cert.Vault.AuthMount).To(Equal("approle"))
-		Expect(cert.Vault.RoleIDFile).To(Equal("/run/secrets/role_id"))
-		Expect(cert.Vault.SecretIDFile).To(Equal("/run/secrets/secret_id"))
+		Expect(cert.Vault.RoleID).To(Equal("r"))
+		Expect(cert.Vault.SecretID).To(Equal("s"))
+	})
+
+	It("hard-rejects file paths in strangle.yml", func() {
+		strangle := `
+options:
+  ssh:
+    private_key_file: keys/id_ed25519
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`
+		serverPath, projectPath, _ := writeLabelFiles("", projectSSHLabels, strangle)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("private_key_file"))
+	})
+
+	It("hard-rejects a certificate block in strangle.yml", func() {
+		strangle := `
+options:
+  ssh:
+    private_key: deploy
+    certificate:
+      backend: internal
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`
+		serverPath, projectPath, _ := writeLabelFiles("", projectSSHLabels, strangle)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("cannot unmarshal"))
+	})
+
+	It("requires certificate subjects to be file-backed keys", func() {
+		material, err := testKeyPEM()
+		Expect(err).NotTo(HaveOccurred())
+		inline := strings.ReplaceAll(strings.TrimSpace(material), "\n", "\n          ")
+		project := fmt.Sprintf(`
+projects:
+  - name: one
+    path: __TARGET__
+    ssh_keys:
+      - name: inline
+        private_key: |
+          %s
+    ssh_certificates:
+      - name: lab
+        backend: internal
+        internal:
+          ca_key_file: ca/id_ed25519_ca
+`, inline)
+		strangle := `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    options:
+      ssh:
+        private_key: inline
+        certificate: lab
+`
+		serverPath, projectPath, _ := writeLabelFiles("", project, strangle)
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("file-backed"))
 	})
 })
 
@@ -1295,85 +1471,206 @@ vault:
 	}
 })
 
-var _ = Describe("TestLoadCertificateValidation", func() {
+var _ = Describe("TestLoadProjectSSHCertValidation", func() {
+	cases := []struct {
+		name     string
+		block    string
+		files    []string
+		contains string
+	}{
+		{
+			name:     "nameless entry",
+			block:    "ssh_certificates:\n      - backend: internal\n        internal:\n          ca_key_file: ca/ca\n",
+			contains: "needs a name",
+		},
+		{
+			name:     "duplicate name",
+			block:    "ssh_certificates:\n      - name: dup\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n      - name: dup\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n",
+			files:    []string{"ca/ca"},
+			contains: "duplicate certificate name",
+		},
+		{
+			name:     "unknown backend",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: other\n",
+			contains: "backend must be",
+		},
+		{
+			name:     "ttl is not a duration",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        ttl: abc\n        internal:\n          ca_key_file: ca/ca\n",
+			contains: "not a duration",
+		},
+		{
+			name:     "ttl out of bounds",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        ttl: 10s\n        internal:\n          ca_key_file: ca/ca\n",
+			contains: "between 1m and 24h",
+		},
+		{
+			name:     "internal without ca key",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n",
+			contains: "requires internal.ca_key_file",
+		},
+		{
+			name:     "internal with vault block",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n        vault:\n          addr: https://vault.example.com\n          role: strangle\n          role_id: r\n          secret_id: s\n",
+			contains: "does not take a vault block",
+		},
+		{
+			name:     "vault without vault block",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n",
+			contains: "requires a vault block",
+		},
+		{
+			name:     "vault with internal block",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        internal:\n          ca_key_file: ca/ca\n        vault:\n          addr: https://vault.example.com\n          role: strangle\n          role_id: r\n          secret_id: s\n",
+			contains: "does not take an internal block",
+		},
+		{
+			name:     "vault addr is not a URL",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: vault.example.com\n          role: strangle\n          role_id: r\n          secret_id: s\n",
+			contains: "must be an http(s) URL",
+		},
+		{
+			name:     "vault without role",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role_id: r\n          secret_id: s\n",
+			contains: "vault.role is required",
+		},
+		{
+			name:     "vault without app role credentials",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role: strangle\n",
+			contains: "role_id/secret_id",
+		},
+		{
+			name:     "missing ca key file",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        internal:\n          ca_key_file: ca/missing\n",
+			contains: "ca_key_file",
+		},
+		{
+			name:     "missing vault credential file",
+			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role: strangle\n          role_id_file: secrets/role_id\n          secret_id: s\n",
+			contains: "role_id_file",
+		},
+	}
+	for _, tc := range cases {
+		It(tc.name, func() {
+			project := "projects:\n  - name: one\n    path: __TARGET__\n    " + tc.block
+			serverPath, projectPath, err := writeTree("", project, strangleMinimal)
+			Expect(err).NotTo(HaveOccurred())
+			dir := filepath.Dir(projectPath)
+			for _, f := range tc.files {
+				writeTouch(dir, f)
+			}
+			_, err = Load(serverPath, projectPath)
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring(tc.contains), tc.name)
+		})
+	}
+})
+
+var _ = Describe("TestLoadProjectSSHHostKeyValidation", func() {
+	cases := []struct {
+		name     string
+		block    string
+		files    []string
+		contains string
+	}{
+		{
+			name:     "nameless entry",
+			block:    "ssh_host_keys:\n      - known_hosts_file: known_hosts\n",
+			contains: "needs a name",
+		},
+		{
+			name:     "duplicate name",
+			block:    "ssh_host_keys:\n      - name: dup\n        known_hosts_file: known_hosts\n      - name: dup\n        ca_files: [ca.pub]\n",
+			files:    []string{"known_hosts"},
+			contains: "duplicate host key name",
+		},
+		{
+			name:     "empty entry",
+			block:    "ssh_host_keys:\n      - name: empty\n",
+			contains: "needs a known_hosts_file or ca_files",
+		},
+		{
+			name:     "missing known_hosts file",
+			block:    "ssh_host_keys:\n      - name: gh\n        known_hosts_file: known_hosts\n",
+			contains: "known_hosts_file",
+		},
+		{
+			name:     "missing ca file",
+			block:    "ssh_host_keys:\n      - name: hosts\n        ca_files: [missing.pub]\n",
+			contains: "ca_files",
+		},
+	}
+	for _, tc := range cases {
+		It(tc.name, func() {
+			project := "projects:\n  - name: one\n    path: __TARGET__\n    " + tc.block
+			serverPath, projectPath, err := writeTree("", project, strangleMinimal)
+			Expect(err).NotTo(HaveOccurred())
+			dir := filepath.Dir(projectPath)
+			for _, f := range tc.files {
+				writeTouch(dir, f)
+			}
+			_, err = Load(serverPath, projectPath)
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring(tc.contains), tc.name)
+		})
+	}
+})
+
+var _ = Describe("TestLoadSSHLabelErrors", func() {
 	cases := []struct {
 		name     string
 		ssh      string
 		contains string
 	}{
 		{
-			name: "unknown backend",
-			ssh: `private_key_file: id
-        certificate:
-          backend: other`,
-			contains: "backend must be",
+			name:     "unknown private key label",
+			ssh:      "private_key: nope\n",
+			contains: "not declared in project.yml ssh_keys",
 		},
 		{
-			name: "missing private key",
-			ssh: `certificate:
-          backend: internal
-          internal:
-            ca_key_file: /etc/ca`,
-			contains: "requires ssh.private_key_file",
+			name:     "unknown certificate label",
+			ssh:      "private_key: deploy\n        certificate: nope\n",
+			contains: "not declared in project.yml ssh_certificates",
 		},
 		{
-			name: "agent not supported",
-			ssh: `private_key_file: id
-        use_agent: true
-        certificate:
-          backend: internal
-          internal:
-            ca_key_file: /etc/ca`,
+			name:     "certificate without private key",
+			ssh:      "certificate: lab\n",
+			contains: "requires ssh.private_key",
+		},
+		{
+			name:     "certificate with agent",
+			ssh:      "private_key: deploy\n        use_agent: true\n        certificate: lab\n",
 			contains: "does not support ssh.use_agent",
 		},
 		{
-			name: "invalid ttl",
-			ssh: `private_key_file: id
-        certificate:
-          backend: internal
-          ttl: 10s
-          internal:
-            ca_key_file: /etc/ca`,
-			contains: "between 1m and 24h",
+			name:     "unknown host key label",
+			ssh:      "host_key: nope\n        host_key_policy: known_hosts\n",
+			contains: "not declared in project.yml ssh_host_keys",
 		},
 		{
-			name: "internal without ca key",
-			ssh: `private_key_file: id
-        certificate:
-          backend: internal`,
-			contains: "requires internal.ca_key_file",
+			name:     "known_hosts policy without host_key",
+			ssh:      "host_key_policy: known_hosts\n",
+			contains: "requires ssh.host_key",
 		},
 		{
-			name: "vault without role",
-			ssh: `private_key_file: id
-        certificate:
-          backend: vault
-          vault:
-            addr: https://vault.example.com
-            role_id: id
-            secret_id: secret`,
-			contains: "vault.role is required",
+			name:     "ca policy without ca files",
+			ssh:      "host_key_policy: ca\n        host_key: gh\n",
+			contains: "requires ssh.host_key",
 		},
 		{
-			name: "vault without app role credentials",
-			ssh: `private_key_file: id
-        certificate:
-          backend: vault
-          vault:
-            addr: https://vault.example.com
-            role: strangle`,
-			contains: "requires role_id/secret_id",
+			name:     "host_key under the auto policy",
+			ssh:      "host_key_policy: auto\n        host_key: gh\n",
+			contains: "only used by",
 		},
 	}
 	for _, tc := range cases {
 		It(tc.name, func() {
 			strangle := "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        " +
 				tc.ssh + "\n"
-			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangle)
-			Expect(err).NotTo(HaveOccurred())
-			_, err = Load(serverPath, projectPath)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(tc.contains))
+			serverPath, projectPath, _ := writeLabelFiles("", projectSSHLabels, strangle)
+			_, err := Load(serverPath, projectPath)
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring(tc.contains), tc.name)
 		})
 	}
 })
@@ -1457,15 +1754,6 @@ projects:
 })
 
 var _ = Describe("TestLoadGitSSHKeyWarning", func() {
-	// validPEM returns an unencrypted ed25519 private key in PEM form.
-	validPEM := func() string {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		block, err := ssh.MarshalPrivateKey(priv, "")
-		Expect(err).NotTo(HaveOccurred())
-		return string(pem.EncodeToMemory(block))
-	}
-
 	writeProject := func(sshKeyLine string) (string, string) {
 		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", fmt.Sprintf(`
 projects:
@@ -1480,7 +1768,9 @@ projects:
 %s
 `, sshKeyLine), "")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(writeFile(filepath.Join(filepath.Dir(projectPath), "keys", "deploy"), validPEM())).To(Succeed())
+		material, err := testKeyPEM()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writeFile(filepath.Join(filepath.Dir(projectPath), "keys", "deploy"), material)).To(Succeed())
 		return serverPath, projectPath
 	}
 

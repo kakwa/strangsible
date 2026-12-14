@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,8 +45,15 @@ type ProjectConfig struct {
 	// project.yml, available in its strangle.yml templates.
 	Vars map[string]string
 	// SSHKeys are the resolved private keys to load into the database at
-	// startup. PrivateKeyFile has been replaced by the file's contents.
+	// startup. PrivateKeyFile holds the resolved absolute path when the
+	// key was declared with a file.
 	SSHKeys []SSHKeySpec
+	// SSHCertificates are the resolved certificate authorities the
+	// project's strangle.yml references by name through ssh.certificate.
+	SSHCertificates []SSHCertificateSpec
+	// SSHHostKeys are the resolved host-key verification files the
+	// project's strangle.yml references by name through ssh.host_keys.
+	SSHHostKeys []SSHHostKeySpec
 	// Roles are the project-scoped group-to-role mappings from project.yml,
 	// applied on top of the server's auth.roles settings when resolving a
 	// user's role for this project.
@@ -119,53 +125,30 @@ type OptionsSpec struct {
 	SSH                    *SSHSpec `yaml:"ssh,omitempty"`
 }
 
-// SSHSpec is the YAML shape of the SSH transport options.
+// SSHSpec is the YAML shape of the SSH transport options. A semi-trusted
+// repository names credentials and host-key sources only through labels
+// declared in the project's project.yml (ssh_keys, ssh_certificates and
+// ssh_host_keys); it never names a file path. Unknown labels fail the load.
 type SSHSpec struct {
 	// Enabled is accepted for backward compatibility but has no effect:
 	// every playbook runs through the strangle_ssh connection.
-	Enabled              *bool            `yaml:"enabled,omitempty"`
-	User                 string           `yaml:"user,omitempty"`
-	Port                 *int             `yaml:"port,omitempty"`
-	PrivateKeyFile       string           `yaml:"private_key_file,omitempty"`
-	PrivateKeyPassphrase string           `yaml:"private_key_passphrase,omitempty"`
-	UseAgent             *bool            `yaml:"use_agent,omitempty"`
-	Password             string           `yaml:"password,omitempty"`
-	HostKeyPolicy        HostKeyPolicy    `yaml:"host_key_policy,omitempty"`
-	KnownHostsFile       string           `yaml:"known_hosts_file,omitempty"`
-	CAFiles              []string         `yaml:"ca_files,omitempty"`
-	Certificate          *CertificateSpec `yaml:"certificate,omitempty"`
-}
-
-// CertificateSpec configures short-lived SSH user certificates. It is a
-// pointer in SSHSpec so a playbook override can distinguish "unset" from an
-// explicit backend choice.
-type CertificateSpec struct {
-	Backend     CertificateBackend    `yaml:"backend,omitempty"`
-	TTL         string                `yaml:"ttl,omitempty"`
-	Principals  []string              `yaml:"principals,omitempty"`
-	KeyIDPrefix string                `yaml:"key_id_prefix,omitempty"`
-	Internal    *InternalCASpec       `yaml:"internal,omitempty"`
-	Vault       *VaultCertificateSpec `yaml:"vault,omitempty"`
-}
-
-// InternalCASpec configures signing with a local CA private key.
-type InternalCASpec struct {
-	CAKeyFile string `yaml:"ca_key_file,omitempty"`
-}
-
-// VaultCertificateSpec configures Vault's SSH secrets engine. Credentials can
-// come from YAML or, preferably, from files (e.g. mounted AppRole secrets).
-type VaultCertificateSpec struct {
-	Addr         string `yaml:"addr,omitempty"`
-	Namespace    string `yaml:"namespace,omitempty"`
-	Mount        string `yaml:"mount,omitempty"`
-	Role         string `yaml:"role,omitempty"`
-	AuthMount    string `yaml:"auth_mount,omitempty"`
-	RoleID       string `yaml:"role_id,omitempty"`
-	RoleIDFile   string `yaml:"role_id_file,omitempty"`
-	SecretID     string `yaml:"secret_id,omitempty"`
-	SecretIDFile string `yaml:"secret_id_file,omitempty"`
-	CACertFile   string `yaml:"ca_cert_file,omitempty"`
+	Enabled *bool `yaml:"enabled,omitempty"`
+	User    string `yaml:"user,omitempty"`
+	Port    *int   `yaml:"port,omitempty"`
+	// PrivateKey is the name of an ssh_keys entry in project.yml. It
+	// selects the static signer (and certificate subject) for the run.
+	PrivateKey string `yaml:"private_key,omitempty"`
+	UseAgent   *bool  `yaml:"use_agent,omitempty"`
+	Password   string `yaml:"password,omitempty"`
+	// HostKeyPolicy controls how unknown host keys are treated. The
+	// known_hosts and ca policies require ssh.host_key.
+	HostKeyPolicy HostKeyPolicy `yaml:"host_key_policy,omitempty"`
+	// HostKey is the name of an ssh_host_keys entry in project.yml; the
+	// known_hosts and ca policies read their verification material from it.
+	HostKey string `yaml:"host_key,omitempty"`
+	// Certificate is the name of an ssh_certificates entry in project.yml,
+	// enabling short-lived user certificates.
+	Certificate string `yaml:"certificate,omitempty"`
 }
 
 // PlaybookOptions holds the resolved Ansible and SSH options of one playbook.
@@ -407,15 +390,17 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		return ProjectConfig{}, err
 	}
 	t := ProjectConfig{
-		Name:        spec.Name,
-		Path:        path,
-		Git:         spec.Git,
-		Retention:   spec.Retention,
-		HostCleanup: spec.HostCleanup,
-		Schedule:    targetSchedule,
-		Vars:        spec.Vars,
-		SSHKeys:     spec.SSHKeys,
-		Roles:       spec.Roles,
+		Name:            spec.Name,
+		Path:            path,
+		Git:             spec.Git,
+		Retention:       spec.Retention,
+		HostCleanup:     spec.HostCleanup,
+		Schedule:        targetSchedule,
+		Vars:            spec.Vars,
+		SSHKeys:         spec.SSHKeys,
+		SSHCertificates: spec.SSHCertificates,
+		SSHHostKeys:     spec.SSHHostKeys,
+		Roles:           spec.Roles,
 	}
 	switch {
 	case file.WorkingDir == "":
@@ -464,7 +449,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		if pbSchedule == "" {
 			pbSchedule = targetSchedule
 		}
-		options, err := resolveOptions(overlay(file.Options, ps.Options), path, ps.Name)
+		options, err := resolveOptions(overlay(file.Options, ps.Options), spec)
 		if err != nil {
 			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
 		}
@@ -628,9 +613,12 @@ const DefaultConnection = "strangle_ssh"
 // resolveOptions turns a YAML options block into concrete values and applies
 // the SSH defaults. Every playbook is resolved to a complete SSH
 // configuration, even without an ssh block, because the strangle_ssh
-// connection is always used. Host-key trust decisions live in the database,
-// scoped per project, so only the known_hosts file policy needs a path.
-func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (PlaybookOptions, error) {
+// connection is always used. Credentials and host-key material are named
+// only through labels declared in the project's project.yml (ps); an unknown
+// label is a load error. Host-key trust decisions live in the database,
+// scoped per project, so only the known_hosts and ca policies need file
+// paths, and those come from the referenced ssh_host_keys entry.
+func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,
 		Connection:             spec.Connection,
@@ -650,31 +638,12 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 		s = *spec.SSH
 	}
 	o.SSH = SSHConfig{
-		Enabled:              true,
-		User:                 s.User,
-		Port:                 or(s.Port, 0),
-		PrivateKeyFile:       s.PrivateKeyFile,
-		PrivateKeyPassphrase: s.PrivateKeyPassphrase,
-		UseAgent:             or(s.UseAgent, false),
-		Password:             s.Password,
-		HostKeyPolicy:        s.HostKeyPolicy,
-		KnownHostsFile:       s.KnownHostsFile,
-		CAFiles:              s.CAFiles,
-	}
-	if s.Certificate != nil {
-		cert, err := resolveCertificate(*s.Certificate)
-		if err != nil {
-			return o, fmt.Errorf("ssh.certificate: %w", err)
-		}
-		o.SSH.Certificate = &cert
-	}
-	if o.SSH.Certificate != nil {
-		if o.SSH.PrivateKeyFile == "" {
-			return o, errors.New("ssh.certificate requires ssh.private_key_file")
-		}
-		if o.SSH.UseAgent {
-			return o, errors.New("ssh.certificate does not support ssh.use_agent; use ssh.private_key_file")
-		}
+		Enabled:       true,
+		User:          s.User,
+		Port:          or(s.Port, 0),
+		UseAgent:      or(s.UseAgent, false),
+		Password:      s.Password,
+		HostKeyPolicy: s.HostKeyPolicy,
 	}
 	if o.SSH.User == "" {
 		o.SSH.User = o.User
@@ -689,62 +658,112 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 		return o, fmt.Errorf("ssh.host_key_policy must be one of %s, %s, %s, %s, %s (got %q)",
 			PolicyAPI, PolicyKnownHosts, PolicyCA, PolicyAuto, PolicyInsecure, o.SSH.HostKeyPolicy)
 	}
-	if o.SSH.HostKeyPolicy == PolicyCA && len(o.SSH.CAFiles) == 0 {
-		return o, errors.New("ssh.host_key_policy ca requires at least one ssh.ca_files entry")
+
+	if s.PrivateKey != "" {
+		key, ok := lookupSSHKey(ps.SSHKeys, s.PrivateKey)
+		if !ok {
+			return o, fmt.Errorf("ssh.private_key %q is not declared in project.yml ssh_keys", s.PrivateKey)
+		}
+		o.SSH.PrivateKeyFile = key.PrivateKeyFile
+		o.SSH.PrivateKeyPassphrase = key.Passphrase
 	}
-	prefix := filepath.Join(targetPath, "strangle."+playbookName)
-	if o.SSH.KnownHostsFile == "" {
-		o.SSH.KnownHostsFile = prefix + ".known_hosts"
+
+	if s.HostKey != "" {
+		hk, ok := lookupSSHHostKey(ps.SSHHostKeys, s.HostKey)
+		if !ok {
+			return o, fmt.Errorf("ssh.host_key %q is not declared in project.yml ssh_host_keys", s.HostKey)
+		}
+		o.SSH.KnownHostsFile = hk.KnownHostsFile
+		o.SSH.CAFiles = append([]string(nil), hk.CAFiles...)
+	}
+	switch o.SSH.HostKeyPolicy {
+	case PolicyKnownHosts:
+		if o.SSH.KnownHostsFile == "" {
+			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh_host_keys entry with a known_hosts_file", PolicyKnownHosts)
+		}
+	case PolicyCA:
+		if len(o.SSH.CAFiles) == 0 {
+			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh_host_keys entry with ca_files", PolicyCA)
+		}
+	default:
+		if s.HostKey != "" {
+			return o, fmt.Errorf("ssh.host_key is only used by the %s and %s policies (got %q)",
+				PolicyKnownHosts, PolicyCA, o.SSH.HostKeyPolicy)
+		}
+	}
+
+	if s.Certificate != "" {
+		certSpec, ok := lookupSSHCertificate(ps.SSHCertificates, s.Certificate)
+		if !ok {
+			return o, fmt.Errorf("ssh.certificate %q is not declared in project.yml ssh_certificates", s.Certificate)
+		}
+		cert, err := resolveCertificate(certSpec)
+		if err != nil {
+			return o, fmt.Errorf("ssh.certificate %q: %w", s.Certificate, err)
+		}
+		if s.PrivateKey == "" {
+			return o, errors.New("ssh.certificate requires ssh.private_key (the certificate subject)")
+		}
+		if o.SSH.UseAgent {
+			return o, errors.New("ssh.certificate does not support ssh.use_agent; use ssh.private_key")
+		}
+		if o.SSH.PrivateKeyFile == "" {
+			return o, fmt.Errorf("ssh.private_key %q has no private_key_file; certificate subjects must be file-backed keys", s.PrivateKey)
+		}
+		o.SSH.Certificate = &cert
 	}
 	return o, nil
 }
 
-// resolveCertificate validates certificate options and fills in defaults.
-func resolveCertificate(spec CertificateSpec) (CertificateConfig, error) {
+// lookupSSHKey returns the ssh_keys entry with the given name.
+func lookupSSHKey(keys []SSHKeySpec, name string) (SSHKeySpec, bool) {
+	for _, key := range keys {
+		if key.Name == name {
+			return key, true
+		}
+	}
+	return SSHKeySpec{}, false
+}
+
+// lookupSSHCertificate returns the ssh_certificates entry with the given name.
+func lookupSSHCertificate(certs []SSHCertificateSpec, name string) (SSHCertificateSpec, bool) {
+	for _, cert := range certs {
+		if cert.Name == name {
+			return cert, true
+		}
+	}
+	return SSHCertificateSpec{}, false
+}
+
+// lookupSSHHostKey returns the ssh_host_keys entry with the given name.
+func lookupSSHHostKey(hostKeys []SSHHostKeySpec, name string) (SSHHostKeySpec, bool) {
+	for _, hk := range hostKeys {
+		if hk.Name == name {
+			return hk, true
+		}
+	}
+	return SSHHostKeySpec{}, false
+}
+
+// resolveCertificate converts a certificate authority declared in project.yml
+// into the runtime configuration of one playbook. Its validation (backend,
+// TTL bounds, file existence) already happened when project.yml was loaded.
+func resolveCertificate(spec SSHCertificateSpec) (CertificateConfig, error) {
+	ttl, err := time.ParseDuration(spec.TTL)
+	if err != nil {
+		return CertificateConfig{}, fmt.Errorf("ttl %q is not a duration: %w", spec.TTL, err)
+	}
 	c := CertificateConfig{
 		Backend:     spec.Backend,
-		TTL:         10 * time.Minute,
+		TTL:         ttl,
 		Principals:  append([]string(nil), spec.Principals...),
 		KeyIDPrefix: spec.KeyIDPrefix,
 	}
-	if !c.Backend.Valid() {
-		return c, fmt.Errorf("backend must be %q or %q (got %q)", CertificateInternal, CertificateVault, c.Backend)
-	}
-	if spec.TTL != "" {
-		ttl, err := time.ParseDuration(spec.TTL)
-		if err != nil {
-			return c, fmt.Errorf("ttl %q is not a duration: %w", spec.TTL, err)
-		}
-		if ttl < time.Minute || ttl > 24*time.Hour {
-			return c, fmt.Errorf("ttl %q must be between 1m and 24h", spec.TTL)
-		}
-		c.TTL = ttl
-	}
-	if c.KeyIDPrefix == "" {
-		c.KeyIDPrefix = "strangle"
-	}
-
-	switch c.Backend {
+	switch spec.Backend {
 	case CertificateInternal:
-		if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
-			return c, errors.New("internal requires internal.ca_key_file")
-		}
 		c.Internal = InternalCAConfig{CAKeyFile: spec.Internal.CAKeyFile}
 	case CertificateVault:
-		if spec.Vault == nil {
-			return c, errors.New("vault requires a vault block")
-		}
 		v := spec.Vault
-		u, err := url.Parse(v.Addr)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return c, fmt.Errorf("vault.addr %q must be an http(s) URL", v.Addr)
-		}
-		if v.Role == "" {
-			return c, errors.New("vault.role is required")
-		}
-		if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
-			return c, errors.New("vault requires role_id/secret_id or role_id_file/secret_id_file")
-		}
 		c.Vault = VaultCertificateConfig{
 			Addr:         v.Addr,
 			Namespace:    v.Namespace,
@@ -756,12 +775,6 @@ func resolveCertificate(spec CertificateSpec) (CertificateConfig, error) {
 			SecretID:     v.SecretID,
 			SecretIDFile: v.SecretIDFile,
 			CACertFile:   v.CACertFile,
-		}
-		if c.Vault.Mount == "" {
-			c.Vault.Mount = "ssh"
-		}
-		if c.Vault.AuthMount == "" {
-			c.Vault.AuthMount = "approle"
 		}
 	}
 	return c, nil
