@@ -70,3 +70,82 @@ inventory: inventories/{{ .Branch }}-{{ .environment }}.ini
 Unknown variables are a load error. Paths and run options apply immediately;
 SSH settings are frozen at worker start, so changing them requires a master
 restart.
+
+## Example
+
+An exhaustive sample `.strangsible.yml` showing every parameter; settings that
+would change a default are commented out where useful. Strict decoding rejects
+misspelled or unknown keys.
+
+```yaml
+# .strangsible.yml — exhaustive sample of every parameter.
+
+# Directory jobs run from; Ansible resolves ansible.cfg, roles and relative
+# paths here. Relative to the project path. Templated.
+working_dir: ansible/
+
+# Project default schedule for every job (robfig/cron v3, server local time);
+# jobs override it with playbooks[].schedule, and an unset schedule falls
+# back to server.yml's (default @every 15m). Templated.
+# schedule: '0 3 * * 1'
+
+# Defaults merged field by field into every job; playbooks[].options overrides
+# them per job.
+options:
+  # Remote user (-u); also the SSH fallback user.
+  user: deploy
+
+  # Ansible connection plugin, passed through as-is; defaults to
+  # strangsible_ssh, the bridge into the process's SSH multiplexer.
+  # connection: strangsible_ssh
+
+  # Privilege escalation (-b).
+  become: true
+  become_method: sudo # escalation method (Ansible default: sudo)
+  become_user: root # account to escalate to (default: the remote user)
+
+  # The embedded interpreter cannot answer interactive prompts, so passwords
+  # must come from files.
+  # become_password_file: /run/secrets/strangsible/become_pw
+  # connection_password_file: /run/secrets/strangsible/conn_pw
+  # vault_password_file: /run/secrets/strangsible/vault_pw
+
+  # SSH transport options. Labels only: they name mechanisms declared in
+  # project.yml (ssh_keys, ssh_certificates, ssh_host_keys) — never file
+  # paths, and unknown labels fail the load. See the SSH reference.
+  ssh:
+    # enabled is accepted but ignored: every playbook always runs through the
+    # strangsible_ssh connection.
+    # enabled: true
+    user: deploy # fallback SSH user (default: options.user)
+    port: 22 # fallback SSH port
+    private_key: deploy # ssh_keys entry in project.yml (static signer)
+    use_agent: false # true: use keys from SSH_AUTH_SOCK
+    # password: '<password>' # password authentication fallback; discouraged
+    host_key_policy: api # api | known_hosts | ca | auto | insecure
+    # host_key: lab # ssh_host_keys entry; required by known_hosts and ca
+    # certificate: lab # ssh_certificates entry; short-lived user certificates
+
+playbooks:
+  - name: base # unique job identifier ([A-Za-z0-9._-])
+    # Playbook file, relative to working_dir (absolute allowed). Templated.
+    playbook: site.yml
+    # Inventory file or directory, relative to working_dir. Templated, e.g.
+    # inventory: inventories/{{ .Branch }}.ini
+    inventory: inventory/hosts.yml
+    # Job schedule, overriding the project schedule. Templated.
+    # schedule: '@daily'
+    # Named secrets injected at run time as {{ strangsible_secrets.<name> }};
+    # a missing secret fails the run before any task starts.
+    # secrets:
+    #   - db_creds
+    # Inject the stored facts of every project host as external_fact, keyed by
+    # host name.
+    # external_facts: true
+    # Per-job overrides merged over the project options above.
+    options:
+      become: false
+      ssh:
+        host_key_policy: known_hosts
+        host_key: strict
+```
