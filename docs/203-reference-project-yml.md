@@ -35,37 +35,27 @@ project's playbooks.
 | `projects[].ssh_certificates`     | —                            | `[{name, backend}]`               | Short-lived user certificate signing mechanisms, referenced by name from `.strangsible.yml` (`ssh.certificate`); see the [SSH reference](./205-reference-ssh.md).                                                                  |
 | `projects[].ssh_host_keys`        | —                            | `[{name, known_hosts_file}]`      | Host-key verification material (known-hosts files, host CA public keys), referenced by name from `.strangsible.yml` (`ssh.host_key`).                                                                                              |
 | `projects[].roles`                | `{}`                         | `{ ops: secret-manager }`         | Project-scoped `group: role` mappings applied on top of server.yml's `auth.roles` (see [Roles](./202-reference-server-yml.md#roles)).                                                                                              |
-
-A project's `roles` block maps directory group names to the role they grant in
-this project, on top of the server-wide mapping. It only ever **raises** the
-identity's global role for this project — a project mapping never downgrades
-it. Identities without directory groups (local accounts, API tokens) keep
-their global role everywhere.
-
-A project `retention` / `host_cleanup` block replaces the server policy
-verbatim: unset limits mean no limit (the server defaults are **not**
-inherited), and the maintenance interval is process-wide.
-
-`ssh_keys[]` entries need a unique `name` and exactly one of `private_key`
-(inline PEM) or `private_key_file` (relative paths resolve against
-`project.yml`), plus an optional `passphrase`. See the
-[Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md).
-
-`ssh_certificates[]` and `ssh_host_keys[]` entries also need a unique `name`.
-All paths in these blocks resolve against `project.yml` and must exist when
-the config loads; a certificate subject key referenced from `.strangsible.yml`
-must be file-backed (a `private_key_file` declaration). The certificate and
-host-key blocks are validated at load time (backend, TTL bounds, Vault role
-and credentials); see the [SSH reference](./205-reference-ssh.md).
-
-Vars keys follow `[A-Za-z0-9._-]`; `Name` and `Branch` are reserved.
-
-For SSH git sync, trusted git server host keys and re-sync
-hooks, see [Set up an Ansible project](./102-howto-project-setup.md).
+| `ssh.wellknown_host_keys`         | `[]`                         | `[{host, public_key}]`            | Root-level list of well-known git server host keys (GitHub, GitLab, Codeberg, Bitbucket, Sourcehut, ...); merged into every git-backed project's `git.host_keys` at load time so projects do not repeat the same block.             |
 
 ## Example
 
 ```yaml
+# Well-known git server host keys trusted up front (ed25519). Fingerprints as
+# of December 2026; verify against each provider's official documentation
+# before pinning.
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+    - host: gitlab.com
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
+    - host: codeberg.org
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
+    - host: bitbucket.org
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
+    - host: git.sr.ht
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
+
 projects:
   - name: site # globally unique
     path: /opt/strangsible/site # contains .strangsible.yml
@@ -75,6 +65,11 @@ projects:
       url: https://git.example.com/infra/site.git
       branch: main # branch, tag or commit
       token: '...' # optional HTTPS credential
+      ssh_key: deploy # name of an ssh_keys entry (SSH clone/fetch)
+      host_key_policy: api # api | known_hosts | ca | auto | insecure
+      # known_hosts_file: /etc/strangsible/git_known_hosts # known_hosts policy
+      # ca_files: # ca policy (host CA public keys, authorized_keys format)
+      #   - /run/secrets/ssh_host_ca.pub
       sync_interval: 15m # optional: also pull on this interval
       submodules_sync: true # optional: init/update submodules on every sync
     retention: { max_age: 720h, max_count: 1000 }
@@ -84,14 +79,23 @@ projects:
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
+        # passphrase: '...' # optional key passphrase
     ssh_certificates:
       - name: lab
-        backend: internal
+        backend: internal # internal | vault
         ttl: 15m
         principals: [deploy]
+        # key_id_prefix: strangsible
         internal:
           ca_key_file: /run/secrets/ssh/user_ca
+        # vault: # alternative backend: sign with Vault's SSH secrets engine
+        #   addr: https://vault.example.com:8200
+        #   role: deployer
+        #   role_id_file: /run/secrets/vault/role_id
+        #   secret_id_file: /run/secrets/vault/secret_id
     ssh_host_keys:
       - name: gh
         known_hosts_file: /etc/strangsible/known_hosts
+        # ca_files: # ca policy (host CA public keys, authorized_keys format)
+        #   - /run/secrets/ssh_host_ca.pub
 ```

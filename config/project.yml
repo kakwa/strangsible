@@ -26,9 +26,18 @@
 # so projects do not repeat the same block. See
 # docs/203-reference-project-yml.md.
 # ssh:
-#   wellknown_host_keys:
+#   wellknown_host_keys: # ed25519 keys; verify fingerprints against the
+#     # provider's docs before pinning (as of December 2026)
 #     - host: github.com
 #       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+#     - host: gitlab.com
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
+#     - host: codeberg.org
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
+#     - host: bitbucket.org
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
+#     - host: git.sr.ht
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
 
 projects:
   # The bundled demo Ansible project (a playbook against localhost).
