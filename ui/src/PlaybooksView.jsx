@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
-import { IconPlayerPlay, IconRefresh, IconSearch } from '@tabler/icons-react'
+import {
+  IconPlayerPlay,
+  IconRefresh,
+  IconSearch,
+  IconServer2,
+} from '@tabler/icons-react'
 import {
   ActionIcon,
   Alert,
@@ -184,10 +189,11 @@ export function PlaybooksView({
                 <Table.Td>
                   <Text
                     component={Link}
-                    to={hostHrefForPlaybook(pb.name)}
+                    to={`/playbooks/${encodeURIComponent(pb.name)}${project ? `?project=${encodeURIComponent(project)}` : ''}`}
                     onClick={onNavigate}
                     fw="semibold"
                     c="blue"
+                    title="View the last runs of this playbook"
                   >
                     {pb.name}
                   </Text>
@@ -256,17 +262,30 @@ export function PlaybooksView({
                   )}
                 </Table.Td>
                 <Table.Td>
-                  <Button
-                    aria-label={`Run ${pb.name}`}
-                    size="xs"
-                    variant="light"
-                    color="blue"
-                    leftSection={<IconPlayerPlay size={13} />}
-                    loading={busy === pb.name}
-                    onClick={() => runPlaybook(pb.name)}
-                  >
-                    Run
-                  </Button>
+                  <Group gap="xs" wrap="nowrap">
+                    <Button
+                      aria-label={`Run ${pb.name}`}
+                      size="xs"
+                      variant="light"
+                      color="blue"
+                      leftSection={<IconPlayerPlay size={13} />}
+                      loading={busy === pb.name}
+                      onClick={() => runPlaybook(pb.name)}
+                    >
+                      Run
+                    </Button>
+                    <Button
+                      component={Link}
+                      to={hostHrefForPlaybook(pb.name)}
+                      onClick={onNavigate}
+                      aria-label={`Hosts of ${pb.name}`}
+                      size="xs"
+                      variant="subtle"
+                      leftSection={<IconServer2 size={13} />}
+                    >
+                      Hosts
+                    </Button>
+                  </Group>
                 </Table.Td>
               </Table.Tr>
             )

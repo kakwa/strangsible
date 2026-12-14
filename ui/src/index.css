@@ -9,6 +9,19 @@ body {
   scroll-margin-top: 72px;
 }
 
+/* Cards are tagged with `app-card` (see main.jsx) and keep the default body
+   surface. Mantine paints default inputs with that same surface color, so
+   form fields would blend into the card around them — give inputs inside
+   cards a slightly recessed background instead: a very light blue-grey in
+   light mode, a shade darker than the card surface in dark mode. Mantine's
+   own disabled-input rule has higher specificity, so disabled fields keep
+   their muted look. */
+.app-card input,
+.app-card textarea,
+.app-card select {
+  background-color: light-dark(#f1f5f9, var(--mantine-color-dark-8));
+}
+
 /* @sugar-high/react's Code component brings its own layout, scoped styles
    and line numbers; the app only contributes the monospace font. */
 .code-view {

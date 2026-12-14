@@ -1,5 +1,6 @@
 // Playbooks view: metadata comes from the selected project's playbooks
-// endpoint. Playbook names link to the hosts list, and clicking a configured
+// endpoint. Playbook names link to the playbook's run history page, the
+// Hosts button links to the filtered hosts list, and clicking a configured
 // path loads that file into a code block.
 describe('Playbooks', () => {
   beforeEach(() => {
@@ -45,8 +46,28 @@ describe('Playbooks', () => {
     color('0 of 1 hosts OK', 'red')
   })
 
-  it('links playbook names to the filtered hosts page', () => {
+  it('links playbook names to the playbook runs page', () => {
     cy.contains('a', 'web')
+      .should('have.attr', 'href', '/playbooks/web?project=alpha')
+      .click()
+
+    cy.location('pathname').should('eq', '/playbooks/web')
+    cy.location('search').should('contain', 'project=alpha')
+    cy.get('main').contains('h4', 'web').should('be.visible')
+    cy.get('main').contains('h4', 'Runs').should('be.visible')
+    cy.get('main')
+      .contains('a', '#42')
+      .should('have.attr', 'href', '/runs/42?project=alpha&playbook=web')
+    // The Hosts button links back to the playbook-filtered hosts list.
+    cy.get('main')
+      .contains('a', 'Hosts')
+      .should('have.attr', 'href', '/hosts?project=alpha&playbook=web')
+  })
+
+  it('links the hosts button to the filtered hosts page', () => {
+    cy.contains('td', 'web')
+      .closest('tr')
+      .contains('a', 'Hosts')
       .should('have.attr', 'href', '/hosts?project=alpha&playbook=web')
       .click()
 

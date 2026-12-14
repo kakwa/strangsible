@@ -12,7 +12,6 @@ import {
   PasswordInput,
   Stack,
   Table,
-  Tabs,
   Text,
   Textarea,
   Title,
@@ -21,42 +20,14 @@ import { asArray, projectPath, readJSON, requestError } from './api'
 import { fmtTime } from './format'
 import { StatusBadge } from './StatusBadge'
 
-// SSHView is project-scoped and has two tabs: the private keys used to
-// dial the project's hosts (stored and deleted here), and the host keys
-// awaiting an approve/reject decision (listed here, decided with a JSON Patch
-// on /hosts/:host).
-export function SSHView({ project }) {
-  return (
-    <Stack gap="md">
-      <Tabs
-        defaultValue="keys"
-        variant="outline"
-        radius="md"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
-        <Tabs.List>
-          <Tabs.Tab value="keys">SSH keys</Tabs.Tab>
-          <Tabs.Tab value="hostkeys">Host keys</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="keys" pt="md">
-          <SSHKeysTab project={project} />
-        </Tabs.Panel>
-        <Tabs.Panel value="hostkeys" pt="md">
-          <HostKeysTab project={project} />
-        </Tabs.Panel>
-      </Tabs>
-    </Stack>
-  )
-}
+// The SSH screens are project-scoped and live on separate pages: SSHKeysView
+// (/ssh/keys) stores and deletes the private keys used to dial the project's
+// hosts, and HostKeysView (/ssh/host-keys) lists the host keys awaiting an
+// approve/reject decision, decided with a JSON Patch on /hosts/:host.
 
-// SSHKeysTab stores and deletes the project's private SSH keys. The API
+// SSHKeysView stores and deletes the project's private SSH keys. The API
 // returns names and fingerprints only; the key material is never sent back.
-function SSHKeysTab({ project }) {
+export function SSHKeysView({ project }) {
   const [keys, setKeys] = useState(null)
   const [error, setError] = useState(null)
   const [name, setName] = useState('')
@@ -251,11 +222,11 @@ function SSHKeysTab({ project }) {
   )
 }
 
-// HostKeysTab lists the project's host keys that still await a trust
+// HostKeysView lists the project's host keys that still await a trust
 // decision and approves or rejects them. A decided key leaves the list:
-// approved keys are trusted, rejected ones are discarded, so the tab reloads
+// approved keys are trusted, rejected ones are discarded, so the page reloads
 // the list after every decision instead of patching the row in place.
-function HostKeysTab({ project }) {
+export function HostKeysView({ project }) {
   const [keys, setKeys] = useState(null)
   const [error, setError] = useState(null)
   const [actionError, setActionError] = useState(null)

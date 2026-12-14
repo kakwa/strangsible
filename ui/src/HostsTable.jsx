@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { IconRefresh, IconSearch } from '@tabler/icons-react'
+import { IconPlayerPlay, IconRefresh, IconSearch } from '@tabler/icons-react'
 import {
   ActionIcon,
   Alert,
   Badge,
+  Button,
   Card,
   Group,
   Input,
@@ -12,6 +13,8 @@ import {
   Table,
   Text,
 } from '@mantine/core'
+import { Link } from 'react-router-dom'
+import { playbookHostPath, triggerRun } from './api'
 import { StatusBadge } from './StatusBadge'
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
 import { fmtAgo } from './format'
@@ -20,6 +23,7 @@ export function HostsTable({
   hosts,
   playbooks,
   playbook,
+  project,
   onPlaybookChange,
   onHost,
   group,
@@ -35,6 +39,8 @@ export function HostsTable({
   onRefresh,
 }) {
   const [search, setSearch] = useState(match)
+  const [busy, setBusy] = useState('')
+  const [runError, setRunError] = useState(null)
 
   useEffect(() => {
     setSearch(match)
@@ -62,6 +68,32 @@ export function HostsTable({
       onPlaybookChange(options[0], true)
     }
   }, [optionsKey, playbook, onPlaybookChange])
+
+  // Queue a run for one host of the selected playbook; the row's own click
+  // handler must not fire, so the button stops propagation.
+  const runHost = async (host) => {
+    if (!project || !playbook) return
+    setBusy(host)
+    setRunError(null)
+    try {
+      await triggerRun(playbookHostPath(project, playbook, host, 'runs'))
+      onRefresh?.()
+    } catch (err) {
+      setRunError(err)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // Keep the active playbook in the link: the host detail page opens scoped
+  // to it, matching the row-click navigation.
+  const hostHref = (name) => {
+    const next = new URLSearchParams()
+    if (project) next.set('project', project)
+    if (playbook) next.set('playbook', playbook)
+    const query = next.toString()
+    return `/hosts/${encodeURIComponent(name)}${query ? `?${query}` : ''}`
+  }
 
   return (
     <Card withBorder style={{ overflow: 'visible' }}>
@@ -128,6 +160,17 @@ export function HostsTable({
           {listError}
         </Alert>
       )}
+      {runError && (
+        <Alert
+          color="red"
+          mb="sm"
+          title="Could not queue the run"
+          onClose={() => setRunError(null)}
+          closable
+        >
+          {runError.message}
+        </Alert>
+      )}
       <Table>
         <Table.Thead>
           <Table.Tr>
@@ -137,6 +180,7 @@ export function HostsTable({
             <Table.Th>Status</Table.Th>
             <Table.Th>Last run</Table.Th>
             <Table.Th>Last change</Table.Th>
+            <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -147,7 +191,15 @@ export function HostsTable({
               style={{ cursor: 'pointer' }}
             >
               <Table.Td>
-                <Text fw="bold">{h.name}</Text>
+                <Text
+                  component={Link}
+                  to={hostHref(h.name)}
+                  fw="bold"
+                  c="blue"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {h.name}
+                </Text>
               </Table.Td>
               <Table.Td>{h.ip || '—'}</Table.Td>
               <Table.Td>
@@ -172,11 +224,28 @@ export function HostsTable({
               <Table.Td>
                 {h.last_change_at ? fmtAgo(h.last_change_at) : '—'}
               </Table.Td>
+              <Table.Td>
+                <Button
+                  aria-label={`Run ${playbook} on ${h.name}`}
+                  size="xs"
+                  variant="light"
+                  color="blue"
+                  leftSection={<IconPlayerPlay size={13} />}
+                  loading={busy === h.name}
+                  disabled={!playbook}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    runHost(h.name)
+                  }}
+                >
+                  Run
+                </Button>
+              </Table.Td>
             </Table.Tr>
           ))}
           {visible.length === 0 && (
             <Table.Tr>
-              <Table.Td colSpan={6}>
+              <Table.Td colSpan={7}>
                 {loading
                   ? 'Loading hosts…'
                   : options.length === 0

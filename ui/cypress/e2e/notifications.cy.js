@@ -28,9 +28,9 @@ describe('Notification tray', () => {
   it('opens the SSH host key management page from an entry', () => {
     bell().click()
     cy.contains('button', 'awaiting a decision in alpha').click()
-    cy.location('pathname').should('eq', '/ssh')
+    cy.location('pathname').should('eq', '/ssh/host-keys')
     cy.location('search').should('contain', 'project=alpha')
-    cy.contains('Stored keys').should('be.visible')
+    cy.contains('Awaiting a decision').should('be.visible')
     // The popover closes once the entry is opened.
     cy.contains('SSH host keys to validate').should('not.exist')
   })

@@ -11,6 +11,16 @@ const theme = createTheme({
   // Respect the OS-level reduced-motion preference so animated components
   // (e.g. accordion panels) render instantly for users who opt out of motion.
   respectReducedMotion: true,
+  components: {
+    // Mantine paints cards and default inputs with the same surface color
+    // (white in light mode), so form fields disappear into the card around
+    // them. Tag cards with a stable class instead of tinting their surface,
+    // and give the inputs inside them a slightly recessed background (see
+    // index.css).
+    Card: {
+      classNames: { root: 'app-card' },
+    },
+  },
 })
 
 createRoot(document.getElementById('root')).render(

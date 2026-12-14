@@ -25,6 +25,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useParams,
   useSearchParams,
 } from 'react-router-dom'
 import { NavbarSegmented } from './NavbarSegmented'
@@ -44,9 +45,10 @@ import { Dashboard } from './Dashboard'
 import { HostsTable } from './HostsTable'
 import { HostDetailRoute } from './HostDetail'
 import { NotificationTray } from './NotificationTray'
+import { PlaybookDetail } from './PlaybookDetail'
 import { PlaybooksView } from './PlaybooksView'
 import { RunDetailRoute } from './RunDetail'
-import { SSHView } from './SSHView'
+import { HostKeysView, SSHKeysView } from './SSHView'
 import { SecretsView } from './SecretsView'
 import { TokensView } from './TokensView'
 
@@ -76,12 +78,30 @@ function sectionFromPath(pathname) {
   }
   if (pathname === '/playbooks')
     return { section: 'Playbooks', selectedHost: null }
+  // /playbooks/:playbook stays on the Playbooks section so the navbar keeps
+  // its highlight while the run history of one playbook is displayed.
+  if (pathname.match(/^\/playbooks\/([^/]+)$/))
+    return { section: 'Playbooks', selectedHost: null }
   if (pathname === '/tokens') return { section: 'Tokens', selectedHost: null }
-  if (pathname === '/ssh') return { section: 'SSH', selectedHost: null }
+  if (pathname === '/ssh/keys')
+    return { section: 'SSH keys', selectedHost: null }
+  if (pathname === '/ssh/host-keys')
+    return { section: 'Host keys', selectedHost: null }
   if (pathname === '/secrets') return { section: 'Secrets', selectedHost: null }
   // /api-spec instead of /api: the dev server proxies /api/* to the backend.
   if (pathname === '/api-spec') return { section: 'API', selectedHost: null }
   return { section: 'Dashboard', selectedHost: null }
+}
+
+// PlaybookDetailRoute reads the playbook name from the URL so the page can be
+// deep-linked and bookmarked like the other detail screens.
+function PlaybookDetailRoute({ runHref }) {
+  const { playbook } = useParams()
+  const params = useSearchParams()[0]
+  const project = params.get('project') || ''
+  return (
+    <PlaybookDetail project={project} playbook={playbook} runHref={runHref} />
+  )
 }
 
 export default function App() {
@@ -174,7 +194,7 @@ function AppInner({ me, onLogout }) {
           kind: 'hostkeys',
           title: 'SSH host keys to validate',
           text: `${pendingKeys} host key${pendingKeys === 1 ? '' : 's'} awaiting a decision in ${entry.project}`,
-          href: `/ssh?project=${encodeURIComponent(entry.project)}`,
+          href: `/ssh/host-keys?project=${encodeURIComponent(entry.project)}`,
         })
       }
       const failing = (entry.hosts || []).filter(
@@ -384,7 +404,8 @@ function AppInner({ me, onLogout }) {
     if (label === 'Hosts') navigate(target('/hosts'))
     else if (label === 'Playbooks') navigate(target('/playbooks'))
     else if (label === 'Tokens') navigate(target('/tokens'))
-    else if (label === 'SSH') navigate(target('/ssh'))
+    else if (label === 'SSH keys') navigate(target('/ssh/keys'))
+    else if (label === 'Host keys') navigate(target('/ssh/host-keys'))
     else if (label === 'Secrets') navigate(target('/secrets'))
     else if (label === 'API') navigate(target('/api-spec'))
     else navigate(target('/'))
@@ -482,6 +503,7 @@ function AppInner({ me, onLogout }) {
                     hosts={hosts}
                     playbooks={playbooks}
                     playbook={params.get('playbook') || ''}
+                    project={selectedProject}
                     onPlaybookChange={setPlaybook}
                     onHost={openHost}
                     group={group}
@@ -532,28 +554,56 @@ function AppInner({ me, onLogout }) {
                 }
               />
               <Route
+                path="/playbooks/:playbook"
+                element={<PlaybookDetailRoute runHref={runHref} />}
+              />
+              <Route
                 path="/runs/:run"
                 element={
                   <RunDetailRoute
                     project={selectedProject}
                     playbooks={playbooks}
                     loading={playbooksPage.loading || !scopeLoaded}
-                    onBack={() =>
-                      navigate(
-                        params.get('host')
-                          ? withScope(
-                              `/hosts/${encodeURIComponent(params.get('host'))}`,
-                            )
-                          : withScope('/playbooks'),
-                      )
-                    }
+                    onBack={() => {
+                      const host = params.get('host')
+                      const playbook = params.get('playbook')
+                      if (host) {
+                        navigate(
+                          withScope(`/hosts/${encodeURIComponent(host)}`),
+                        )
+                      } else if (playbook) {
+                        navigate(
+                          withScope(
+                            `/playbooks/${encodeURIComponent(playbook)}`,
+                          ),
+                        )
+                      } else {
+                        navigate(withScope('/playbooks'))
+                      }
+                    }}
                   />
                 }
               />
               <Route
                 path="/ssh"
+                element={<Navigate to={withScope('/ssh/keys')} replace />}
+              />
+              <Route
+                path="/ssh/keys"
                 element={
-                  <SSHView key={selectedProject} project={selectedProject} />
+                  <SSHKeysView
+                    key={selectedProject}
+                    project={selectedProject}
+                  />
+                }
+              />
+              <Route
+                path="/ssh/host-keys"
+                element={
+                  <HostKeysView
+                    key={selectedProject}
+                    project={selectedProject}
+                  />
                 }
               />
               <Route

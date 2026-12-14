@@ -1,5 +1,6 @@
-// Hosts list: only the selected project's hosts are shown; the org and
-// project selectors drive the scoped hosts endpoint.
+// Hosts list: only the selected project's hosts are shown; the project and
+// playbook selectors drive the scoped hosts endpoint. Host names are links to
+// the host detail page and the Actions column queues a run per host.
 const isoAgo = (ms) => new Date(Date.now() - ms).toISOString()
 
 describe('Hosts', () => {
@@ -172,5 +173,33 @@ describe('Hosts', () => {
     cy.location('search')
       .should('contain', 'project=alpha')
       .and('contain', 'playbook=web')
+  })
+
+  it('links host names to the host detail page', () => {
+    cy.contains('a', 'web-01')
+      .should('have.attr', 'href', '/hosts/web-01?project=alpha&playbook=web')
+      .click()
+    cy.location('pathname').should('eq', '/hosts/web-01')
+    cy.location('search')
+      .should('contain', 'project=alpha')
+      .and('contain', 'playbook=web')
+  })
+
+  it('queues a run for one host from the Actions column', () => {
+    cy.intercept(
+      'POST',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-02/runs',
+    ).as('runHost')
+    cy.contains('tr', 'web-02')
+      .contains('button', 'Run')
+      .should('be.visible')
+      .click()
+    cy.wait('@runHost').then(({ response }) => {
+      expect(response.statusCode).to.eq(202)
+      expect(response.body.status).to.eq('queued')
+      expect(response.body.limit).to.eq('web-02')
+    })
+    // The row click must not fire: the page stays on the hosts list.
+    cy.location('pathname').should('eq', '/hosts')
   })
 })
