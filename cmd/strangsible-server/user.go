@@ -18,7 +18,7 @@ import (
 // userAddPasswordEnv carries the password for `user add` when no
 // --password-stdin line is given; when it is unset too, add prompts on the
 // terminal.
-const userAddPasswordEnv = "STRANGSIBLE_USER_ADD_PASSWORD"
+const userAddPasswordEnv = "STRANGSIBLE_USER_ADD_PASSWORD" //nolint:gosec // G101: this is the name of an environment variable, not a credential
 
 // userCmd manages the local UI accounts stored in the database users table:
 //
@@ -245,7 +245,8 @@ func promptPassword(require bool) (string, error) {
 // readHiddenPassword prints prompt and reads one hidden line from the
 // terminal.
 func readHiddenPassword(prompt string) (string, error) {
-	fmt.Fprint(os.Stderr, prompt) //nolint:fmtprint // prompt belongs on stderr so pipelines stay clean
+	// The prompt belongs on stderr so pipelines stay clean.
+	fmt.Fprint(os.Stderr, prompt)
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
