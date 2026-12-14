@@ -42,6 +42,18 @@ func (c Config) Project(name string) (ProjectConfig, bool) {
 type ProjectInventory struct {
 	// Projects is the ordered list of projects to apply.
 	Projects []ProjectSpec `yaml:"projects"`
+	// SSH holds settings shared by every project in the inventory.
+	SSH ProjectSSHConfig `yaml:"ssh,omitempty"`
+}
+
+// ProjectSSHConfig holds project.yml root-level SSH settings shared by every
+// project in the inventory, so they are declared once instead of repeated in
+// every project's git block.
+type ProjectSSHConfig struct {
+	// WellknownHostKeys are host keys of well-known git servers (GitHub,
+	// GitLab, ...) trusted up front. They are merged into every project's
+	// git.host_keys at load time, so projects do not repeat the same block.
+	WellknownHostKeys []GitHostKeySpec `yaml:"wellknown_host_keys,omitempty"`
 }
 
 // UnmarshalYAML accepts the current `projects:` list plus the legacy
@@ -50,9 +62,10 @@ type ProjectInventory struct {
 // error.
 func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
 	var raw struct {
-		Projects    []ProjectSpec `yaml:"projects"`
-		Collections []ProjectSpec `yaml:"collections"`
-		Targets     []ProjectSpec `yaml:"targets"`
+		Projects    []ProjectSpec    `yaml:"projects"`
+		Collections []ProjectSpec    `yaml:"collections"`
+		Targets     []ProjectSpec    `yaml:"targets"`
+		SSH         ProjectSSHConfig `yaml:"ssh"`
 	}
 	if err := node.Decode(&raw); err != nil {
 		return err
@@ -70,6 +83,7 @@ func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
 	if len(raw.Targets) > 0 {
 		c.Projects = append(c.Projects, raw.Targets...)
 	}
+	c.SSH = raw.SSH
 	return nil
 }
 
@@ -266,6 +280,48 @@ func (g GitConfig) EffectiveRef() string {
 	return g.Branch
 }
 
+// validateWellknownHostKeys checks the inventory's well-known host keys:
+// every entry needs a host and a public key parseable in authorized_keys
+// form. They are merged into the projects' git host keys later, so structural
+// mistakes fail before any project is resolved.
+func validateWellknownHostKeys(sshConfig *ProjectSSHConfig) error {
+	for i, key := range sshConfig.WellknownHostKeys {
+		where := fmt.Sprintf("project: ssh.wellknown_host_keys[%d]", i)
+		if key.Host == "" {
+			return errors.New(where + " needs a host")
+		}
+		if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey)); err != nil {
+			return fmt.Errorf("%s: parse public key: %w", where, err)
+		}
+	}
+	return nil
+}
+
+// mergeWellknownHostKeys appends the inventory's well-known host keys to a
+// project's git host keys, skipping entries already present (same host and
+// key). A project declaring the same host with a different key keeps both
+// entries, so validateGit reports the conflicting duplicate host.
+func mergeWellknownHostKeys(keys, wellknown []GitHostKeySpec) []GitHostKeySpec {
+	if len(wellknown) == 0 {
+		return keys
+	}
+	out := make([]GitHostKeySpec, len(keys), len(keys)+len(wellknown))
+	copy(out, keys)
+	seen := make(map[string]struct{}, len(out))
+	for _, key := range out {
+		seen[key.Host+"\x00"+key.PublicKey] = struct{}{}
+	}
+	for _, key := range wellknown {
+		id := key.Host + "\x00" + key.PublicKey
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, key)
+	}
+	return out
+}
+
 func readProject(path string) (ProjectInventory, error) {
 	var project ProjectInventory
 	if err := readYAML(path, &project); err != nil {
@@ -280,6 +336,9 @@ func readProject(path string) (ProjectInventory, error) {
 // normalizeProjectSpecs checks the fields every loader needs. Path and policy
 // validation are done only by Load.
 func normalizeProjectSpecs(project *ProjectInventory) error {
+	if err := validateWellknownHostKeys(&project.SSH); err != nil {
+		return err
+	}
 	seen := map[string]struct{}{}
 	for i := range project.Projects {
 		spec := &project.Projects[i]
@@ -651,6 +710,9 @@ func Load(serverPath, projectPath string) (Config, error) {
 		}
 		spec.SSHHostKeys = hostKeys
 		if spec.Git.IsSet() {
+			// The inventory's well-known host keys apply to every git-backed
+			// project, so projects do not repeat the same host_keys block.
+			spec.Git.HostKeys = mergeWellknownHostKeys(spec.Git.HostKeys, project.SSH.WellknownHostKeys)
 			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
 			}

@@ -1797,3 +1797,169 @@ projects:
 		Expect(cfg.Warnings).To(BeEmpty())
 	})
 })
+
+// testHostPublicKey returns an ed25519 public key in authorized_keys form.
+func testHostPublicKey() (string, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	sshPub, err := ssh.NewPublicKey(priv.Public())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), nil
+}
+
+var _ = Describe("TestLoadWellknownHostKeys", func() {
+	const ghKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl github.example"
+
+	writeProject := func(projectYAML string) (string, string) {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectYAML, "")
+		Expect(err).NotTo(HaveOccurred())
+		return serverPath, projectPath
+	}
+
+	It("merges the well-known host keys into every git-backed project", func() {
+		serverPath, projectPath := writeProject(fmt.Sprintf(`
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: %s
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+  - name: netbsd
+    path: __TARGET__
+    git:
+      url: git@github.com:me/netbsd.git
+      branch: main
+`, ghKey))
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		for _, name := range []string{"homelab", "netbsd"} {
+			project, ok := cfg.Project(name)
+			Expect(ok).To(BeTrue(), name)
+			Expect(project.Git.HostKeys).To(HaveLen(1))
+			Expect(project.Git.HostKeys[0].Host).To(Equal("github.com"))
+			Expect(project.Git.HostKeys[0].PublicKey).To(Equal(ghKey))
+		}
+	})
+
+	It("keeps the project's own host keys and skips exact duplicates", func() {
+		other, err := testHostPublicKey()
+		Expect(err).NotTo(HaveOccurred())
+		third, err := testHostPublicKey()
+		Expect(err).NotTo(HaveOccurred())
+		serverPath, projectPath := writeProject(fmt.Sprintf(`
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: %s
+    - host: gitlab.com
+      public_key: %s
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+      host_keys:
+        - host: github.com
+          public_key: %s
+        - host: bitbucket.org
+          public_key: %s
+`, ghKey, other, ghKey, third))
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("homelab")
+		Expect(ok).To(BeTrue())
+		// The project already declares github.com with the same key, so the
+		// duplicate is skipped and only gitlab.com is appended.
+		Expect(project.Git.HostKeys).To(ConsistOf(
+			GitHostKeySpec{Host: "github.com", PublicKey: ghKey},
+			GitHostKeySpec{Host: "bitbucket.org", PublicKey: third},
+			GitHostKeySpec{Host: "gitlab.com", PublicKey: other},
+		))
+	})
+
+	It("rejects a project declaring the same host with a different key", func() {
+		other, err := testHostPublicKey()
+		Expect(err).NotTo(HaveOccurred())
+		serverPath, projectPath := writeProject(fmt.Sprintf(`
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: %s
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+      host_keys:
+        - host: github.com
+          public_key: %s
+`, ghKey, other))
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("duplicate git host key"))
+	})
+
+	It("leaves projects without a git block untouched", func() {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", fmt.Sprintf(`
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: %s
+projects:
+  - name: local
+    path: __TARGET__
+`, ghKey), strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("local")
+		Expect(ok).To(BeTrue())
+		Expect(project.Git.HostKeys).To(BeEmpty())
+	})
+
+	It("rejects a well-known entry without a host", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  wellknown_host_keys:
+    - public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+`)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("ssh.wellknown_host_keys[0] needs a host"))
+	})
+
+	It("rejects a well-known entry with an unparseable public key", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: not-a-key
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+`)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("ssh.wellknown_host_keys[0]"))
+		Expect(err.Error()).To(ContainSubstring("parse public key"))
+	})
+})

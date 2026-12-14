@@ -20,6 +20,16 @@
 # values of the project's `vars` entries, e.g. to load a different inventory
 # per branch.
 
+# Optional root-level SSH settings shared by every project in the inventory.
+# `ssh.wellknown_host_keys` lists host keys of well-known git servers trusted
+# up front; they are merged into every git-backed project's `git.host_keys`,
+# so projects do not repeat the same block. See
+# docs/203-reference-project-yml.md.
+# ssh:
+#   wellknown_host_keys:
+#     - host: github.com
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+
 projects:
   # The bundled demo Ansible project (a playbook against localhost).
   - name: demo
