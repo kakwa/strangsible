@@ -35,7 +35,7 @@ project's playbooks.
 | `projects[].ssh_certificates`     | —                            | `[{name, backend}]`               | Short-lived user certificate signing mechanisms, referenced by name from `.strangsible.yml` (`ssh.certificate`); see the [SSH reference](./205-reference-ssh.md).                                                                  |
 | `projects[].ssh_host_keys`        | —                            | `[{name, known_hosts_file}]`      | Host-key verification material (known-hosts files, host CA public keys), referenced by name from `.strangsible.yml` (`ssh.host_key`).                                                                                              |
 | `projects[].roles`                | `{}`                         | `{ ops: secret-manager }`         | Project-scoped `group: role` mappings applied on top of server.yml's `auth.roles` (see [Roles](./202-reference-server-yml.md#roles)).                                                                                              |
-| `ssh.wellknown_host_keys`         | `[]`                         | `[{host, public_key}]`            | Root-level list of well-known git server host keys (GitHub, GitLab, Codeberg, Bitbucket, Sourcehut, ...); merged into every git-backed project's `git.host_keys` at load time so projects do not repeat the same block.             |
+| `ssh.wellknown_host_keys`         | `[]`                         | `[{host, public_key}]`            | Root-level list of well-known git server host keys (GitHub, GitLab, Codeberg, Bitbucket, Sourcehut, ...); merged into every git-backed project's `git.host_keys` at load time so projects do not repeat the same block.            |
 
 ## Example
 
