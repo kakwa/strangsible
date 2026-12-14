@@ -19,7 +19,7 @@ import (
 // secretVariable is the name under which a run's declared secrets are injected
 // into the playbook, as a single dict keyed by secret name. A playbook reads
 // one as {{ strangsible_secrets.<name> }}.
-const secretVariable = "strangsible_secrets"
+const secretVariable = "strangsible_secrets" //nolint:gosec // G101: this is the name of the playbook variable, not a credential
 
 // SecretProvider resolves one secret of a project to its value. Only the
 // secret names cross the master/worker wire; the worker looks the values up at
