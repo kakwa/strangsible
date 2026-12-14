@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 
 	"github.com/go-git/go-git/v6/plumbing/transport"
-	"github.com/kakwa/strangle/config"
-	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/config"
+	store "github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	gossh "golang.org/x/crypto/ssh"

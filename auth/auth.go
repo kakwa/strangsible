@@ -1,7 +1,7 @@
 // Package auth implements local UI authentication: argon2id password
 // hashing and store interfaces backed by the database.
 //
-// Users are provisioned out of band (the `strangle-server user` subcommand),
+// Users are provisioned out of band (the `strangsible-server user` subcommand),
 // not through the API. Sessions are stored in the database (only a hash of the
 // session token is persisted), so they survive a process restart until they
 // expire.

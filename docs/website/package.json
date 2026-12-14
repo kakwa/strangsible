@@ -1,5 +1,5 @@
 {
-  "name": "strangle-docs",
+  "name": "strangsible-docs",
   "private": true,
   "scripts": {
     "start": "docusaurus start",

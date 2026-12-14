@@ -1,10 +1,10 @@
 # The Ansible projects of the docker-compose test stack (project.yml).
 # Start the server from the repository root with:
 #
-#   ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
+#   ./bin/strangsible-server serve -s tests/server.yml -p tests/project.yml
 #
 # Each entry points at a project directory in this directory; each project
-# directory carries its own strangle.yml with its named playbooks. Relative
+# directory carries its own .strangsible.yml with its named playbooks. Relative
 # paths resolve against this file's directory (tests/). The projects target
 # the simulated nodes of docker-compose/docker-compose.yml (see
 # docker-compose/README.md); their SSH key and the internal secret are
@@ -12,7 +12,7 @@
 
 projects:
   # Three hosts (node-1..node-3): an always-changed playbook that also
-  # proves internal-secret injection (strangle_secrets.marker_secret).
+  # proves internal-secret injection (strangsible_secrets.marker_secret).
   - name: stack-multi
     path: ./stack-multi
 

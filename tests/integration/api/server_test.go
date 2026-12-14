@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/api"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	"go.uber.org/zap"
 )

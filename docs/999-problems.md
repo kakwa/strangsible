@@ -5,15 +5,15 @@ title: 'RFC 9457 Problems'
 
 # RFC 9457 Problem Details
 
-Every error the strangle API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
+Every error the strangsible API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
 
-| Field      | Meaning                                                                                                                                                                             |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`     | A URI reference identifying the condition. Strangle's type URLs point at the section of this page that describes the condition, so a client can de-reference any error it receives. |
-| `title`    | A short, human-readable summary of the condition.                                                                                                                                   |
-| `status`   | The HTTP status code of the response.                                                                                                                                               |
-| `detail`   | A human-readable explanation specific to this occurrence.                                                                                                                           |
-| `instance` | The URL of the request that triggered the error (set by the server).                                                                                                                |
+| Field      | Meaning                                                                                                                                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`     | A URI reference identifying the condition. Strangsible's type URLs point at the section of this page that describes the condition, so a client can de-reference any error it receives. |
+| `title`    | A short, human-readable summary of the condition.                                                                                                                                      |
+| `status`   | The HTTP status code of the response.                                                                                                                                                  |
+| `detail`   | A human-readable explanation specific to this occurrence.                                                                                                                              |
+| `instance` | The URL of the request that triggered the error (set by the server).                                                                                                                   |
 
 `type` is stable and machine-readable; match on it. `detail` describes the occurrence and is free to change.
 
@@ -21,11 +21,11 @@ A failed request to `GET /api/v1/projects/acme` answers with:
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-project",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-project",
   "title": "Unknown project",
   "status": 404,
   "detail": "unknown project \"acme\"",
-  "instance": "https://strangle.example.com/api/v1/projects/acme"
+  "instance": "https://strangsible.example.com/api/v1/projects/acme"
 }
 ```
 
@@ -43,11 +43,11 @@ A request that is malformed or fails validation: an unparsable body, a missing r
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-request",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-request",
   "title": "Invalid request",
   "status": 400,
   "detail": "invalid JSON body",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
 }
 ```
 
@@ -61,11 +61,11 @@ The `limit` or `cursor` query parameter on a list endpoint is missing, not an in
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-limit-or-cursor",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-limit-or-cursor",
   "title": "Invalid limit or cursor",
   "status": 400,
   "detail": "invalid cursor",
-  "instance": "https://strangle.example.com/api/v1/runs?limit=10&cursor=not-a-cursor"
+  "instance": "https://strangsible.example.com/api/v1/runs?limit=10&cursor=not-a-cursor"
 }
 ```
 
@@ -79,11 +79,11 @@ The `{run}` path parameter is not a positive integer.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-run-id",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-run-id",
   "title": "Invalid run ID",
   "status": 400,
   "detail": "invalid run ID \"abc\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/base/runs/abc"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/base/runs/abc"
 }
 ```
 
@@ -97,11 +97,11 @@ A JSON Patch body on the host-key decision endpoint is malformed, touches an uns
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-json-patch",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-json-patch",
   "title": "Invalid JSON Patch",
   "status": 400,
   "detail": "unsupported JSON Patch path \"/fingerprint\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/hostkeys/web-01"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/hostkeys/web-01"
 }
 ```
 
@@ -115,11 +115,11 @@ A host key decision was requested while SSH is not configured, so there is no pe
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#ssh-approval-disabled",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#ssh-approval-disabled",
   "title": "SSH host key approval is disabled",
   "status": 400,
   "detail": "SSH host key approval is not enabled",
-  "instance": "https://strangle.example.com/api/v1/projects/site/hostkeys/web-01"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/hostkeys/web-01"
 }
 ```
 
@@ -133,11 +133,11 @@ A secret name is missing or does not match the allowed character set (letters, d
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-secret-name",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-secret-name",
   "title": "Invalid secret name",
   "status": 400,
   "detail": "secret name must match [A-Za-z0-9._-]+",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets/bad name"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/bad name"
 }
 ```
 
@@ -151,11 +151,11 @@ The secret name is reserved for the store's internals (the `__old_values__` comp
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#reserved-secret-name",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#reserved-secret-name",
   "title": "Reserved secret name",
   "status": 400,
   "detail": "secret \"mysecret.__old_values__\": secret name is reserved",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets/mysecret.__old_values__"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/mysecret.__old_values__"
 }
 ```
 
@@ -169,11 +169,11 @@ A secret was requested with a type other than `internal` or `vault`.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-secret-type",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-secret-type",
   "title": "Unknown secret type",
   "status": 400,
   "detail": "unknown secret type \"external\" (use \"internal\" or \"vault\")",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
 }
 ```
 
@@ -187,29 +187,29 @@ A vault-type secret request violates the rules of that type: storing a value, re
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-vault-secret",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-vault-secret",
   "title": "Invalid vault secret",
   "status": 400,
   "detail": "vault secret path must not be empty",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
 }
 ```
 
 ### vault-secret-externally-managed
 
-An attempt to change the value of a vault-type secret. Its value lives in Vault and is managed there; only its path can be changed from strangle.
+An attempt to change the value of a vault-type secret. Its value lives in Vault and is managed there; only its path can be changed from strangsible.
 
-**Hint:** manage the value in Vault itself; from strangle only the secret's `path` can change.
+**Hint:** manage the value in Vault itself; from strangsible only the secret's `path` can change.
 
 **Example:**
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#vault-secret-externally-managed",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#vault-secret-externally-managed",
   "title": "Vault secret is managed in Vault",
   "status": 400,
   "detail": "vault secret is managed in Vault; only its path can be changed",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets/db_password/value"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/db_password/value"
 }
 ```
 
@@ -223,11 +223,11 @@ A generation-based rotation was requested for a secret that has no rotation sett
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#no-rotation-setting",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#no-rotation-setting",
   "title": "Secret has no rotation setting",
   "status": 400,
   "detail": "secret \"db_password\": secret has no rotation setting",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets/db_password/rotate"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/db_password/rotate"
 }
 ```
 
@@ -243,11 +243,11 @@ The supplied SSH private key material is not parseable.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-ssh-key",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-ssh-key",
   "title": "Unparseable SSH private key",
   "status": 400,
   "detail": "private_key is not a parseable SSH private key",
-  "instance": "https://strangle.example.com/api/v1/projects/site/ssh-keys"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/ssh-keys"
 }
 ```
 
@@ -261,11 +261,11 @@ A request to an authenticated route carries no usable session or user token.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#not-authenticated",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#not-authenticated",
   "title": "Not authenticated",
   "status": 401,
   "detail": "not authenticated",
-  "instance": "https://strangle.example.com/api/v1/projects"
+  "instance": "https://strangsible.example.com/api/v1/projects"
 }
 ```
 
@@ -279,11 +279,11 @@ A login attempt with an unknown user or a wrong password. Deliberately identical
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#invalid-credentials",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-credentials",
   "title": "Invalid credentials",
   "status": 401,
   "detail": "invalid username or password",
-  "instance": "https://strangle.example.com/api/v1/login"
+  "instance": "https://strangsible.example.com/api/v1/login"
 }
 ```
 
@@ -297,11 +297,11 @@ A login attempt while authentication is turned off with `auth_disable`.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#authentication-disabled",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#authentication-disabled",
   "title": "Authentication is disabled",
   "status": 401,
   "detail": "authentication is disabled by auth_disable",
-  "instance": "https://strangle.example.com/api/v1/login"
+  "instance": "https://strangsible.example.com/api/v1/login"
 }
 ```
 
@@ -309,17 +309,17 @@ A login attempt while authentication is turned off with `auth_disable`.
 
 A local login attempt while the local backend is not enabled (`auth.local.enabled` is not `true`).
 
-**Hint:** set `auth.local.enabled: true` in `server.yml` and create the first account with `strangle-server user add`, or log in through another backend.
+**Hint:** set `auth.local.enabled: true` in `server.yml` and create the first account with `strangsible-server user add`, or log in through another backend.
 
 **Example:**
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#local-login-disabled",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#local-login-disabled",
   "title": "Local login is disabled",
   "status": 401,
-  "detail": "local login is not enabled: set auth.local.enabled to true and create an account with strangle-server user add",
-  "instance": "https://strangle.example.com/api/v1/login"
+  "detail": "local login is not enabled: set auth.local.enabled to true and create an account with strangsible-server user add",
+  "instance": "https://strangsible.example.com/api/v1/login"
 }
 ```
 
@@ -333,11 +333,11 @@ A login attempt on the LDAP backend without a configured LDAP client.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#ldap-not-configured",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#ldap-not-configured",
   "title": "LDAP login is not configured",
   "status": 401,
   "detail": "LDAP login is not configured",
-  "instance": "https://strangle.example.com/api/v1/login"
+  "instance": "https://strangsible.example.com/api/v1/login"
 }
 ```
 
@@ -353,11 +353,11 @@ A login attempt on the OAuth2/OIDC backend without a configured client.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#oauth2-not-configured",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#oauth2-not-configured",
   "title": "OAuth2 login is not configured",
   "status": 401,
   "detail": "OAuth2 login is not configured",
-  "instance": "https://strangle.example.com/api/v1/login/oauth2"
+  "instance": "https://strangsible.example.com/api/v1/login/oauth2"
 }
 ```
 
@@ -373,11 +373,11 @@ The request's identity does not carry the role the route requires (for example, 
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#insufficient-role",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#insufficient-role",
   "title": "Insufficient role",
   "status": 403,
   "detail": "insufficient role: this action requires the admin role",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
 }
 ```
 
@@ -391,11 +391,11 @@ The project named in the URL is not configured (or has no database row yet).
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-project",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-project",
   "title": "Unknown project",
   "status": 404,
   "detail": "unknown project \"acme\"",
-  "instance": "https://strangle.example.com/api/v1/projects/acme"
+  "instance": "https://strangsible.example.com/api/v1/projects/acme"
 }
 ```
 
@@ -409,11 +409,11 @@ The playbook named in the URL is not configured for its project.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-playbook",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-playbook",
   "title": "Unknown playbook",
   "status": 404,
   "detail": "unknown playbook \"deploy\" for project \"site\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/deploy"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/deploy"
 }
 ```
 
@@ -427,11 +427,11 @@ The secret named in the URL does not exist in its project. This also covers vers
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-secret",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-secret",
   "title": "Unknown secret",
   "status": 404,
   "detail": "unknown secret \"db_password\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets/db_password"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/db_password"
 }
 ```
 
@@ -445,11 +445,11 @@ The personal access token named in the URL does not exist for its owner.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-token",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-token",
   "title": "Unknown token",
   "status": 404,
   "detail": "unknown token \"ci\"",
-  "instance": "https://strangle.example.com/api/v1/tokens/ci"
+  "instance": "https://strangsible.example.com/api/v1/tokens/ci"
 }
 ```
 
@@ -463,11 +463,11 @@ The run named in the URL does not exist or does not belong to the project, playb
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-run",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-run",
   "title": "Unknown run",
   "status": 404,
   "detail": "unknown run 42 for project \"site\" playbook \"base\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/base/runs/42"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/base/runs/42"
 }
 ```
 
@@ -481,11 +481,11 @@ A playbook file was requested for a kind the playbook has no configured path for
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#no-file-configured",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#no-file-configured",
   "title": "No file configured",
   "status": 404,
   "detail": "no inventory file is configured for playbook \"base\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/base/inventory"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/base/inventory"
 }
 ```
 
@@ -499,11 +499,11 @@ The project hook was called while the server has no git syncer configured, so no
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#no-git-sync-configured",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#no-git-sync-configured",
   "title": "No git sync configured",
   "status": 404,
   "detail": "no git-backed project is configured",
-  "instance": "https://strangle.example.com/api/v1/projects/site/hook"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/hook"
 }
 ```
 
@@ -517,11 +517,11 @@ A host key decision was requested for a host that has no pending key awaiting a 
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#no-pending-host-key",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#no-pending-host-key",
   "title": "No pending host key",
   "status": 404,
   "detail": "no pending host key for host \"web-01\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/hostkeys/web-01"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/hostkeys/web-01"
 }
 ```
 
@@ -537,11 +537,11 @@ The SSH key named in the URL does not exist for its project.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-ssh-key",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-ssh-key",
   "title": "Unknown SSH key",
   "status": 404,
   "detail": "unknown SSH key \"deploy\"",
-  "instance": "https://strangle.example.com/api/v1/projects/site/ssh-keys/deploy"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/ssh-keys/deploy"
 }
 ```
 
@@ -557,11 +557,11 @@ The request would create a resource that already exists (a secret or SSH key wit
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#conflict",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#conflict",
   "title": "Conflict",
   "status": 409,
   "detail": "secret \"db_password\" already exists",
-  "instance": "https://strangle.example.com/api/v1/projects/site/secrets"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
 }
 ```
 
@@ -577,11 +577,11 @@ A playbook or inventory file exceeds the size limit the API serves.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#file-too-large",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#file-too-large",
   "title": "File too large",
   "status": 413,
   "detail": "file exceeds the 1048576 byte limit",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/base/playbook"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/base/playbook"
 }
 ```
 
@@ -597,11 +597,11 @@ An upstream dependency failed: the git sync of the project hook.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#bad-gateway",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#bad-gateway",
   "title": "Bad gateway",
   "status": 502,
   "detail": "git sync failed: authentication required",
-  "instance": "https://strangle.example.com/api/v1/projects/site/hook"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/hook"
 }
 ```
 
@@ -615,11 +615,11 @@ A request to the personal access token endpoints while no token storage (databas
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#token-storage-not-configured",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#token-storage-not-configured",
   "title": "Token storage is not configured",
   "status": 503,
   "detail": "token storage is not configured",
-  "instance": "https://strangle.example.com/api/v1/tokens"
+  "instance": "https://strangsible.example.com/api/v1/tokens"
 }
 ```
 
@@ -633,11 +633,11 @@ A request to a run-history endpoint while no store is configured.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#run-history-store-unavailable",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#run-history-store-unavailable",
   "title": "Run history store is unavailable",
   "status": 503,
   "detail": "run history store is unavailable",
-  "instance": "https://strangle.example.com/api/v1/runs"
+  "instance": "https://strangsible.example.com/api/v1/runs"
 }
 ```
 
@@ -653,11 +653,11 @@ A run trigger while no queue is configured, so runs cannot be started.
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#run-triggering-unavailable",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#run-triggering-unavailable",
   "title": "Run triggering is unavailable",
   "status": 503,
   "detail": "run triggering is unavailable",
-  "instance": "https://strangle.example.com/api/v1/projects/site/playbooks/base/trigger"
+  "instance": "https://strangsible.example.com/api/v1/projects/site/playbooks/base/trigger"
 }
 ```
 
@@ -671,10 +671,10 @@ An unexpected error from the store, the queue or any other dependency. The raw e
 
 ```json
 {
-  "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#internal",
+  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#internal",
   "title": "Internal server error",
   "status": 500,
   "detail": "sql: database is closed",
-  "instance": "https://strangle.example.com/api/v1/projects"
+  "instance": "https://strangsible.example.com/api/v1/projects"
 }
 ```

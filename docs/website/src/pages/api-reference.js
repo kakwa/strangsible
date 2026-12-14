@@ -12,7 +12,7 @@ export default function ApiReferencePage() {
   return (
     <Layout
       title="HTTP API reference"
-      description="Interactive reference for the Strangle HTTP API.">
+      description="Interactive reference for the Strangsible HTTP API.">
       <div className="apiReferencePage">
         <div className="apiReferenceBar">
           <Link className="apiReferenceBack" to="/docs/reference-api">

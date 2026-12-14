@@ -5,7 +5,7 @@ title: 'Authentication overview'
 
 # Authentication overview
 
-Strangle authenticates API and UI requests against one or more login backends,
+Strangsible authenticates API and UI requests against one or more login backends,
 then authorizes the resulting identity with a role. Authentication establishes
 who the user is; the role decides what they may do.
 
@@ -15,11 +15,11 @@ login enabled is a useful break-glass path.
 
 ## Login backends
 
-| Backend                                 | Identity source             | Roles                                           |
-| --------------------------------------- | --------------------------- | ----------------------------------------------- |
-| [Local](./103-howto-local-auth.md)      | Accounts stored by Strangle | Roles stored on the account                     |
-| [LDAP](./105-howto-ldap-auth.md)        | Directory entries           | Directory groups, mapped by `auth.roles.groups` |
-| [OAuth2/OIDC](./104-howto-oidc-auth.md) | OIDC provider               | Groups claim, mapped by `auth.roles.groups`     |
+| Backend                                 | Identity source                | Roles                                           |
+| --------------------------------------- | ------------------------------ | ----------------------------------------------- |
+| [Local](./103-howto-local-auth.md)      | Accounts stored by Strangsible | Roles stored on the account                     |
+| [LDAP](./105-howto-ldap-auth.md)        | Directory entries              | Directory groups, mapped by `auth.roles.groups` |
+| [OAuth2/OIDC](./104-howto-oidc-auth.md) | OIDC provider                  | Groups claim, mapped by `auth.roles.groups`     |
 
 Each backend has its own connection settings: directory URLs and filters for
 LDAP, provider endpoints and claims for OAuth2/OIDC, and CLI-managed accounts
@@ -49,7 +49,7 @@ An identity gets the highest of:
 - for a local account, the roles stored on the account itself.
 
 A lower mapping never downgrades a higher one. Local account roles are set with
-`--role` on `strangle-server user add` or `user update`, and a role change
+`--role` on `strangsible-server user add` or `user update`, and a role change
 applies at the account's next login. Each project can additionally raise roles
 for its own directory groups — see [Per-project roles](#per-project-roles)
 below.
@@ -66,10 +66,10 @@ project alone, with a `roles` block in its
 ```yaml
 projects:
   - name: site
-    path: /opt/strangle/site
+    path: /opt/strangsible/site
     roles:
-      strangle-ops: secret-manager # manage this project's secrets and SSH keys
-      strangle-users: user # trigger this project's runs
+      strangsible-ops: secret-manager # manage this project's secrets and SSH keys
+      strangsible-users: user # trigger this project's runs
 ```
 
 When a request touches the project, the identity's role for it is the highest
@@ -77,7 +77,7 @@ of its globally resolved role (above) and the roles mapped for its groups
 here. The consequences:
 
 - Project mappings only **raise** — they never lower the global role.
-- They are scoped: `strangle-ops` gains `secret-manager` for `site` only;
+- They are scoped: `strangsible-ops` gains `secret-manager` for `site` only;
   everywhere else the identity keeps its global role.
 - Only identities with directory groups (LDAP/OAuth2) are affected; local
   accounts and API tokens carry no groups and keep their global role.
@@ -97,9 +97,9 @@ auth:
   roles:
     default: viewer
     groups:
-      strangle-admins: admin
-      strangle-ops: secret-manager
-      strangle-users: user
+      strangsible-admins: admin
+      strangsible-ops: secret-manager
+      strangsible-users: user
 ```
 
 The group mapping is shared by LDAP and OAuth2/OIDC; local accounts ignore it

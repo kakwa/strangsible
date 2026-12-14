@@ -15,7 +15,7 @@ describe('API reference', () => {
       expect($el.prop('apiDescriptionUrl')).to.equal('/api/v1/openapi.json')
       expect($el.prop('tryItCredentialsPolicy')).to.equal('include')
     })
-    cy.get('elements-api').contains('Strangle API').should('be.visible')
+    cy.get('elements-api').contains('Strangsible API').should('be.visible')
     cy.get('elements-api').contains('powered by Stoplight').should('be.visible')
     cy.get('elements-api').contains('system').click()
     cy.get('elements-api').contains('Liveness probe').should('be.visible')

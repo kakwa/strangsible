@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/controller/jobqueue"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/tests/testutil"
 	"github.com/riverqueue/river"
 	"go.uber.org/zap"
 
@@ -160,7 +160,7 @@ var _ = Describe("Client", func() {
 // so the migration is what surfaces the connection error.
 var _ = Describe("Open", func() {
 	It("returns an error against an unreachable database", func() {
-		_, err := jobqueue.Open(context.Background(), "postgres://nobody:nothing@127.0.0.1:1/strangle", 1,
+		_, err := jobqueue.Open(context.Background(), "postgres://nobody:nothing@127.0.0.1:1/strangsible", 1,
 			func(context.Context, string, string, uint64, bool) error { return nil }, zap.NewNop())
 		Expect(err).To(HaveOccurred())
 	})

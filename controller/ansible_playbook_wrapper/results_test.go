@@ -10,7 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 	cpy "go.nhat.io/cpy/v3"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 )
 
 // TestMain initializes the interpreter on the main goroutine, parks the GIL
@@ -62,7 +62,7 @@ var _ = Describe("readResults", func() {
 		defer release()
 		runPython(GinkgoT(), `
 import sys
-m = sys.modules['strangle_results_store']
+m = sys.modules['strangsible_results_store']
 m.results = [
     {'task': 'Say hello', 'host': 'web1', 'status': 'ok', 'diff': '', 'error': ''},
     {'task': 'Write marker', 'host': 'web1', 'status': 'changed',
@@ -104,7 +104,7 @@ m.errors = [
 		defer release()
 		runPython(GinkgoT(), `
 import sys
-m = sys.modules['strangle_results_store']
+m = sys.modules['strangsible_results_store']
 m.results = []
 m.summary = []
 m.errors = []
@@ -125,7 +125,7 @@ import sys
 class Custom:
     def __str__(self):
         return 'custom-value'
-m = sys.modules['strangle_facts_store']
+m = sys.modules['strangsible_facts_store']
 m.facts = {
     'web1': {
         'hostname': 'web1',
@@ -162,7 +162,7 @@ m.facts = {
 		defer release()
 		runPython(GinkgoT(), `
 import sys
-sys.modules['strangle_facts_store'].facts = None
+sys.modules['strangsible_facts_store'].facts = None
 `)
 		Expect(readFacts()).To(BeEmpty())
 	})

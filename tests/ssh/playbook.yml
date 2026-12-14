@@ -1,8 +1,8 @@
 # Test configuration for the Go-managed SSH transport: run this playbook
 # with a target whose inventory marks the host
-# ansible_connection=strangle_ssh (see inventory.ini in this directory).
+# ansible_connection=strangsible_ssh (see inventory.ini in this directory).
 ---
-- name: Strangle SSH demo
+- name: Strangsible SSH demo
   hosts: remote
   become: true
   gather_facts: false

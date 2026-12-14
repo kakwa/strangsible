@@ -5,8 +5,8 @@ title: 'Set up LDAP authentication'
 
 # Set up LDAP authentication
 
-This guide enables LDAP login for Strangle and maps directory groups to
-Strangle roles.
+This guide enables LDAP login for Strangsible and maps directory groups to
+Strangsible roles.
 
 For full list of ldap parameters, check [server.yml reference](./202-reference-server-yml.md#ldap).
 
@@ -74,19 +74,19 @@ auth:
 
 ## 3. Map groups to roles
 
-Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
+Strangsible roles, in increasing privilege: `viewer`, `machine`, `user`,
 `secret-manager`, `admin` (see [Roles](./202-reference-server-yml.md#roles)).
 
-Map the groups Strangle resolved in ldap to roles:
+Map the groups Strangsible resolved in ldap to roles:
 
 ```yaml
 auth:
   roles:
     default: viewer # identities matching no mapping get this role
     groups:
-      strangle-admins: admin
-      strangle-ops: secret-manager
-      strangle-users: user
+      strangsible-admins: admin
+      strangsible-ops: secret-manager
+      strangsible-users: user
 ```
 
 Individual projects can raise roles for specific groups on top of this global

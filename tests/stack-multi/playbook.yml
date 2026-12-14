@@ -10,7 +10,7 @@
     - name: Write a marker file that changes every run
       ansible.builtin.copy:
         content: |
-          strangle stack-multi
+          strangsible stack-multi
           run at {{ now() }}
-          secret={{ strangle_secrets.marker_secret }}
-        dest: /tmp/strangle-marker.txt
+          secret={{ strangsible_secrets.marker_secret }}
+        dest: /tmp/strangsible-marker.txt

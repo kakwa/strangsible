@@ -4,11 +4,11 @@
 package controller
 
 import (
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/jobqueue"
-	"github.com/kakwa/strangle/controller/project_manager"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/model"
 )
 
 // Controller holds the controller-layer components the API server depends

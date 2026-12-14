@@ -16,7 +16,7 @@ import (
 )
 
 // ProjectConfig is one Ansible project: the project.yml entry merged with
-// the named playbooks of its directory's strangle.yml.
+// the named playbooks of its directory's .strangsible.yml.
 type ProjectConfig struct {
 	// Name is the project's identifier from the project. It is globally
 	// unique and exposed as the project name in the versioned API.
@@ -42,17 +42,17 @@ type ProjectConfig struct {
 	// Playbooks are the resolved, ordered jobs of this project.
 	Playbooks []PlaybookConfig
 	// Vars are the template variables declared for the project in
-	// project.yml, available in its strangle.yml templates.
+	// project.yml, available in its .strangsible.yml templates.
 	Vars map[string]string
 	// SSHKeys are the resolved private keys to load into the database at
 	// startup. PrivateKeyFile holds the resolved absolute path when the
 	// key was declared with a file.
 	SSHKeys []SSHKeySpec
 	// SSHCertificates are the resolved certificate authorities the
-	// project's strangle.yml references by name through ssh.certificate.
+	// project's .strangsible.yml references by name through ssh.certificate.
 	SSHCertificates []SSHCertificateSpec
 	// SSHHostKeys are the resolved host-key verification files the
-	// project's strangle.yml references by name through ssh.host_keys.
+	// project's .strangsible.yml references by name through ssh.host_keys.
 	SSHHostKeys []SSHHostKeySpec
 	// Roles are the project-scoped group-to-role mappings from project.yml,
 	// applied on top of the server's auth.roles settings when resolving a
@@ -70,7 +70,7 @@ func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
 	return PlaybookConfig{}, false
 }
 
-// projectFile is the on-disk shape of a strangle.yml. Strict decoding of this
+// projectFile is the on-disk shape of a .strangsible.yml. Strict decoding of this
 // struct rejects the old flat format (a list of file names plus a project-wide
 // inventory) as well as misspelled keys.
 type projectFile struct {
@@ -80,7 +80,7 @@ type projectFile struct {
 	Playbooks  []PlaybookSpec `yaml:"playbooks"`
 }
 
-// PlaybookSpec is one entry of the `playbooks` list in strangle.yml.
+// PlaybookSpec is one entry of the `playbooks` list in .strangsible.yml.
 type PlaybookSpec struct {
 	// Name identifies the job in the API, web UI and run history.
 	Name string `yaml:"name"`
@@ -95,7 +95,7 @@ type PlaybookSpec struct {
 	Schedule string `yaml:"schedule,omitempty"`
 	// Secrets lists the named secret documents this job needs. Each name
 	// references a secret stored for the project (managed over the API/UI);
-	// the value is injected into the run under the strangle_secrets variable
+	// the value is injected into the run under the strangsible_secrets variable
 	// at the key of the name.
 	Secrets []string `yaml:"secrets,omitempty"`
 	// ExternalFacts, when true, injects the facts of every host in the
@@ -113,7 +113,7 @@ type PlaybookSpec struct {
 type OptionsSpec struct {
 	User string `yaml:"user,omitempty"`
 	// Connection is the Ansible connection plugin used for the run. It
-	// defaults to strangle_ssh, the bridge into the process's SSH
+	// defaults to strangsible_ssh, the bridge into the process's SSH
 	// multiplexer; other values (e.g. local) are passed through as-is.
 	Connection             string   `yaml:"connection,omitempty"`
 	Become                 *bool    `yaml:"become,omitempty"`
@@ -131,8 +131,8 @@ type OptionsSpec struct {
 // ssh_host_keys); it never names a file path. Unknown labels fail the load.
 type SSHSpec struct {
 	// Enabled is accepted for backward compatibility but has no effect:
-	// every playbook runs through the strangle_ssh connection.
-	Enabled *bool `yaml:"enabled,omitempty"`
+	// every playbook runs through the strangsible_ssh connection.
+	Enabled *bool  `yaml:"enabled,omitempty"`
 	User    string `yaml:"user,omitempty"`
 	Port    *int   `yaml:"port,omitempty"`
 	// PrivateKey is the name of an ssh_keys entry in project.yml. It
@@ -155,7 +155,7 @@ type SSHSpec struct {
 type PlaybookOptions struct {
 	User string
 	// Connection is the Ansible connection plugin for the run. Always set:
-	// it defaults to the strangle_ssh bridge into the process's SSH
+	// it defaults to the strangsible_ssh bridge into the process's SSH
 	// multiplexer.
 	Connection             string
 	Become                 bool
@@ -187,7 +187,7 @@ type PlaybookConfig struct {
 	Schedule string
 	// Secrets are the named secret documents this job declares. The worker
 	// resolves their values from the store at run time and injects them under
-	// the strangle_secrets variable.
+	// the strangsible_secrets variable.
 	Secrets []string
 	// ExternalFacts, when true, makes the worker inject the facts of every
 	// project host into the run under the external_fact variable, keyed by
@@ -355,14 +355,14 @@ type SSHConfig struct {
 	Certificate          *CertificateConfig `yaml:"certificate,omitempty"`
 }
 
-// LoadProject reads and validates the strangle.yml in path and returns the
+// LoadProject reads and validates the .strangsible.yml in path and returns the
 // resolved project. The working_dir, playbook, inventory and schedule fields
 // are Go templates. The available variables are the project's vars from
 // project.yml (spec.Vars), the built-in Name (the project name) and Branch
 // (the tracked ref, passed in vars when the project is reloaded after a sync
 // of its git checkout), e.g. `inventory: inventories/{{ .Branch }}.ini`.
 func LoadProject(spec ProjectSpec, path string, vars map[string]string) (ProjectConfig, error) {
-	cfgPath := filepath.Join(path, "strangle.yml")
+	cfgPath := filepath.Join(path, ".strangsible.yml")
 	//nolint:gosec // G304: path is the configured project directory
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -372,7 +372,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
-		return ProjectConfig{}, fmt.Errorf("project %q: parse strangle.yml: %w", spec.Name, err)
+		return ProjectConfig{}, fmt.Errorf("project %q: parse .strangsible.yml: %w", spec.Name, err)
 	}
 	if len(file.Playbooks) == 0 {
 		return ProjectConfig{}, fmt.Errorf("project %q: playbooks is required (non-empty list of named jobs)", spec.Name)
@@ -469,7 +469,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 	return t, nil
 }
 
-// templateData holds the template variables available in the strangle.yml
+// templateData holds the template variables available in the .strangsible.yml
 // fields of a project: the vars declared for the project in project.yml,
 // plus the built-in Name and Branch.
 type templateData map[string]string
@@ -499,7 +499,7 @@ func (d templateData) render(s string) (string, error) {
 	}
 	// missingkey=error keeps the fail-fast behavior of the former struct
 	// data: an unknown variable is a load error, not an empty string.
-	tmpl, err := template.New("strangle").Option("missingkey=error").Parse(s)
+	tmpl, err := template.New("strangsible").Option("missingkey=error").Parse(s)
 	if err != nil {
 		return "", err
 	}
@@ -543,7 +543,7 @@ func validPlaybookName(name string) bool {
 }
 
 // ValidSecretName reports whether name is safe as a secret name: it is used as
-// a strangle_secrets key in Ansible, a URL path segment and a database key, so
+// a strangsible_secrets key in Ansible, a URL path segment and a database key, so
 // it follows the same rules as a playbook name.
 func ValidSecretName(name string) bool {
 	for i, r := range name {
@@ -608,11 +608,11 @@ func fieldSet(v reflect.Value) bool {
 // DefaultConnection is the connection plugin every playbook runs with. It is
 // the bridge into the process's Go SSH multiplexer, so no playbook ever
 // shells out to the ssh, sftp or rsync binaries.
-const DefaultConnection = "strangle_ssh"
+const DefaultConnection = "strangsible_ssh"
 
 // resolveOptions turns a YAML options block into concrete values and applies
 // the SSH defaults. Every playbook is resolved to a complete SSH
-// configuration, even without an ssh block, because the strangle_ssh
+// configuration, even without an ssh block, because the strangsible_ssh
 // connection is always used. Credentials and host-key material are named
 // only through labels declared in the project's project.yml (ps); an unknown
 // label is a load error. Host-key trust decisions live in the database,

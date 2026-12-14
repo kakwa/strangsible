@@ -5,11 +5,11 @@ title: 'Set up an Ansible project'
 
 # Set up an Ansible project
 
-This guide wires an Ansible project into Strangle: register it in `project.yml`,
-then describe how its playbooks run in a `strangle.yml` inside the project.
+This guide wires an Ansible project into Strangsible: register it in `project.yml`,
+then describe how its playbooks run in a `.strangsible.yml` inside the project.
 
 For the exhaustive key list, see the [project.yml](./203-reference-project-yml.md)
-and [strangle.yml](./204-reference-strangle-yml.md) references.
+and [.strangsible.yml](./204-reference-strangsible-yml.md) references.
 
 ## 1. Register the project
 
@@ -24,14 +24,14 @@ projects:
 - `name` is the identifier used in the API and UI (unique across projects).
 - `path` is the project directory; relative paths resolve against `project.yml`.
 
-Each entry points at a directory that must contain a `strangle.yml`.
+Each entry points at a directory that must contain a `.strangsible.yml`.
 
 `project.yml` is authoritative: at startup, projects no longer listed are
 removed with their hosts, runs, secrets and keys.
 
 ## 2. Declare the playbooks
 
-Create `strangle.yml` at the root of the Ansible project directory:
+Create `.strangsible.yml` at the root of the Ansible project directory:
 
 ```yaml
 playbooks:
@@ -40,7 +40,7 @@ playbooks:
     inventory: inventory/hypervisors.yml
 ```
 
-Each playbook entry names a job and tells Strangle which playbook and inventory
+Each playbook entry names a job and tells Strangsible which playbook and inventory
 to run. Paths like `playbook` and `inventory` resolve relative to the project
 directory (or `working_dir`, when set).
 
@@ -50,7 +50,7 @@ Playbooks run on a cron schedule. A playbook without its own schedule uses the
 server default (`schedule` in `server.yml`).
 
 ```yaml
-# strangle.yml
+# .strangsible.yml
 schedule: '@every 30m' # default for playbooks in this project
 
 playbooks:
@@ -67,13 +67,13 @@ playbooks:
 
 Common `options` fields: `user`, `become`, `extra_vars`, `limit`, `tags`,
 `skip_tags`, `check`, `diff`. See the
-[strangle.yml reference](./204-reference-strangle-yml.md#options) for the
+[.strangsible.yml reference](./204-reference-strangsible-yml.md#options) for the
 full list.
 
 ## 4. Sync a git-backed project (optional)
 
-Instead of a local directory, Strangle can clone and keep a repository in sync.
-Set `git.url` and a tracked ref (`branch` or `ref`); Strangle clones into `path`
+Instead of a local directory, Strangsible can clone and keep a repository in sync.
+Set `git.url` and a tracked ref (`branch` or `ref`); Strangsible clones into `path`
 at startup and on every sync:
 
 ```yaml
@@ -131,7 +131,7 @@ refusing to start. Create the key pair as described in
 ```yaml
 projects:
   - name: site
-    path: /opt/strangle/site
+    path: /opt/strangsible/site
     git: # SSH upstream instead of HTTPS
       url: git@git.example.com:infra/site.git # or ssh://git@git.example.com/infra/site.git
       branch: main
@@ -193,17 +193,17 @@ Create the service account with the `machine` role stored on it (then mint an
 API token for it):
 
 ```sh
-strangle-server user add sync-bot --role machine -s server.yml
+strangsible-server user add sync-bot --role machine -s server.yml
 ```
 
-A bad `strangle.yml` in the checkout keeps the previous playbook list and
+A bad `.strangsible.yml` in the checkout keeps the previous playbook list and
 reports the error; the checkout is not rolled back. The scheduler applies
 changes within about 10 seconds.
 
 ## 5. Start (or restart) the server
 
 ```sh
-./bin/strangle-server serve -s server.yml -p project.yml
+./bin/strangsible-server serve -s server.yml -p project.yml
 ```
 
 The registered projects and their playbooks appear in the UI and API. A playbook

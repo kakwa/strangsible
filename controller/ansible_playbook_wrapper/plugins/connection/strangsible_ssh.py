@@ -1,4 +1,4 @@
-"""Ansible connection plugin backed by the strangle Go SSH pool.
+"""Ansible connection plugin backed by the strangsible Go SSH pool.
 
 The plugin speaks a small JSON-lines protocol to the Go process over inherited
 pipes. Ansible forks worker processes, so this plugin deliberately never calls
@@ -18,11 +18,11 @@ from ansible.errors import AnsibleConnectionFailure, AnsibleError
 from ansible.plugins.connection import ConnectionBase
 
 DOCUMENTATION = """
-    name: strangle_ssh
-    short_description: SSH transport managed by the strangle Go process
+    name: strangsible_ssh
+    short_description: SSH transport managed by the strangsible Go process
     description:
         - Uses persistent SSH connections owned by the Go host process.
-    author: strangle
+    author: strangsible
     options: {}
 """
 
@@ -31,9 +31,9 @@ _BRIDGE: _Bridge | None = None
 
 class _Bridge:
     def __init__(self) -> None:
-        fds = getattr(builtins, "_strangle_ssh_fds", None)
+        fds = getattr(builtins, "_strangsible_ssh_fds", None)
         if not fds:
-            raise AnsibleError("strangle SSH bridge is not initialized")
+            raise AnsibleError("strangsible SSH bridge is not initialized")
 
         self._req = os.fdopen(fds["req"], "wb", buffering=0)
         self._resp = os.fdopen(fds["resp"], "rb", buffering=0)
@@ -48,7 +48,7 @@ class _Bridge:
             self._req.write((json.dumps(payload) + "\n").encode("utf-8"))
             line = self._resp.readline()
             if not line:
-                raise AnsibleError("strangle SSH bridge closed unexpectedly")
+                raise AnsibleError("strangsible SSH bridge closed unexpectedly")
             result = json.loads(line)
             if not result.get("ok"):
                 raise AnsibleConnectionFailure(result.get("error", "SSH request failed"))
@@ -68,7 +68,7 @@ def _bridge() -> _Bridge:
 class Connection(ConnectionBase):
     """SSH connection implemented by the Go process."""
 
-    transport = "strangle_ssh"
+    transport = "strangsible_ssh"
     has_pipelining = True
     force_persistence = False
 

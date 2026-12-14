@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/riverqueue/river"

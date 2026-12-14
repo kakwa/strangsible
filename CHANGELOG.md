@@ -1,7 +1,7 @@
 ## [Unreleased]
 
 ### Added
-- Add Strangle, a self-hosted server for running Ansible playbooks across managed hosts with a web UI, REST API and CLI.
+- Add Strangsible, a self-hosted server for running Ansible playbooks across managed hosts with a web UI, REST API and CLI.
 - Add web UI with dark mode, bookmarkable routes, per-project tables, run detail views, diffs and error rendering, host filtering by name and group, pagination with infinite scroll, an API reference screen and a notification tray.
 - Add authentication with local users, OAuth2, OIDC and LDAP, plus configurable identity-to-role resolution and handling of all auth methods from the login page.
 - Add per-project role management and project membership scoping to restrict what each user can see and run.

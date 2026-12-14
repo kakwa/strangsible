@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	ansible "github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/sandbox"
-	"github.com/kakwa/strangle/utils/logging"
+	ansible "github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/sandbox"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 

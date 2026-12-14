@@ -5,10 +5,10 @@ title: 'Demo setup'
 
 # Demo setup
 
-This tutorial walks you through a minimal Strangle setup: one server, one demo
+This tutorial walks you through a minimal Strangsible setup: one server, one demo
 project and a playbook that pushes a file into `/tmp/`.
 
-By the end, Strangle will run the playbook on a schedule,
+By the end, Strangsible will run the playbook on a schedule,
 record every run and keep the project in sync for you.
 
 The setup is intentionally as small as possible: a SQLite database (no server
@@ -21,13 +21,13 @@ production-grade versions.
 ## What you will build
 
 ```text
-strangle-demo/
+strangsible-demo/
 ├── server.yml      # the server configuration
 ├── project.yml     # the project list
 └── demo/           # one Ansible project
     ├── inventory.ini
     ├── site.yml    # the playbook: pushes a file into /tmp/
-    └── strangle.yml
+    └── .strangsible.yml
 ```
 
 ## Prerequisites
@@ -40,13 +40,13 @@ strangle-demo/
 sudo apt install ansible build-essential git golang-go nodejs npm pkg-config python3 python3-dev
 ```
 
-## 1. Build Strangle
+## 1. Build Strangsible
 
 Clone the repository:
 
 ```sh
-git clone https://github.com/kakwa/strangle
-cd strangle
+git clone https://github.com/kakwa/strangsible
+cd strangsible
 ```
 
 Run make rom the repository root:
@@ -55,41 +55,41 @@ Run make rom the repository root:
 make build
 ```
 
-This compiles `./bin/strangle-server` (the UI is built and embedded into the
+This compiles `./bin/strangsible-server` (the UI is built and embedded into the
 binary).
 
 ## 2. Create the demo project
 
-Create a `strangle-demo/demo` directory inside the repository checkout:
+Create a `strangsible-demo/demo` directory inside the repository checkout:
 
 ```bash
-mkdir -p strangle-demo/demo/
+mkdir -p strangsible-demo/demo/
 ```
 
 Create a basic Ansible inventory & playbook:
 
 ```ini
-# strangle-demo/demo/inventory.ini
+# strangsible-demo/demo/inventory.ini
 localhost ansible_connection=local
 ```
 
 ```yaml
-# strangle-demo/demo/site.yml
+# strangsible-demo/demo/site.yml
 - name: Push a file into /tmp
   hosts: localhost
   gather_facts: true
   tasks:
     - name: Write the demo file
       ansible.builtin.copy:
-        dest: /tmp/strangle-demo.txt
-        content: "Hello from Strangle!\nGenerated on {{ ansible_date_time.iso8601 }}\n"
+        dest: /tmp/strangsible-demo.txt
+        content: "Hello from Strangsible!\nGenerated on {{ ansible_date_time.iso8601 }}\n"
         mode: '0644'
 ```
 
-Create the `strangle.yml` telling how Strangle should run the playbook:
+Create the `.strangsible.yml` telling how Strangsible should run the playbook:
 
 ```yaml
-# strangle-demo/demo/strangle.yml
+# strangsible-demo/demo/.strangsible.yml
 playbooks:
   - name: demo
     playbook: site.yml
@@ -97,24 +97,24 @@ playbooks:
     schedule: '@every 1m'
 ```
 
-`strangle.yml` declares how Strangle runs the project's playbooks:
+`.strangsible.yml` declares how Strangsible runs the project's playbooks:
 here one playbook named `demo`, run every minute.
 
 The resource should change every time since it includes the current date.
 
 ## 3. Create the server configuration
 
-Generate an encryption key — Strangle always encrypts sensitive material at
+Generate an encryption key — Strangsible always encrypts sensitive material at
 rest and refuses to start without one:
 
 ```sh
 openssl rand -base64 32
 ```
 
-Then write the two Strangle Server configuration files:
+Then write the two Strangsible Server configuration files:
 
 ```yaml
-# strangle-demo/server.yml
+# strangsible-demo/server.yml
 listen_addr: ':8080' # API and UI address
 log_level: info
 
@@ -124,9 +124,9 @@ schedule: '@every 1m'
 # SQLite keeps the demo self-contained: no database server to install.
 # The queue and the store share this DSN. SQLite is experimental (fine for
 # local demos); use PostgreSQL for anything serious — see
-# [Set up Base Strangle Server](./101-howto-server-setup.md).
+# [Set up Base Strangsible Server](./101-howto-server-setup.md).
 database:
-  dsn: sqlite://strangle-demo.db
+  dsn: sqlite://strangsible-demo.db
 
 # Required: base64 AES key generated above.
 encryption:
@@ -147,18 +147,18 @@ auth_disable: true
 > In production, re-enable sandboxing
 
 ```yaml
-# strangle-demo/project.yml
+# strangsible-demo/project.yml
 projects:
   - name: demo
-    path: ./demo # resolves relative to strangle-demo/project.yml
+    path: ./demo # resolves relative to strangsible-demo/project.yml
 ```
 
 ## 4. Start the server
 
-From inside `strangle-demo/`:
+From inside `strangsible-demo/`:
 
 ```sh
-./bin/strangle-server serve -s strangle-demo/server.yml -p strangle-demo/project.yml
+./bin/strangsible-server serve -s strangsible-demo/server.yml -p strangsible-demo/project.yml
 ```
 
 ## 5. Watch it run
@@ -170,15 +170,15 @@ run reports _changed_ (the file is created), later runs report _ok_.
 Verify the playbook did its job:
 
 ```sh
-cat /tmp/strangle-demo.txt
-# Hello from Strangle!
+cat /tmp/strangsible-demo.txt
+# Hello from Strangsible!
 Generated on 2026-12-11T20:10:31Z
 ```
 
 ## What's next
 
 - [Ansible Documention](https://docs.ansible.com/) — If you are not familiar with Ansible, checkout their `Getting Started` section.
-- [Set up Base Strangle Server](./101-howto-server-setup.md) — toward a more production-ready setup:
+- [Set up Base Strangsible Server](./101-howto-server-setup.md) — toward a more production-ready setup:
   database (move off SQLite to PostgreSQL), auth, workers, retention, TLS, etc.
 - [Set up SSH](./106-howto-ssh.md) — configure ssh keys and run playbooks against real hosts.
 - [server.yml reference](./202-reference-server-yml.md) — every configuration parameters.

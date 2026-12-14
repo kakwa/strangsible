@@ -15,7 +15,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/format/index"
 	"github.com/go-git/go-git/v6/plumbing/object"
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -27,8 +27,8 @@ func TestGit(t *testing.T) {
 }
 
 var testSig = &object.Signature{
-	Name:  "strangle-test",
-	Email: "strangle-test@example.com",
+	Name:  "strangsible-test",
+	Email: "strangsible-test@example.com",
 	When:  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 }
 

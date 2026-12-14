@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 // openTestDB opens a private PostgreSQL database for one test. Tests skip
-// unless STRANGLE_TEST_DSN is set.
+// unless STRANGSIBLE_TEST_DSN is set.
 func openTestDB(t GinkgoTInterface) (*store.DB, string) {
 	t.Helper()
 	dsn := testutil.TestDSN(t, "db")

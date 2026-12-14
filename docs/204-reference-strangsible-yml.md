@@ -1,9 +1,9 @@
 ---
-id: reference-strangle-yml
-title: 'strangle.yml'
+id: reference-strangsible-yml
+title: '.strangsible.yml'
 ---
 
-# strangle.yml
+# .strangsible.yml
 
 The named playbooks of one project. It lives in the project directory that
 [project.yml](./203-reference-project-yml.md) points at. Misspelled keys are
@@ -31,7 +31,7 @@ tick; there is no startup run.
 | `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                                   |
 | `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
 | `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
-| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).          |
+| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangsible_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).       |
 | `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
 | `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
@@ -40,15 +40,15 @@ tick; there is no startup run.
 Project and job options merge field by field; a nested block replaces only
 the fields it names.
 
-| Parameter                                                                 | Default         | Example                  | Description                                                                                                                                                       |
-| ------------------------------------------------------------------------- | --------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user`                                                                    | —               | `deploy`                 | Remote user (`-u`); also the SSH fallback user.                                                                                                                   |
-| `connection`                                                              | `strangle_ssh`  | `local`                  | Ansible connection plugin, passed through as-is.                                                                                                                  |
-| `become`                                                                  | `false`         | `true`                   | Privilege escalation (`-b`).                                                                                                                                      |
-| `become_method`                                                           | Ansible default | `sudo`                   | Escalation method.                                                                                                                                                |
-| `become_user`                                                             | remote user     | `root`                   | Account to escalate to.                                                                                                                                           |
-| `become_password_file`, `connection_password_file`, `vault_password_file` | —               | `/run/secrets/become_pw` | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                    |
-| `ssh`                                                                     | see below       |                          | SSH transport options: user, port (`22`), agent, host-key policy (`api`), and **labels** (`private_key`, `certificate`, `host_key`) naming mechanisms declared in `project.yml` — never file paths. See the [SSH reference](./205-reference-ssh.md). |
+| Parameter                                                                 | Default           | Example                  | Description                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------- | ----------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`                                                                    | —                 | `deploy`                 | Remote user (`-u`); also the SSH fallback user.                                                                                                                                                                                                      |
+| `connection`                                                              | `strangsible_ssh` | `local`                  | Ansible connection plugin, passed through as-is.                                                                                                                                                                                                     |
+| `become`                                                                  | `false`           | `true`                   | Privilege escalation (`-b`).                                                                                                                                                                                                                         |
+| `become_method`                                                           | Ansible default   | `sudo`                   | Escalation method.                                                                                                                                                                                                                                   |
+| `become_user`                                                             | remote user       | `root`                   | Account to escalate to.                                                                                                                                                                                                                              |
+| `become_password_file`, `connection_password_file`, `vault_password_file` | —                 | `/run/secrets/become_pw` | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                                                                                                       |
+| `ssh`                                                                     | see below         |                          | SSH transport options: user, port (`22`), agent, host-key policy (`api`), and **labels** (`private_key`, `certificate`, `host_key`) naming mechanisms declared in `project.yml` — never file paths. See the [SSH reference](./205-reference-ssh.md). |
 
 `--diff` is always passed to Ansible.
 
@@ -63,7 +63,7 @@ the fields it names.
 | `{{ .<var> }}`  | value of a `vars` entry in `project.yml`           |
 
 ```yaml
-# strangle.yml
+# .strangsible.yml
 inventory: inventories/{{ .Branch }}-{{ .environment }}.ini
 ```
 

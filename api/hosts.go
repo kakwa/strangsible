@@ -9,8 +9,8 @@ import (
 	"sort"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
 
@@ -170,7 +170,7 @@ func hostGroupMatch(hostGroups []string, group string) bool {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   limit query int false "Maximum number of entries" default(10)
 // @Param   cursor query string false "Opaque pagination cursor"

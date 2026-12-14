@@ -1,4 +1,4 @@
-// Package vault provides the client strangle needs for Vault (or OpenBao):
+// Package vault provides the client strangsible needs for Vault (or OpenBao):
 // an AppRole login and the KV v2 secrets engine, used to read the values of
 // vault-type secrets. It wraps the OpenBao API client, which speaks the same
 // wire protocol as Vault.
@@ -19,7 +19,7 @@ import (
 
 	"github.com/openbao/openbao/api/v2"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 )
 
 // ErrNotFound reports that no KV secret exists at the requested path.

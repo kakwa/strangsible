@@ -1,20 +1,20 @@
 ---
 id: howto-server-setup
-title: 'Set up Strangle Server'
+title: 'Set up Strangsible Server'
 ---
 
-# Set up Strangle Server
+# Set up Strangsible Server
 
-This section covers the base setup of a Strangle server:
+This section covers the base setup of a Strangsible server:
 
 - creation of the PostgreSQL database
 - configuration of `server.yml`
-- simple `project.yml` & `strangle.yml`
+- simple `project.yml` & `.strangsible.yml`
 - creation of a local admin user
 
 ## 1. Create the database and its account
 
-Strangle requires a database to run.
+Strangsible requires a database to run.
 
 For a production setup, PostgreSQL is the recommended option:
 
@@ -31,8 +31,8 @@ sudo -u postgres '/usr/bin/psql'
 Create DB:
 
 ```sql
-CREATE ROLE strangle LOGIN PASSWORD '<change-me>';
-CREATE DATABASE strangle OWNER strangle;
+CREATE ROLE strangsible LOGIN PASSWORD '<change-me>';
+CREATE DATABASE strangsible OWNER strangsible;
 ```
 
 > [!TIP]
@@ -40,7 +40,7 @@ CREATE DATABASE strangle OWNER strangle;
 >
 > ```yaml
 > database:
->   dsn: sqlite://strangle.db
+>   dsn: sqlite://strangsible.db
 > ```
 
 ## 2. Tune the server configuration
@@ -61,10 +61,10 @@ workers: 2
 # postgres:// or postgresql:// selects PostgreSQL; anything else selects
 # SQLite (experimental, local/demo use only).
 database:
-  dsn: postgres://strangle:<change-me>@127.0.0.1:5432/strangle
-  # TLS DSN: postgres://strangle:<change-me>@db.example.com:5432/strangle?sslmode=verify-full
+  dsn: postgres://strangsible:<change-me>@127.0.0.1:5432/strangsible
+  # TLS DSN: postgres://strangsible:<change-me>@db.example.com:5432/strangsible?sslmode=verify-full
   # Skip certificate verification: use "?sslmode=require" in the DSN instead of "sslmode=verify-full"
-  # Custom CA: add "&sslrootcert=/etc/strangle/pg-ca.pem" to the DSN
+  # Custom CA: add "&sslrootcert=/etc/strangsible/pg-ca.pem" to the DSN
 
 # Required: base64 AES key (16/24/32 bytes) protecting secrets and SSH private keys at rest.
 # Generate it with:
@@ -84,8 +84,8 @@ Optional: serve the API and UI over HTTPS. Both files become required when
 ```yaml
 tls:
   enabled: true
-  cert_file: /etc/strangle/tls.crt
-  key_file: /etc/strangle/tls.key
+  cert_file: /etc/strangsible/tls.crt
+  key_file: /etc/strangsible/tls.key
 ```
 
 Optional: tune the logs of the River job queue and the GORM SQL queries
@@ -112,7 +112,7 @@ retention:
 
 ## 3. Point to an Ansible project
 
-Strangle requires a `project.yml` file to know the location of your playbooks:
+Strangsible requires a `project.yml` file to know the location of your playbooks:
 
 ```yaml
 projects:
@@ -123,7 +123,7 @@ projects:
 > [!TIP]
 > For more complex configuration (git in particular), check [Set up an Ansible project](./102-howto-project-setup.md).
 
-Inside the project itself, you also need a `strangle.yml` file telling Strangle how to run the playbook(s):
+Inside the project itself, you also need a `.strangsible.yml` file telling Strangsible how to run the playbook(s):
 
 ```yaml
 playbooks:
@@ -134,14 +134,14 @@ playbooks:
 
 ## 4. Create an admin user
 
-With local auth enabled, you need to create at least one account in the Strangle DB:
+With local auth enabled, you need to create at least one account in the Strangsible DB:
 
 ```sh
-./bin/strangle-server user add admin --role admin -s server.yml
+./bin/strangsible-server user add admin --role admin -s server.yml
 ```
 
 > [!TIP]
-> The `STRANGLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
+> The `STRANGSIBLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
 
 > [!TIP]
 > [LDAP](./105-howto-ldap-auth.md) and [OIDC](./104-howto-oidc-auth.md) authentication are also available. See the [Authentication overview](./103-howto-auth.md) for login backends and role resolution.
@@ -149,7 +149,7 @@ With local auth enabled, you need to create at least one account in the Strangle
 ## 5. Start the server
 
 ```sh
-./bin/strangle-server serve -s server.yml -p project.yml
+./bin/strangsible-server serve -s server.yml -p project.yml
 ```
 
 The DB schema is created/migrated automatically at startup.

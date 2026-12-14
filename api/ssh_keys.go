@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 	"golang.org/x/crypto/ssh"
 )

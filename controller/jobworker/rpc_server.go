@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/controller/jobprotocol"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 

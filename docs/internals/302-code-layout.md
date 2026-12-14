@@ -14,7 +14,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   └── docs/                         generated Swagger spec and OpenAPI assets
 ├── auth/               accounts, sessions, tokens, roles, LDAP/OAuth2
 ├── cmd/                CLI entrypoints
-│   └── strangle-server/              serve/worker commands, user provisioning, shutdown
+│   └── strangsible-server/              serve/worker commands, user provisioning, shutdown
 ├── config/             YAML loading, validation and sample files
 ├── controller/         application logic, one package per subsystem
 │   ├── ansible_playbook_wrapper/     embedded CPython runner, output/result recording
@@ -37,7 +37,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 ├── model/              GORM store and persistence types
 ├── scripts/            dev helpers (schema dump, CPython cgo flags, test deps)
 ├── tests/              integration tests, fixtures and demo configs
-│   ├── config/                       test strangle.yml
+│   ├── config/                       test .strangsible.yml
 │   ├── demo/                         demo project inventory and playbook
 │   ├── integration/                  per-package integration suites
 │   ├── sandbox/                      Landlock validation playbook
@@ -52,7 +52,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   ├── public/                       static assets
 │   └── src/                          React source
 └── utils/              shared helpers
-    ├── cipher/                       AES-GCM at-rest encryption (`strangle:` prefix)
+    ├── cipher/                       AES-GCM at-rest encryption (`strangsible:` prefix)
     ├── logging/                      zap logger and GORM logger
     ├── redact/                       secret masking
     └── vault/                        AppRole and KV/SSH helpers
@@ -66,7 +66,7 @@ Responsibilities:
 - **`project_manager`** performs git operations with go-git and reloads project config.
 - **`ssh`** builds one manager per playbook scope with certificate and host-key providers.
 - **`model`** is the only database layer; **`utils/vault`** is shared by vault secrets and SSH certificates.
-- **`utils/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangle:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.
+- **`utils/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangsible:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.
 - **`config`** loads and validates YAML and resolves relative paths.
 
 See [architecture](./301-architecture.md), [database schema](./303-database-schema.md) and [API pagination](./304-api-pagination.md).

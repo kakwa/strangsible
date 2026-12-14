@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 

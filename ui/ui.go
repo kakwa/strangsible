@@ -1,4 +1,4 @@
-// Package ui embeds the built web UI into the strangle binary.
+// Package ui embeds the built web UI into the strangsible binary.
 //
 // The dist directory is populated by `make ui` (a Vite build). A placeholder
 // dist/index.html is committed so that a plain `go build` works on a fresh

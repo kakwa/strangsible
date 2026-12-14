@@ -8,7 +8,7 @@ package api
 // them overwrite each other. The unexported functions only anchor the
 // comments; they are never called.
 
-// @title            Strangle API
+// @title            Strangsible API
 // @version          v1
 // @description      Versioned HTTP API for inspecting and administering Ansible playbook projects.
 // @license.name     GPL-3.0
@@ -17,7 +17,7 @@ func swaggerGeneralInfo() {} //nolint:unused // anchors the swag annotation grou
 
 // @securityDefinitions.apikey sessionCookie
 // @in                         cookie
-// @name                       strangle_session
+// @name                       strangsible_session
 // @description                Session cookie returned by POST /api/v1/login.
 func swaggerSessionCookieScheme() {} //nolint:unused // anchors the swag annotation group above
 

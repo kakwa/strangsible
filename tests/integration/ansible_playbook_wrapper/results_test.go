@@ -3,10 +3,10 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"

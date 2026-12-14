@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/jobprotocol"
-	"github.com/kakwa/strangle/controller/jobworker"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
-	"github.com/kakwa/strangle/utils/redact"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
+	"github.com/kakwa/strangsible/controller/jobworker"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
+	"github.com/kakwa/strangsible/utils/redact"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -40,11 +40,11 @@ var (
 
 var _ = BeforeSuite(func() {
 	var err error
-	runnerDir, err = os.MkdirTemp("", "strangle-jobworker-runner-*")
+	runnerDir, err = os.MkdirTemp("", "strangsible-jobworker-runner-*")
 	Expect(err).ToNot(HaveOccurred())
-	pbdir, err = os.MkdirTemp("", "strangle-jobworker-playbooks-*")
+	pbdir, err = os.MkdirTemp("", "strangsible-jobworker-playbooks-*")
 	Expect(err).ToNot(HaveOccurred())
-	scratch, err = os.MkdirTemp("", "strangle-jobworker-scratch-*")
+	scratch, err = os.MkdirTemp("", "strangsible-jobworker-scratch-*")
 	Expect(err).ToNot(HaveOccurred())
 	runner, err = ansible_playbook_wrapper.NewRunner(nil, runnerDir)
 	Expect(err).ToNot(HaveOccurred())
@@ -187,7 +187,7 @@ var _ = Describe("Jobworker", func() {
 
 		// The playbook writes the secret to a file: the file proves the raw
 		// value reached the playbook, the reported diff proves it is masked.
-		pb := echoPlaybook("echo_secret.yml", "password={{ strangle_secrets.db }}", "echo_secret_out.txt")
+		pb := echoPlaybook("echo_secret.yml", "password={{ strangsible_secrets.db }}", "echo_secret_out.txt")
 		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db"},
@@ -213,7 +213,7 @@ var _ = Describe("Jobworker", func() {
 			ProjectID: pid, Name: "cfg", Value: `{"port": 5432, "name": "main"}`,
 		})).To(Succeed())
 
-		pb := echoPlaybook("echo_json.yml", "port={{ strangle_secrets.cfg.port }}", "echo_json_out.txt")
+		pb := echoPlaybook("echo_json.yml", "port={{ strangsible_secrets.cfg.port }}", "echo_json_out.txt")
 		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"cfg"},
@@ -345,7 +345,7 @@ var _ = Describe("Jobworker", func() {
 			ProjectID: pid, Name: "db_vault", Type: store.SecretTypeVault, Path: path,
 		})).To(Succeed())
 
-		pb := echoPlaybook("echo_vault.yml", "password={{ strangle_secrets.db_vault }}", "echo_vault_out.txt")
+		pb := echoPlaybook("echo_vault.yml", "password={{ strangsible_secrets.db_vault }}", "echo_vault_out.txt")
 		srv := newServer(jobworker.NewStoredSecretProvider(st, vc), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db_vault"},

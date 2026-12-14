@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"github.com/labstack/echo/v5"
 )
 
@@ -31,7 +31,7 @@ type loginMethodsResponse struct {
 
 // SessionCookie is the cookie carrying a UI session token. It lives here so
 // handlers and the server's auth middleware share one definition.
-const SessionCookie = "strangle_session"
+const SessionCookie = "strangsible_session"
 
 // setSessionCookie writes the session cookie for token. Secure is not set:
 // the API also serves plain HTTP for local use, and browsers would drop a
@@ -85,7 +85,7 @@ func (s *Server) Health(c *echo.Context) error {
 // @Tags    auth
 // @Produce json
 // @Param   request body loginRequest true "credentials"
-// @Success 200 {object} meResponse "Authenticated; sets the strangle_session cookie"
+// @Success 200 {object} meResponse "Authenticated; sets the strangsible_session cookie"
 // @Failure 400 {object} apiError "invalid JSON"
 // @Failure 401 {object} apiError "invalid credentials"
 // @Router  /api/v1/login [post]
@@ -109,7 +109,7 @@ func (s *Server) Login(c *echo.Context) error {
 		return errInvalidCredentials()
 	}
 	// The role is fixed for the lifetime of the session; a role change via
-	// `strangle-server user update` takes effect at the next login. Local
+	// `strangsible-server user update` takes effect at the next login. Local
 	// accounts carry no directory groups, so the session stores none.
 	role := s.resolveLocalRole(user.Name, user.Roles)
 	token, err := s.sessions.Create(c.Request().Context(), user.Name, role, nil)
@@ -145,7 +145,7 @@ func (s *Server) LoginMethods(c *echo.Context) error {
 // @Tags    auth
 // @Produce json
 // @Param   request body loginRequest true "LDAP credentials"
-// @Success 200 {object} meResponse "Authenticated; sets the strangle_session cookie"
+// @Success 200 {object} meResponse "Authenticated; sets the strangsible_session cookie"
 // @Failure 400 {object} apiError "invalid JSON"
 // @Failure 401 {object} apiError "invalid credentials or LDAP not configured"
 // @Router  /api/v1/login/ldap [post]

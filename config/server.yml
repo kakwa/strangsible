@@ -1,4 +1,4 @@
-# strangle server config (server.yml); loaded by default, override with -s.
+# strangsible server config (server.yml); loaded by default, override with -s.
 
 # Listen address (default :8080).
 listen_addr: ":8080"
@@ -6,8 +6,8 @@ listen_addr: ":8080"
 # HTTPS (cert and key required).
 # tls:
 #   enabled: true
-#   cert_file: /etc/strangle/tls.crt
-#   key_file: /etc/strangle/tls.key
+#   cert_file: /etc/strangsible/tls.crt
+#   key_file: /etc/strangsible/tls.key
 
 # debug, info, warn or error (default info).
 log_level: debug
@@ -25,7 +25,7 @@ schedule: "@every 15m"
 
 # PostgreSQL DSN (required).
 database:
-  dsn: postgres://postgres@127.0.0.1:5432/strangle
+  dsn: postgres://postgres@127.0.0.1:5432/strangsible
 
 # Secrets/SSH keys at rest. Required: openssl rand -base64 32
 encryption:
@@ -35,16 +35,16 @@ encryption:
 workers: 2
 
 # Runtime directory; relative paths resolve here (default "workdir").
-workdir: /var/lib/strangle/workdir/
+workdir: /var/lib/strangsible/workdir/
 
 # Base URL of the API problem (RFC 9457) error documentation
-# (default: the strangle public doc).
-#problem_docs_url: https://example.com/strangle/problems.md
+# (default: the strangsible public doc).
+#problem_docs_url: https://example.com/strangsible/problems.md
 
 # Disable auth (Do not leave that on the internet).
 #auth_disable: true
 
-# Local user: strangle-server user add <name> --role admin --password-stdin
+# Local user: strangsible-server user add <name> --role admin --password-stdin
 auth:
   local:
     enabled: true        # default off
@@ -58,20 +58,20 @@ auth:
 #     group_base_dn: ou=groups,dc=example,dc=com  # optional; enables group roles
 #     group_user_attr: member              # default
 #     skip_tls_verify: false               # optional; ldaps only
-#     ca_file: /etc/strangle/ldap-ca.pem   # optional; ldaps CA
+#     ca_file: /etc/strangsible/ldap-ca.pem   # optional; ldaps CA
 #   oauth2:
 #     enabled: true
 #     client_id: ...
 #     client_secret: ...
-#     auth_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/auth
-#     token_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/token
-#     user_info_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/userinfo
+#     auth_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/auth
+#     token_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/token
+#     user_info_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/userinfo
 #     scopes: [openid, profile, email]     # default
 #     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
 #     username_claim: preferred_username   # default
 #     groups_claim: groups                 # optional; enables group roles
 #     skip_tls_verify: false               # optional
-#     ca_file: /etc/strangle/oauth2-ca.pem # optional
+#     ca_file: /etc/strangsible/oauth2-ca.pem # optional
 #   roles:
 #     default: viewer      # fallback role
 #     groups:
@@ -100,7 +100,7 @@ sandbox:
   #   - /etc/machine-id
   # Extra write paths.
   # write_allow:
-  #   - /var/cache/strangle
+  #   - /var/cache/strangsible
   # Extra executables (and their interpreters).
   # exec_allow:
   #   - /usr/bin/pvesh

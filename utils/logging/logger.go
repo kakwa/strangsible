@@ -1,4 +1,4 @@
-// Package logging builds strangle's zap loggers.
+// Package logging builds strangsible's zap loggers.
 package logging
 
 import (

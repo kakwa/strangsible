@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	"golang.org/x/crypto/ssh"
 )
 

@@ -1,6 +1,6 @@
-// Command strangle-server runs the strangle master process and its workers.
+// Command strangsible-server runs the strangsible master process and its workers.
 //
-// "strangle-server serve" runs the master process, which spawns worker child
+// "strangsible-server serve" runs the master process, which spawns worker child
 // processes that each own one embedded Ansible interpreter and dispatch
 // playbook runs to them over unix sockets (the "worker" subcommand). Local
 // UI accounts are provisioned out of band with the "user" subcommand.
@@ -16,22 +16,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/housekeeping"
-	"github.com/kakwa/strangle/controller/jobmanager"
-	"github.com/kakwa/strangle/controller/jobqueue"
-	"github.com/kakwa/strangle/controller/jobworker"
-	"github.com/kakwa/strangle/controller/project_manager"
-	"github.com/kakwa/strangle/controller/sandbox"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/cipher"
-	"github.com/kakwa/strangle/utils/logging"
-	"github.com/kakwa/strangle/utils/vault"
+	"github.com/kakwa/strangsible/api"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/housekeeping"
+	"github.com/kakwa/strangsible/controller/jobmanager"
+	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/jobworker"
+	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/sandbox"
+	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/cipher"
+	"github.com/kakwa/strangsible/utils/logging"
+	"github.com/kakwa/strangsible/utils/vault"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -47,8 +47,8 @@ var (
 
 func main() {
 	root := &cobra.Command{
-		Use:           "strangle-server",
-		Short:         "Run Strangle Ansible controler server/helpers.",
+		Use:           "strangsible-server",
+		Short:         "Run Strangsible Ansible controler server/helpers.",
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
@@ -68,7 +68,7 @@ func main() {
 func serveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the Strangle server (master process).",
+		Short: "Start the Strangsible server (master process).",
 		RunE:  run,
 	}
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "", "path to the server configuration file")
@@ -192,7 +192,7 @@ func run(cmd *cobra.Command, args []string) error {
 		if err := projectMgr.InitialSync(ctx); err != nil {
 			apiLG.Errorw("project sync failed at startup", "error", err)
 		}
-		// The checkouts may have refreshed each project's strangle.yml;
+		// The checkouts may have refreshed each project's .strangsible.yml;
 		// replace the rows again so playbooks match the live
 		// configuration.
 		dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
@@ -367,7 +367,7 @@ func run(cmd *cobra.Command, args []string) error {
 		return fail("failed to start job queue: %w", err)
 	}
 
-	apiLG.Infow("starting strangle",
+	apiLG.Infow("starting strangsible",
 		"addr", conf.Server.ListenAddr,
 		"default_schedule", conf.Server.Schedule,
 		"scheduled_jobs", len(jobProvider()),
@@ -381,7 +381,7 @@ func run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, mgr, st, jobQueue, lg)
-	apiLG.Infow("strangle stopped")
+	apiLG.Infow("strangsible stopped")
 	return nil
 }
 
@@ -582,7 +582,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	defer multi.Close()
 
 	// refresh re-resolves the projects and swaps in SSH managers for
-	// playbooks that appeared after startup (e.g. a strangle.yml that a
+	// playbooks that appeared after startup (e.g. a .strangsible.yml that a
 	// git sync brought into the checkout while this process was coming
 	// up). It is called on demand when a run arrives for an unknown scope,
 	// so the worker heals itself instead of failing until the next restart.

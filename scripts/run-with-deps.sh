@@ -7,7 +7,7 @@
 #            docker); may be empty.
 #
 # Behaviour:
-#   * If STRANGLE_TEST_DSN and STRANGLE_TEST_VAULT_ADDR are already set (for
+#   * If STRANGSIBLE_TEST_DSN and STRANGSIBLE_TEST_VAULT_ADDR are already set (for
 #     example by CI, which starts the same compose stack itself), the command
 #     is run as-is and nothing is started or stopped.
 #   * Otherwise the environment is derived locally:
@@ -19,8 +19,8 @@
 #         (docker-compose/docker-compose.yml), started if not already up.
 #       - LDAP and Keycloak: always the compose stack's services, started if
 #         not already up; the live authentication suites are pointed at them
-#         through STRANGLE_TEST_LDAP_URL, STRANGLE_TEST_LDAP_CA_FILE and
-#         STRANGLE_TEST_KEYCLOAK_URL.
+#         through STRANGSIBLE_TEST_LDAP_URL, STRANGSIBLE_TEST_LDAP_CA_FILE and
+#         STRANGSIBLE_TEST_KEYCLOAK_URL.
 #     Services started by this script are stopped again when the command
 #     finishes; pre-existing services are left running.
 #   * If the environment is not set and no container runtime is available,
@@ -39,7 +39,7 @@ if [ $# -eq 0 ]; then
     exit 2
 fi
 
-if [ -n "${STRANGLE_TEST_DSN:-}" ] && [ -n "${STRANGLE_TEST_VAULT_ADDR:-}" ]; then
+if [ -n "${STRANGSIBLE_TEST_DSN:-}" ] && [ -n "${STRANGSIBLE_TEST_VAULT_ADDR:-}" ]; then
     # Environment provided externally (e.g. CI); leave everything alone.
     exec "$@"
 fi
@@ -55,7 +55,7 @@ compose() {
 
 vault_exec() {
     "$runtime" exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
-        strangle-vault vault "$@"
+        strangsible-vault vault "$@"
 }
 
 started_vault=0
@@ -118,18 +118,18 @@ case "$(compose ps -q keycloak 2>/dev/null | tr -d '[:space:]')" in
     ;;
 esac
 
-export STRANGLE_TEST_DSN='postgres://postgres@127.0.0.1:5432/postgres'
-export STRANGLE_TEST_VAULT_ADDR='http://127.0.0.1:8200'
-export STRANGLE_TEST_VAULT_ROLE_ID="$(vault_exec read -field=role_id auth/approle/role/strangle/role-id)"
-export STRANGLE_TEST_VAULT_SECRET_ID="$(vault_exec write -field=secret-id -f auth/approle/role/strangle/secret-id)"
-export STRANGLE_TEST_LDAP_URL='ldap://127.0.0.1:1389'
-export STRANGLE_TEST_KEYCLOAK_URL='http://127.0.0.1:10443'
+export STRANGSIBLE_TEST_DSN='postgres://postgres@127.0.0.1:5432/postgres'
+export STRANGSIBLE_TEST_VAULT_ADDR='http://127.0.0.1:8200'
+export STRANGSIBLE_TEST_VAULT_ROLE_ID="$(vault_exec read -field=role_id auth/approle/role/strangsible/role-id)"
+export STRANGSIBLE_TEST_VAULT_SECRET_ID="$(vault_exec write -field=secret-id -f auth/approle/role/strangsible/secret-id)"
+export STRANGSIBLE_TEST_LDAP_URL='ldap://127.0.0.1:1389'
+export STRANGSIBLE_TEST_KEYCLOAK_URL='http://127.0.0.1:10443'
 
 # The CA file is passed as an absolute path derived from this script's
 # location: ginkgo -r runs each package from its own directory, so a
 # CWD-relative path would break as soon as the test's working directory
 # differs from the repository root.
 ca_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../docker-compose/ldap/certs" && pwd)
-export STRANGLE_TEST_LDAP_CA_FILE="$ca_dir/ca.crt"
+export STRANGSIBLE_TEST_LDAP_CA_FILE="$ca_dir/ca.crt"
 
 "$@"

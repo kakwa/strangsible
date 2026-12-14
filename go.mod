@@ -1,4 +1,4 @@
-module github.com/kakwa/strangle
+module github.com/kakwa/strangsible
 
 go 1.27
 

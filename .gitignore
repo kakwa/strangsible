@@ -54,10 +54,10 @@ ui/coverage/
 ui/dist-coverage/
 
 # Generated SSH host-key state (per-playbook scope files)
-strangle.*.known_hosts
-strangle.*.auto.json
-strangle.*.pending.json
-known_hosts.strangle
+strangsible.*.known_hosts
+strangsible.*.auto.json
+strangsible.*.pending.json
+known_hosts.strangsible
 known_hosts.accepted.json
 known_hosts.auto.json
 hostkeys.pending.json
@@ -79,8 +79,8 @@ api/docs/swagger*
 *.db-wal
 
 # Generated database schema diagram (scripts/gen-dbschema)
-strangle-dbschema.dot
-strangle-dbschema.svg
+strangsible-dbschema.dot
+strangsible-dbschema.svg
 
 # Docusaurus website
 website/node_modules/
@@ -98,5 +98,5 @@ docs/website/static/api/openapi.json
 docs/website/static/api/styles.min.css
 docs/website/static/api/web-components.min.js
 
-# Strangle Tutorial setup
-strangle-demo/
+# Strangsible Tutorial setup
+strangsible-demo/

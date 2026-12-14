@@ -7,13 +7,13 @@ import (
 	"os"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	cfg "github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	store "github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/api"
+	"github.com/kakwa/strangsible/auth"
+	cfg "github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -24,9 +24,9 @@ import (
 // authentication suites.
 func skipNoLDAPStack(t GinkgoTInterface) string {
 	t.Helper()
-	url := os.Getenv("STRANGLE_TEST_LDAP_URL")
+	url := os.Getenv("STRANGSIBLE_TEST_LDAP_URL")
 	if url == "" {
-		t.Skip("STRANGLE_TEST_LDAP_URL not set")
+		t.Skip("STRANGSIBLE_TEST_LDAP_URL not set")
 	}
 	return url
 }
@@ -123,7 +123,7 @@ var _ = Describe("LDAP Login", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		s := newLDAPTestServer(GinkgoT(), d, nil, nil)
 
-		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangle","password":"strangle"}`, nil)
+		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangsible","password":"strangsible"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusUnauthorized), "body %s", rec.Body.String())
 	})
 
@@ -140,7 +140,7 @@ var _ = Describe("LDAP Login", func() {
 
 		// Wrong password and unknown user get the same 401 body (no
 		// enumeration), and invalid JSON is a 400.
-		badPW := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangle","password":"nope"}`, nil)
+		badPW := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangsible","password":"nope"}`, nil)
 		unknown := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"mallory","password":"nope"}`, nil)
 		Expect(badPW.Code).To(Equal(http.StatusUnauthorized), "body %s", badPW.Body.String())
 		Expect(unknown.Code).To(Equal(http.StatusUnauthorized), "body %s", unknown.Body.String())
@@ -149,7 +149,7 @@ var _ = Describe("LDAP Login", func() {
 			To(Equal(http.StatusBadRequest))
 
 		// Successful login sets the session cookie and returns the identity.
-		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangle","password":"strangle"}`, nil)
+		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangsible","password":"strangsible"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		c := setCookieFrom(GinkgoT(), rec)
 		Expect(c).ToNot(BeNil(), "login did not set a session cookie")
@@ -157,7 +157,7 @@ var _ = Describe("LDAP Login", func() {
 		var me meResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
 		Expect(me.Authenticated).To(BeTrue())
-		Expect(me.Username).To(Equal("strangle"))
+		Expect(me.Username).To(Equal("strangsible"))
 
 		// The session carries the identity on later requests.
 		h := map[string]string{"Cookie": c.String()}
@@ -165,7 +165,7 @@ var _ = Describe("LDAP Login", func() {
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
 		Expect(me.Authenticated).To(BeTrue())
-		Expect(me.Username).To(Equal("strangle"))
+		Expect(me.Username).To(Equal("strangsible"))
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects", h).Code).To(Equal(http.StatusOK))
 	})
 
@@ -176,9 +176,9 @@ var _ = Describe("LDAP Login", func() {
 	It("maps the user's directory group to a role", func() {
 		url := skipNoLDAPStack(GinkgoT())
 		const (
-			groupDN  = "cn=strangle-test-group,ou=groups,dc=example,dc=com"
-			groupCN  = "strangle-test-group"
-			memberDN = "uid=strangle,ou=people,dc=example,dc=com"
+			groupDN  = "cn=strangsible-test-group,ou=groups,dc=example,dc=com"
+			groupCN  = "strangsible-test-group"
+			memberDN = "uid=strangsible,ou=people,dc=example,dc=com"
 		)
 		ensureLDAPTestGroup(GinkgoT(), url, groupDN, groupCN, memberDN)
 
@@ -187,7 +187,7 @@ var _ = Describe("LDAP Login", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		s := newLDAPTestServer(GinkgoT(), d, liveLDAPClient(GinkgoT(), url), roles)
 
-		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangle","password":"strangle"}`, nil)
+		rec := postJSON(GinkgoT(), s, "/api/v1/login/ldap", `{"username":"strangsible","password":"strangsible"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		c := setCookieFrom(GinkgoT(), rec)
 		Expect(c).ToNot(BeNil(), "login did not set a session cookie")

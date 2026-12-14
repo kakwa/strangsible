@@ -1,7 +1,7 @@
 // Live tests against a real Vault, exercising the same HTTP surface the
 // server uses at runtime (AppRole login and KV v2 read). KV secrets are
 // seeded directly over the wire (testutil.SeedKV), since the client is
-// read-only. They are gated on the STRANGLE_TEST_VAULT_* environment
+// read-only. They are gated on the STRANGSIBLE_TEST_VAULT_* environment
 // variables, set up by make start-deps or the CI vault service, and skip
 // otherwise.
 package vault_test
@@ -13,8 +13,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/kakwa/strangle/tests/testutil"
-	"github.com/kakwa/strangle/utils/vault"
+	"github.com/kakwa/strangsible/tests/testutil"
+	"github.com/kakwa/strangsible/utils/vault"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

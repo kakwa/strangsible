@@ -89,7 +89,7 @@ export function TokensView() {
         <Text size="sm" c="dimmed" mb="md">
           A token authenticates <Code>/api/v1</Code> requests as your account
           for every project. Send it as <Code>Authorization: Bearer st_…</Code>{' '}
-          or as an <Code>X-Strangle-Token</Code> header.
+          or as an <Code>X-Strangsible-Token</Code> header.
         </Text>
         <form onSubmit={create}>
           <Group align="flex-end" gap="sm">

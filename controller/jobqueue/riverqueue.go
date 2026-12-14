@@ -18,8 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/utils/logging"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -65,7 +65,7 @@ const (
 type PlaybookRunArgs struct {
 	// Project is the project project name.
 	Project string `json:"project"`
-	// Playbook is the job name within the project (strangle.yml name).
+	// Playbook is the job name within the project (.strangsible.yml name).
 	Playbook string `json:"playbook"`
 	// RunID is the store run this job executes. Empty for legacy callers.
 	RunID uint64 `json:"run_id,omitempty"`
@@ -128,7 +128,7 @@ type Client struct {
 // a client that works playbook runs with at most workers concurrent runs.
 // A postgres:// DSN selects PostgreSQL; anything else selects SQLite. The
 // logger is dedicated to River's own logs and may use a different level from
-// strangle's main logger.
+// strangsible's main logger.
 func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
@@ -333,7 +333,7 @@ func isPostgres(dsn string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// sqliteDriverDSN converts the strangle SQLite DSN forms (bare path, file: URI,
+// sqliteDriverDSN converts the strangsible SQLite DSN forms (bare path, file: URI,
 // sqlite:// or sqlite3:// URI) into a modernc.org/sqlite URL with the pragmas
 // River recommends: a busy timeout, foreign keys and WAL journaling.
 func sqliteDriverDSN(dsn string) string {

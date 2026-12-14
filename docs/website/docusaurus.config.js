@@ -6,13 +6,13 @@ const beforeDefaultRemarkPlugins = [];
 
 /** @type {import('@docusaurus/types').Config} */
 const config = {
-  title: 'Strangle',
-  tagline: 'Strangle: an Ansible Control Server.',
+  title: 'Strangsible',
+  tagline: 'Strangsible: an Ansible Control Server.',
   favicon: 'img/favicon.svg',
   url: 'https://kakwa.github.io',
-  baseUrl: '/strangle/',
+  baseUrl: '/strangsible/',
   organizationName: 'kakwa',
-  projectName: 'strangle',
+  projectName: 'strangsible',
   trailingSlash: false,
 
   onBrokenLinks: 'warn',
@@ -38,7 +38,7 @@ const config = {
           exclude: ['website/**'],
           routeBasePath: 'docs',
           sidebarPath: require.resolve('./sidebars.js'),
-          editUrl: 'https://github.com/kakwa/strangle/edit/main/docs/',
+          editUrl: 'https://github.com/kakwa/strangsible/edit/main/docs/',
           showLastUpdateTime: false,
           // "next" is published from main; tagged releases become versioned docs.
           includeCurrentVersion: true,
@@ -65,12 +65,12 @@ const config = {
 
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */ ({
-      image: 'img/strangle_logo.svg',
+      image: 'img/strangsible_logo.svg',
       navbar: {
-        title: 'Strangle',
+        title: 'Strangsible',
         logo: {
-          alt: 'Strangle logo',
-          src: 'img/strangle_logo.svg',
+          alt: 'Strangsible logo',
+          src: 'img/strangsible_logo.svg',
         },
         items: [
           {
@@ -84,7 +84,7 @@ const config = {
             position: 'right',
           },
           {
-            href: 'https://github.com/kakwa/strangle',
+            href: 'https://github.com/kakwa/strangsible',
             label: 'GitHub',
             position: 'right',
           },
@@ -96,7 +96,7 @@ const config = {
         // The theme injects this string as raw HTML, so angle brackets must
         // be written as entities: a literal "<" breaks the HTML parser and
         // fails the production build.
-        copyright: `Copyright © ${new Date().getFullYear()} kakwalab &lt; carpentier.pf AT gmail.com &gt; GPL-3.0-or-later. · <a href="https://github.com/kakwa/strangle" target="_blank" rel="noopener noreferrer">GitHub</a>`,
+        copyright: `Copyright © ${new Date().getFullYear()} kakwalab &lt; carpentier.pf AT gmail.com &gt; GPL-3.0-or-later. · <a href="https://github.com/kakwa/strangsible" target="_blank" rel="noopener noreferrer">GitHub</a>`,
       },
       mermaid: {
         // Render diagrams at their intrinsic size instead of squeezing them

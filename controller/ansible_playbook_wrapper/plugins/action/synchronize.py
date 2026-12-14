@@ -1,4 +1,4 @@
-"""Ansible action plugin that runs synchronize over the strangle SSH bridge.
+"""Ansible action plugin that runs synchronize over the strangsible SSH bridge.
 
 This overrides ``ansible.posix.synchronize``. Instead of exec'ing the ``rsync``
 and ``ssh`` binaries, it performs the transfer natively: it computes the rsync
@@ -26,24 +26,24 @@ DOCUMENTATION = """
     name: synchronize
     short_description: Wrapper around rsync (native, no rsync/ssh exec)
     description:
-        - Runs rsync via the strangle Go process instead of forking binaries.
-    author: strangle
+        - Runs rsync via the strangsible Go process instead of forking binaries.
+    author: strangsible
 """
 
 _BRIDGE: _Bridge | None = None
 
 
 class _Bridge:
-    """Minimal JSON-lines client for the strangle SSH bridge.
+    """Minimal JSON-lines client for the strangsible SSH bridge.
 
     Deliberately mirrors the connection plugin's implementation: the lock path
     is opened fresh so ``flock`` serializes requests across forked workers.
     """
 
     def __init__(self) -> None:
-        fds = getattr(builtins, "_strangle_ssh_fds", None)
+        fds = getattr(builtins, "_strangsible_ssh_fds", None)
         if not fds:
-            raise AnsibleError("strangle SSH bridge is not initialized")
+            raise AnsibleError("strangsible SSH bridge is not initialized")
 
         self._req = os.fdopen(fds["req"], "wb", buffering=0)
         self._resp = os.fdopen(fds["resp"], "rb", buffering=0)
@@ -56,7 +56,7 @@ class _Bridge:
             self._req.write((json.dumps(payload) + "\n").encode("utf-8"))
             line = self._resp.readline()
             if not line:
-                raise AnsibleError("strangle SSH bridge closed unexpectedly")
+                raise AnsibleError("strangsible SSH bridge closed unexpectedly")
             result = json.loads(line)
             if not result.get("ok"):
                 raise AnsibleConnectionFailure(result.get("error", "SSH request failed"))
@@ -236,7 +236,7 @@ class ActionModule(ActionBase):
             "metadata_modified": metadata,
             "summary": summary,
             # A prepared diff surfaces the same summary in --diff output and
-            # in strangle's per-task details, even when rsync has no file diff.
+            # in strangsible's per-task details, even when rsync has no file diff.
             "diff": {"prepared": summary},
             "msg": msg,
             "stdout": "",
@@ -250,12 +250,12 @@ class ActionModule(ActionBase):
 
         result = super(ActionModule, self).run(tmp, task_vars)
 
-        # Only the strangle/ssh transports are supported: the transfer is driven
+        # Only the strangsible/ssh transports are supported: the transfer is driven
         # natively by the Go process, so no other transport can be emulated.
         transport = self._connection.transport
-        if transport not in ("strangle_ssh", "ssh", "paramiko"):
+        if transport not in ("strangsible_ssh", "ssh", "paramiko"):
             result.update(failed=True, msg=(
-                "synchronize via strangle requires the strangle_ssh transport; got %s" % transport))
+                "synchronize via strangsible requires the strangsible_ssh transport; got %s" % transport))
             return result
 
         mode = _tmp_args.get("mode", "push")

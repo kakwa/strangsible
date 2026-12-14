@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kakwa/strangle/utils/cipher"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/utils/cipher"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -52,7 +52,7 @@ func WithQueryLogger(logger *zap.Logger) OpenOption {
 // WithCipher enables symmetric at-rest encryption for secret values and SSH
 // private keys stored by the handle. Values written through the store are
 // encrypted; reads decrypt them. Values written before encryption was
-// enabled (no "strangle:" prefix) are still readable. The default is no
+// enabled (no "strangsible:" prefix) are still readable. The default is no
 // encryption.
 func WithCipher(c *cipher.Cipher) OpenOption {
 	return func(cfg *openConfig) { cfg.cipher = c }

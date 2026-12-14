@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

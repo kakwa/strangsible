@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	ansible "github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	ansible "github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 )
 
 // Client is one JSON-RPC client talking to a worker process over its unix

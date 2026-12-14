@@ -1,4 +1,4 @@
-"""Ansible callback that keeps each host's latest facts for strangle.
+"""Ansible callback that keeps each host's latest facts for strangsible.
 
 The Go host owns the embedded interpreter, so facts are stored as Python
 objects in a plain module instead of being printed into the display output.
@@ -15,7 +15,7 @@ from typing import Any
 
 from ansible.plugins.callback import CallbackBase
 
-_STORE = 'strangle_facts_store'
+_STORE = 'strangsible_facts_store'
 
 
 def _facts_store() -> types.ModuleType:
@@ -30,7 +30,7 @@ def _facts_store() -> types.ModuleType:
 class CallbackModule(CallbackBase):
     CALLBACK_VERSION = 2.0
     CALLBACK_TYPE = 'aggregate'
-    CALLBACK_NAME = 'strangle_facts'
+    CALLBACK_NAME = 'strangsible_facts'
     CALLBACK_NEEDS_ENABLED = True
 
     def v2_runner_on_ok(self, result: Any) -> None:

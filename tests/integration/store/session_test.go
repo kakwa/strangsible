@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

@@ -63,12 +63,12 @@ var _ = Describe("New", func() {
 })
 
 var _ = Describe("Encrypt", func() {
-	It("round trips a unicode secret behind the strangle: prefix", func() {
+	It("round trips a unicode secret behind the strangsible: prefix", func() {
 		c := newTestCipher(GinkgoT())
 		plain := "s3cr3t-password-with-unicode-€"
 		enc, err := c.Encrypt(plain)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(enc).To(HavePrefix("strangle:"))
+		Expect(enc).To(HavePrefix("strangsible:"))
 		Expect(enc).ToNot(Equal(plain))
 		got, err := c.Decrypt(enc)
 		Expect(err).ToNot(HaveOccurred())

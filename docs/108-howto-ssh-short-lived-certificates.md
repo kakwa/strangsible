@@ -29,7 +29,7 @@ With your own CA key, declare the mechanism in `project.yml`:
 ```yaml
 projects:
   - name: site
-    path: /opt/strangle/site
+    path: /opt/strangsible/site
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
@@ -38,12 +38,12 @@ projects:
         backend: internal
         ttl: 10m
         principals: [deploy]
-        key_id_prefix: strangle
+        key_id_prefix: strangsible
         internal:
           ca_key_file: /run/secrets/ssh_ca_key
 ```
 
-and reference it by label from `strangle.yml`:
+and reference it by label from `.strangsible.yml`:
 
 ```yaml
 options:
@@ -54,11 +54,11 @@ options:
 
 The CA key must be unencrypted PEM and readable by the worker; keep it outside
 the project. Generate the user CA once, out of band; the private key stays
-with strangle, the public key goes to the hosts:
+with strangsible, the public key goes to the hosts:
 
 ```sh
-# user CA: private key -> strangle certificate backend, public key -> hosts
-ssh-keygen -t ed25519 -N '' -C strangle-user-ca -f ssh-user-ca
+# user CA: private key -> strangsible certificate backend, public key -> hosts
+ssh-keygen -t ed25519 -N '' -C strangsible-user-ca -f ssh-user-ca
 ```
 
 ## Vault
@@ -68,7 +68,7 @@ Or have Vault/OpenBao sign for you:
 ```yaml
 projects:
   - name: site
-    path: /opt/strangle/site
+    path: /opt/strangsible/site
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
@@ -80,7 +80,7 @@ projects:
           addr: https://vault.example.com
           namespace: team-a # optional
           mount: ssh # default ssh
-          role: strangle
+          role: strangsible
           auth_mount: approle # default approle
           role_id_file: /run/secrets/vault_role_id
           secret_id_file: /run/secrets/vault_secret_id
@@ -94,7 +94,7 @@ expiry. The server-level `vault` block for secrets is separate; see
 
 ## cloud-init: trust the user CA
 
-Hosts accept strangle's certificates through `TrustedUserCAKeys`:
+Hosts accept strangsible's certificates through `TrustedUserCAKeys`:
 
 ```yaml
 #cloud-config
@@ -104,12 +104,12 @@ write_files:
     owner: root:root
     permissions: '0644'
     content: |
-      ssh-ed25519 AAAAC3Nza... strangle-user-ca
+      ssh-ed25519 AAAAC3Nza... strangsible-user-ca
 
 runcmd:
   # sshd drop-in: trust user certificates signed with the user CA
   - |
-    cat > /etc/ssh/sshd_config.d/99-strangle.conf <<'EOF'
+    cat > /etc/ssh/sshd_config.d/99-strangsible.conf <<'EOF'
     TrustedUserCAKeys /etc/ssh-ca/user_ca.pub
     EOF
   - systemctl restart ssh # sshd on RHEL derivatives

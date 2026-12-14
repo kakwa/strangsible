@@ -18,10 +18,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/kakwa/strangle/controller/jobworker"
-	"github.com/kakwa/strangle/controller/sandbox"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/controller/jobworker"
+	"github.com/kakwa/strangsible/controller/sandbox"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/logging"
 )
 
 // TestMain lets the test binary double as the fake worker process: the
@@ -243,7 +243,7 @@ var _ = Describe("NewManager", func() {
 	})
 
 	It("returns an error when the worker binary cannot be spawned", func() {
-		_, err := NewManager(context.Background(), "/nonexistent/strangle", "/dev/null", "/dev/null", 1, zap.NewNop(),
+		_, err := NewManager(context.Background(), "/nonexistent/strangsible", "/dev/null", "/dev/null", 1, zap.NewNop(),
 			WithWorkdir(GinkgoT().TempDir()))
 		Expect(err).To(HaveOccurred())
 	})

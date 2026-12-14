@@ -9,17 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
 
-// Config holds all runtime configuration for strangle.
+// Config holds all runtime configuration for strangsible.
 type Config struct {
 	// Server holds process-level settings (server.yml).
 	Server ServerConfig
 	// Projects are the Ansible projects to apply, each resolved from a
-	// project.yml entry and its directory's strangle.yml.
+	// project.yml entry and its directory's .strangsible.yml.
 	Projects []ProjectConfig
 	// Warnings holds non-fatal configuration problems found while loading.
 	// They do not stop startup; the callers log them so operators can fix
@@ -38,7 +38,7 @@ func (c Config) Project(name string) (ProjectConfig, bool) {
 }
 
 // ProjectInventory is the content of project.yml: the inventory of
-// Ansible projects (projects) that strangle applies.
+// Ansible projects (projects) that strangsible applies.
 type ProjectInventory struct {
 	// Projects is the ordered list of projects to apply.
 	Projects []ProjectSpec `yaml:"projects"`
@@ -74,16 +74,16 @@ func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // ProjectSpec is one project.yml entry. It points at the directory of an
-// Ansible project, which must contain a strangle.yml with named playbooks.
+// Ansible project, which must contain a .strangsible.yml with named playbooks.
 type ProjectSpec struct {
 	// Name is the project's identifier. It is globally unique and exposed as
 	// the project name in the versioned API.
 	Name string `yaml:"name"`
 	// Path is the directory of the Ansible project (the directory that
-	// contains strangle.yml).
+	// contains .strangsible.yml).
 	Path string `yaml:"path"`
 	// Git describes the upstream repository of the project. When set,
-	// strangle clones the repository into Path and keeps it in sync.
+	// strangsible clones the repository into Path and keeps it in sync.
 	Git GitConfig `yaml:"git,omitempty"`
 	// Retention overrides the server's default run-history policy for this
 	// project. Only MaxAge and MaxCount are used here; the maintenance
@@ -92,7 +92,7 @@ type ProjectSpec struct {
 	// HostCleanup overrides the server's host-cleanup delay for this
 	// project. Only Delay is used here.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
-	// Vars are template variables available in the project's strangle.yml
+	// Vars are template variables available in the project's .strangsible.yml
 	// (working_dir, playbook, inventory and schedule) in addition to the
 	// built-in Name and Branch variables.
 	Vars map[string]string `yaml:"vars,omitempty"`
@@ -100,12 +100,12 @@ type ProjectSpec struct {
 	// offered to workers dialing hosts of this project.
 	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
 	// SSHCertificates are the short-lived certificate authorities the
-	// project's strangle.yml may reference by name through
+	// project's .strangsible.yml may reference by name through
 	// `ssh.certificate`. The signing material paths resolve against
 	// project.yml, like ssh_keys.
 	SSHCertificates []SSHCertificateSpec `yaml:"ssh_certificates,omitempty"`
 	// SSHHostKeys are the host-key verification sources the project's
-	// strangle.yml may reference by name through `ssh.host_key`. The
+	// .strangsible.yml may reference by name through `ssh.host_key`. The
 	// paths resolve against project.yml.
 	SSHHostKeys []SSHHostKeySpec `yaml:"ssh_host_keys,omitempty"`
 	// Roles maps directory (LDAP/OAuth2) group names to the role they grant
@@ -128,12 +128,12 @@ type SSHKeySpec struct {
 }
 
 // SSHCertificateSpec is one short-lived certificate authority declared in
-// project.yml. The project's strangle.yml references it by name through
+// project.yml. The project's .strangsible.yml references it by name through
 // `ssh.certificate`; the repository itself never names signing material.
 // File paths resolve against project.yml's directory at load time.
 type SSHCertificateSpec struct {
 	// Name identifies the certificate authority in the project; it is
-	// referenced by `ssh.certificate` in strangle.yml.
+	// referenced by `ssh.certificate` in .strangsible.yml.
 	Name string `yaml:"name"`
 	// Backend selects how certificates are signed: internal (a local CA
 	// private key) or vault (Vault's SSH secrets engine).
@@ -145,7 +145,7 @@ type SSHCertificateSpec struct {
 	// certificate; the connecting user is always added.
 	Principals []string `yaml:"principals,omitempty"`
 	// KeyIDPrefix prefixes the certificate key IDs; it defaults to
-	// strangle.
+	// strangsible.
 	KeyIDPrefix string `yaml:"key_id_prefix,omitempty"`
 	// Internal configures the internal backend.
 	Internal *SSHCertInternalSpec `yaml:"internal,omitempty"`
@@ -176,13 +176,13 @@ type SSHCertVaultSpec struct {
 }
 
 // SSHHostKeySpec is one host-key verification source declared in
-// project.yml. The project's strangle.yml references it by name through
+// project.yml. The project's .strangsible.yml references it by name through
 // `ssh.host_key`;
 // which half the policy uses depends on the playbook's host_key_policy. File
 // paths resolve against project.yml's directory at load time.
 type SSHHostKeySpec struct {
 	// Name identifies the host-key source in the project; it is referenced
-	// by `ssh.host_keys` in strangle.yml.
+	// by `ssh.host_keys` in .strangsible.yml.
 	Name string `yaml:"name"`
 	// KnownHostsFile is the known_hosts file of the known_hosts policy.
 	KnownHostsFile string `yaml:"known_hosts_file,omitempty"`
@@ -191,7 +191,7 @@ type SSHHostKeySpec struct {
 }
 
 // GitConfig describes the upstream git repository of a project. When set,
-// strangle clones the repository into the project's path and keeps it pinned
+// strangsible clones the repository into the project's path and keeps it pinned
 // to the tracked ref on every sync.
 type GitConfig struct {
 	// URL is the repository URL.
@@ -313,7 +313,7 @@ func validateProjectRoles(spec *ProjectSpec) error {
 
 // validateProjectVars checks the vars of one project.yml entry. Keys are
 // referenced as template variables ({{ .key }}) in the project's
-// strangle.yml, so they must be referenceable identifiers and must not
+// .strangsible.yml, so they must be referenceable identifiers and must not
 // shadow the built-in Name and Branch variables.
 func validateProjectVars(spec *ProjectSpec) error {
 	for k := range spec.Vars {
@@ -380,7 +380,7 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 
 // resolveSSHCertificates validates one project's ssh_certificates list and
 // resolves its signing material paths against project.yml's directory. The
-// project's strangle.yml references these entries by name only; everything a
+// project's .strangsible.yml references these entries by name only; everything a
 // semi-trusted repository could point at arbitrary paths with lives here.
 func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label string) ([]SSHCertificateSpec, error) {
 	out := make([]SSHCertificateSpec, 0, len(specs))
@@ -410,7 +410,7 @@ func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label string) ([]SS
 			}
 		}
 		if spec.KeyIDPrefix == "" {
-			spec.KeyIDPrefix = "strangle"
+			spec.KeyIDPrefix = "strangsible"
 		}
 
 		switch spec.Backend {
@@ -593,7 +593,7 @@ func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string
 }
 
 // Load reads the server.yml and project.yml files and resolves each
-// project's strangle.yml, applying defaults.
+// project's .strangsible.yml, applying defaults.
 func Load(serverPath, projectPath string) (Config, error) {
 	cfg := Config{}
 	var err error
@@ -656,7 +656,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 			}
 		}
 		if spec.Git.IsSet() {
-			// A git-backed project's strangle.yml lives inside the repository
+			// A git-backed project's .strangsible.yml lives inside the repository
 			// and may not exist before the first clone; the project
 			// manager loads it once the checkout is in place.
 			cfg.Projects = append(cfg.Projects, ProjectConfig{

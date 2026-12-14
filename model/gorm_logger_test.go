@@ -21,7 +21,7 @@ var _ = Describe("Open", func() {
 		core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
 		lg := zap.New(core)
 
-		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangle.db"), WithQueryLogger(lg))
+		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangsible.db"), WithQueryLogger(lg))
 		Expect(err).ToNot(HaveOccurred())
 		defer d.Close()
 
@@ -36,7 +36,7 @@ var _ = Describe("Open", func() {
 		// logger is left unset so gorm falls back to its silent default.
 		var buf bytes.Buffer
 		core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
-		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangle.db"), WithLogger(zap.New(core)))
+		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangsible.db"), WithLogger(zap.New(core)))
 		Expect(err).ToNot(HaveOccurred())
 		defer d.Close()
 

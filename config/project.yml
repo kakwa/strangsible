@@ -1,20 +1,20 @@
-# The Ansible projects strangle applies (project.yml).
+# The Ansible projects strangsible applies (project.yml).
 # Loaded by default (override with -c).
 #
 # Each entry names a project and points at the directory of an Ansible
-# project, which must contain its own strangle.yml with the project's named
+# project, which must contain its own .strangsible.yml with the project's named
 # playbooks (each with its own inventory and options). Relative paths resolve
 # against this file's directory. Projects run in list order, serialized
 # through the single embedded interpreter.
 #
-# A project may carry a `git` upstream: strangle clones the repository into
+# A project may carry a `git` upstream: strangsible clones the repository into
 # `path` and pins it to the tracked ref (branch, tag or commit) on startup
 # and on every sync; `git.sync_interval` additionally pulls on that
 # interval. With `git.submodules_sync` enabled, the checkout's git
 # submodules are initialized and updated to the recorded revisions on every
 # sync. POST /api/v1/projects/{project}/hook
 # re-syncs one project (and, with a `branch` field, switches the tracked
-# branch). In a project's strangle.yml the `working_dir`, `playbook`,
+# branch). In a project's .strangsible.yml the `working_dir`, `playbook`,
 # `inventory` and `schedule` fields may use Go templates with the variables
 # `{{ .Name }}`, `{{ .Branch }}` (git projects: the tracked ref) and the
 # values of the project's `vars` entries, e.g. to load a different inventory
@@ -39,7 +39,7 @@ projects:
     # (local accounts, API tokens) keep their global role. See
     # docs/203-reference-project-yml.md.
     # roles:
-    #   strangle-ops: secret-manager
+    #   strangsible-ops: secret-manager
     # Private keys loaded into the database at startup and offered to
     # workers dialing this project's hosts. The key material is read from
     # the file into the DB at startup, so this YAML stays the source of
@@ -53,7 +53,7 @@ projects:
   # Optional Landlock validation project (see tests/sandbox/validate/README.md):
   # - name: sandbox-validate
   #   path: ./tests/sandbox/validate
-    # Git upstream. When set, strangle clones the repository into `path` and
+    # Git upstream. When set, strangsible clones the repository into `path` and
     # keeps it pinned to the tracked ref.
     # git:
     #   url: https://github.com/kakwa/home.tf.git

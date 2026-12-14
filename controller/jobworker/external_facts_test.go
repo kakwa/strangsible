@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	store "github.com/kakwa/strangle/model"
+	store "github.com/kakwa/strangsible/model"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

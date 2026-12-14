@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

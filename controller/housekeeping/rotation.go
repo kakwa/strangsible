@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 

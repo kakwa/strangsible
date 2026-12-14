@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/jobprotocol"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
+	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 
@@ -36,7 +36,7 @@ type Server struct {
 	// file is created and removed.
 	scratch string
 	// refresh re-resolves the worker's projects and swaps in SSH managers
-	// for playbooks that appeared after startup (e.g. a strangle.yml that
+	// for playbooks that appeared after startup (e.g. a .strangsible.yml that
 	// arrived via a git sync while this process was starting). It is nil
 	// when the worker cannot rebuild its transport, in which case a run
 	// for an unknown scope fails instead of being healed.
@@ -82,7 +82,7 @@ func (s *Server) WithExternalFacts(p ExternalFactsProvider) *Server {
 // WithRefresh sets the callback that re-resolves the worker's projects and
 // rebuilds its SSH managers. It is invoked once, transparently, when a run
 // arrives for a scope the worker does not know — typically a playbook whose
-// strangle.yml was synced into the checkout after this worker started.
+// .strangsible.yml was synced into the checkout after this worker started.
 func (s *Server) WithRefresh(refresh func() error) *Server {
 	s.refresh = refresh
 	return s
@@ -134,7 +134,7 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 		if req.Scope != "" {
 			if err := s.multi.SetActive(req.Scope); err != nil {
 				// The scope may name a playbook that appeared after this
-				// worker started (its strangle.yml arrived via a git sync
+				// worker started (its .strangsible.yml arrived via a git sync
 				// while the process was coming up). Re-resolve the projects
 				// and rebuild the managers once before giving up.
 				if s.refresh == nil {

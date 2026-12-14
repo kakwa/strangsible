@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // register the pgx database/sql driver
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"github.com/onsi/ginkgo/v2"
 )
 
@@ -21,18 +21,18 @@ var dbCounter atomic.Uint64
 var unsafeDBName = regexp.MustCompile(`[^a-z0-9_]+`)
 
 // TestDSN creates a fresh PostgreSQL database for one test and returns its
-// DSN. The base DSN comes from STRANGLE_TEST_DSN; each call gets its own
+// DSN. The base DSN comes from STRANGSIBLE_TEST_DSN; each call gets its own
 // database so packages can run in parallel without sharing tables. Tests skip
 // when no DSN is configured. The database is dropped when the test ends.
 func TestDSN(t ginkgo.GinkgoTInterface, label string) string {
 	t.Helper()
-	base := os.Getenv("STRANGLE_TEST_DSN")
+	base := os.Getenv("STRANGSIBLE_TEST_DSN")
 	if base == "" {
-		t.Skip("STRANGLE_TEST_DSN not set")
+		t.Skip("STRANGSIBLE_TEST_DSN not set")
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
-		t.Fatalf("STRANGLE_TEST_DSN must be a PostgreSQL URL, got %q", base)
+		t.Fatalf("STRANGSIBLE_TEST_DSN must be a PostgreSQL URL, got %q", base)
 	}
 
 	clean := unsafeDBName.ReplaceAllString(strings.ToLower(label), "_")
@@ -40,7 +40,7 @@ func TestDSN(t ginkgo.GinkgoTInterface, label string) string {
 	if clean == "" {
 		clean = "test"
 	}
-	name := fmt.Sprintf("strangle_test_%s_%d_%d", clean, os.Getpid(), dbCounter.Add(1))
+	name := fmt.Sprintf("strangsible_test_%s_%d_%d", clean, os.Getpid(), dbCounter.Add(1))
 
 	adminURL := *u
 	adminURL.Path = "/postgres"

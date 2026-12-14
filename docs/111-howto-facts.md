@@ -5,7 +5,7 @@ title: 'Leverage playbook facts'
 
 # Leverage playbook facts
 
-Strangle stores the facts each host reports during a run and can hand the
+Strangsible stores the facts each host reports during a run and can hand the
 stored facts of other hosts to subsequent runs, so playbooks build on what
 earlier runs learned — hardware sizes, service lists, custom inventories —
 without querying hosts again. This guide covers how facts are stored, how
@@ -18,7 +18,7 @@ one host and consumed from another.
 - Any task result that carries an `ansible_facts` dict is captured: the
   implicit Gathering Facts task, `set_fact`, and modules that return facts.
   Facts reported by several tasks for the same host in one run are merged.
-- Strangle keeps the latest snapshot per host. A run that returns no facts
+- Strangsible keeps the latest snapshot per host. A run that returns no facts
   leaves the previous snapshot in place.
 - Facts follow the host identity — project, host name, playbook and
   inventory — so the same hostname seen by different playbooks keeps
@@ -31,8 +31,8 @@ one host and consumed from another.
 ## 2. Share facts across runs: `external_facts`
 
 A playbook opts in to reading stored facts with the per-playbook
-`external_facts` option in `strangle.yml` (see the
-[strangle.yml reference](./204-reference-strangle-yml.md)):
+`external_facts` option in `.strangsible.yml` (see the
+[.strangsible.yml reference](./204-reference-strangsible-yml.md)):
 
 ```yaml
 playbooks:
@@ -120,7 +120,7 @@ refreshes them:
       loop: '{{ groups.web }}'
 ```
 
-`strangle.yml` declares both jobs against the same inventory; give the
+`.strangsible.yml` declares both jobs against the same inventory; give the
 gather job the earlier or more frequent schedule so fresh facts are always
 available:
 
@@ -181,7 +181,7 @@ The consuming playbook, with `external_facts` enabled:
       loop: "{{ (external_fact | default({})).get('web1', {}).get('vhost_names', []) }}"
 ```
 
-`strangle.yml`:
+`.strangsible.yml`:
 
 ```yaml
 playbooks:
@@ -228,7 +228,7 @@ values for hosts playing in the same run.
 
 ## Where to go next
 
-- [strangle.yml reference](./204-reference-strangle-yml.md) — the
+- [.strangsible.yml reference](./204-reference-strangsible-yml.md) — the
   `external_facts` option and all other run options.
 - [Set up an Ansible project](./102-howto-project-setup.md) — register the
   project and declare its playbooks.

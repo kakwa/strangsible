@@ -25,7 +25,7 @@
 // PostgreSQL by default):
 //
 //	go run ./tests/stackload                              # everything: init + dataset + keys
-//	go run ./tests/stackload -dsn tests/strangle-test.db # against a SQLite file instead
+//	go run ./tests/stackload -dsn tests/strangsible-test.db # against a SQLite file instead
 //	go run ./tests/stackload keys                        # just the key, into the default database
 //
 // The dataset step resolves the same configuration files the server reads,
@@ -48,9 +48,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/cipher"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/cipher"
 )
 
 type options struct {
@@ -70,7 +70,7 @@ type secretSpec struct {
 }
 
 // secretsFor lists the internal secrets the test dataset loads per project.
-// stack-multi's playbook declares marker_secret in strangle.yml and fails
+// stack-multi's playbook declares marker_secret in .strangsible.yml and fails
 // the run before any task starts if it is missing.
 var secretsFor = map[string][]secretSpec{
 	"stack-multi": {{Name: "marker_secret", Value: "demo-secret-value"}},
@@ -99,7 +99,7 @@ func parseArgs(args []string) (options, error) {
 		return o, fmt.Errorf("unknown command %q (want init, dataset, keys or all)", o.Command)
 	}
 	fs := flag.NewFlagSet("stackload", flag.ExitOnError)
-	fs.StringVar(&o.DSN, "dsn", "postgres://postgres@127.0.0.1:5432/strangle",
+	fs.StringVar(&o.DSN, "dsn", "postgres://postgres@127.0.0.1:5432/strangsible",
 		"Postgres DSN or SQLite file path (relative paths resolve against the current directory)")
 	fs.StringVar(&o.Server, "server", "tests/server.yml",
 		"path to the server configuration file")

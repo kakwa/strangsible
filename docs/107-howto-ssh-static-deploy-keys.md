@@ -5,7 +5,7 @@ title: 'Set up SSH static deploy keys'
 
 # Set up SSH static deploy keys
 
-The keys strangle authenticates with, the second of three SSH guides. See the
+The keys strangsible authenticates with, the second of three SSH guides. See the
 [SSH overview](./106-howto-ssh.md) for the transport and shared options; the
 others cover [host keys](./106-howto-ssh-host-keys.md) and
 [short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
@@ -22,7 +22,7 @@ at startup and offered to workers dialing the project's hosts:
 ```yaml
 projects:
   - name: site
-    path: /opt/strangle/site
+    path: /opt/strangsible/site
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
@@ -51,7 +51,7 @@ DELETE /api/v1/projects/{project}/ssh-keys/{name}
 
 ## Use the keys in a playbook
 
-Then point the playbook at what to use, by label — `strangle.yml` never names
+Then point the playbook at what to use, by label — `.strangsible.yml` never names
 a file path:
 
 ```yaml
@@ -73,12 +73,12 @@ The same first-boot run can place the deploy public key in the user's
 users:
   # Deploy user; ssh_authorized_keys writes /home/deploy/.ssh/authorized_keys.
   - name: deploy
-    gecos: Strangle deploy
+    gecos: Strangsible deploy
     groups: [sudo] # wheel on RHEL derivatives
     shell: /bin/bash
     sudo: ['ALL=(ALL) NOPASSWD:ALL']
     ssh_authorized_keys:
-      - ssh-ed25519 AAAAC3Nza... strangle-deploy
+      - ssh-ed25519 AAAAC3Nza... strangsible-deploy
 ```
 
 The deploy key is the first-access and non-certificate fallback; remove it if

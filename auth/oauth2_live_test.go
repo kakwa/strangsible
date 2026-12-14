@@ -17,9 +17,9 @@ import (
 // http://127.0.0.1:10443) or skips the test.
 func skipNoKeycloak(t GinkgoTInterface) string {
 	t.Helper()
-	base := os.Getenv("STRANGLE_TEST_KEYCLOAK_URL")
+	base := os.Getenv("STRANGSIBLE_TEST_KEYCLOAK_URL")
 	if base == "" {
-		t.Skip("STRANGLE_TEST_KEYCLOAK_URL not set")
+		t.Skip("STRANGSIBLE_TEST_KEYCLOAK_URL not set")
 	}
 	return strings.TrimRight(base, "/")
 }
@@ -33,13 +33,13 @@ var _ = Describe("OAuth2Client live", func() {
 	It("points Begin() at the configured auth endpoint and reaches the provider", func() {
 		base := skipNoKeycloak(GinkgoT())
 		realm := "master"
-		clientID := os.Getenv("STRANGLE_TEST_OAUTH2_CLIENT_ID")
+		clientID := os.Getenv("STRANGSIBLE_TEST_OAUTH2_CLIENT_ID")
 		if clientID == "" {
-			clientID = "strangle"
+			clientID = "strangsible"
 		}
 		// The secret is only consumed by the token exchange, which this test
 		// does not perform; a placeholder keeps the constructor's validation happy.
-		secret := os.Getenv("STRANGLE_TEST_OAUTH2_CLIENT_SECRET")
+		secret := os.Getenv("STRANGSIBLE_TEST_OAUTH2_CLIENT_SECRET")
 		if secret == "" {
 			secret = "placeholder"
 		}

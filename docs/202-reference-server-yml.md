@@ -6,19 +6,19 @@ title: 'server.yml'
 # server.yml
 
 Exhaustive reference for every `server.yml` key. For a goal-oriented walkthrough, see
-[Set up Base Strangle Server](./101-howto-server-setup.md).
+[Set up Base Strangsible Server](./101-howto-server-setup.md).
 
-The `strangle-server` command line is documented in [Command line](./201-reference-cli.md).
+The `strangsible-server` command line is documented in [Command line](./201-reference-cli.md).
 
 ## Introduction
 
-Strangle configuration uses yaml. It's composed of three types of configurations files:
+Strangsible configuration uses yaml. It's composed of three types of configurations files:
 
-- `server.yml`: general Strangle configuration, this page.
+- `server.yml`: general Strangsible configuration, this page.
 - `project.yml`: listing of projects (directory, git checkout, etc) containing Ansible playbooks.
-- `strangle.yml`: placed in each ansible project, lists the playbooks run commands and associated parameters.
+- `.strangsible.yml`: placed in each ansible project, lists the playbooks run commands and associated parameters.
 
-The `project.yml` and `strangle.yml` files are described in the
+The `project.yml` and `.strangsible.yml` files are described in the
 [projects reference](./203-reference-project-yml.md).
 
 ## Server settings
@@ -27,29 +27,29 @@ The `project.yml` and `strangle.yml` files are described in the
 | -------------------------------- | ------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `listen_addr`                    | `:8080`                              | `127.0.0.1:9090`               | API and UI address.                                                                                     |
 | `tls.enabled`                    | `false`                              | `true`                         | Serve the API and UI over HTTPS; both files below are then required.                                    |
-| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangle/tls.crt`        | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
+| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangsible/tls.crt`     | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
 | `log_level`                      | `info`                               | `debug`                        | `debug`, `info`, `warn`, `error` (`warning` is accepted as an alias for `warn`); JSON logs on stderr.   |
 | `river_logs.level`               | `warn`                               | `error`                        | River client/migrator logs.                                                                             |
 | `database_logs.level`            | `warn`                               | `debug`                        | GORM SQL logs; `debug` logs every query.                                                                |
 | `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                  | Fallback cron schedule.                                                                                 |
 | `workers`                        | `1`                                  | `2`                            | Worker processes spawned per project.                                                                   |
-| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangle`            | Base Strangle working direct. Relative paths resolve against the directory of `server.yml`.             |
+| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangsible`         | Base Strangsible working direct. Relative paths resolve against the directory of `server.yml`.          |
 | `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com` | Base URL in the API's problem documentation.                                                            |
 
 ## Database
 
-Strangle supports either PostgreSQL or SQLite.
-Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-test.db`.
+Strangsible supports either PostgreSQL or SQLite.
+Examples: `postgres://user:pwd@db.example:5432/strangsible`, `sqlite://strangsible-test.db`.
 
-| Parameter      | Default | Example                                        | Description                                                                                                       |
-| -------------- | ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `database.dsn` | —       | `postgres://user:pwd@db.example:5432/strangle` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
+| Parameter      | Default | Example                                           | Description                                                                                                       |
+| -------------- | ------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `database.dsn` | —       | `postgres://user:pwd@db.example:5432/strangsible` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
 
-See [Set up Base Strangle Server](./101-howto-server-setup.md) for a full worked example.
+See [Set up Base Strangsible Server](./101-howto-server-setup.md) for a full worked example.
 
 ## Encryption
 
-Strangle encrypts the sensitive material it stores in the database:
+Strangsible encrypts the sensitive material it stores in the database:
 secret values (including the rotation `__old_values__` companions) and SSH private keys with their passphrases.
 
 This is always on, so `encryption.key` is required and the server refuses to start without it.
@@ -63,12 +63,12 @@ This is always on, so `encryption.key` is required and the server refuses to sta
 At least one login backend must be enabled (unless `auth_disable` is set to `true`).
 
 The authz backends supported **local** accounts, **LDAP** and **OAuth2/OIDC**.
-Groups can be mapped to Strangle roles.
+Groups can be mapped to Strangsible roles.
 
 | Parameter            | Default  | Example                   | Description                                                                                                                                                               |
 | -------------------- | -------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                                                                              |
-| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                                                                                       |
+| `auth.local.enabled` | `false`  | `true`                    | Enable local strangsible user login (accounts created via `strangsible-server user add`).                                                                                 |
 | `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities.                        |
 | `auth.roles.groups`  | —        | `{ ops: secret-manager }` | Global `group: role` map applied to groups from the backend; per-project overrides live in each project's `roles` block in [project.yml](./203-reference-project-yml.md). |
 
@@ -91,26 +91,26 @@ See [Set up LDAP authentication](./105-howto-ldap-auth.md).
 
 ### OAuth2 / OIDC
 
-| Parameter                     | Default                | Example                                                     | Description                                                                                        |
-| ----------------------------- | ---------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `auth.oauth2.enabled`         | `false`                | `true`                                                      | Enable OAuth2/OIDC login.                                                                          |
-| `auth.oauth2.client_id`       | —                      | `strangle`                                                  | Registered OAuth2 client ID (Required when enabled).                                               |
-| `auth.oauth2.client_secret`   | —                      | `<client-secret>`                                           | Registered OAuth2 client secret (Required when enabled).                                           |
-| `auth.oauth2.auth_url`        | —                      | `https://idp.example.com/.../auth`                          | Provider authorization endpoint (Required when enabled).                                           |
-| `auth.oauth2.token_url`       | —                      | `https://idp.example.com/.../token`                         | Provider token endpoint (Required when enabled).                                                   |
-| `auth.oauth2.user_info_url`   | —                      | `https://idp.example.com/.../userinfo`                      | Provider userinfo endpoint (Required when enabled).                                                |
-| `auth.oauth2.scopes`          | `openid profile email` | `[openid, profile, email]`                                  | Requested scopes.                                                                                  |
-| `auth.oauth2.redirect_url`    | —                      | `https://strangle.example.com/api/v1/login/oauth2/callback` | Must point at this server's `/api/v1/login/oauth2/callback` (Required when enabled).               |
-| `auth.oauth2.username_claim`  | `preferred_username`   | `sub`                                                       | Userinfo claim carrying the username (falls back to `sub`).                                        |
-| `auth.oauth2.groups_claim`    | —                      | `groups`                                                    | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.     |
-| `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                 | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
-| `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                      | Disable TLS certificate verification.                                                              |
+| Parameter                     | Default                | Example                                                        | Description                                                                                        |
+| ----------------------------- | ---------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `auth.oauth2.enabled`         | `false`                | `true`                                                         | Enable OAuth2/OIDC login.                                                                          |
+| `auth.oauth2.client_id`       | —                      | `strangsible`                                                  | Registered OAuth2 client ID (Required when enabled).                                               |
+| `auth.oauth2.client_secret`   | —                      | `<client-secret>`                                              | Registered OAuth2 client secret (Required when enabled).                                           |
+| `auth.oauth2.auth_url`        | —                      | `https://idp.example.com/.../auth`                             | Provider authorization endpoint (Required when enabled).                                           |
+| `auth.oauth2.token_url`       | —                      | `https://idp.example.com/.../token`                            | Provider token endpoint (Required when enabled).                                                   |
+| `auth.oauth2.user_info_url`   | —                      | `https://idp.example.com/.../userinfo`                         | Provider userinfo endpoint (Required when enabled).                                                |
+| `auth.oauth2.scopes`          | `openid profile email` | `[openid, profile, email]`                                     | Requested scopes.                                                                                  |
+| `auth.oauth2.redirect_url`    | —                      | `https://strangsible.example.com/api/v1/login/oauth2/callback` | Must point at this server's `/api/v1/login/oauth2/callback` (Required when enabled).               |
+| `auth.oauth2.username_claim`  | `preferred_username`   | `sub`                                                          | Userinfo claim carrying the username (falls back to `sub`).                                        |
+| `auth.oauth2.groups_claim`    | —                      | `groups`                                                       | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.     |
+| `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                    | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
+| `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                         | Disable TLS certificate verification.                                                              |
 
 See [Set up OIDC authentication](./104-howto-oidc-auth.md).
 
 ## Roles
 
-Available Strangle roles, in increasing order of privilege:
+Available Strangsible roles, in increasing order of privilege:
 
 | Role             | Grants                                                                                                                                                                                   |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -121,13 +121,13 @@ Available Strangle roles, in increasing order of privilege:
 | `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
 
-Resolution takes the **highest** of the default role, the roles mapped for each of the identity's groups and — for a local account — the roles stored with the account itself; a lower mapping never downgrades. Local accounts carry their roles with them (set with `strangle-server user add --role` / `user update --role`), so `auth.roles.default` is only their fallback. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
+Resolution takes the **highest** of the default role, the roles mapped for each of the identity's groups and — for a local account — the roles stored with the account itself; a lower mapping never downgrades. Local accounts carry their roles with them (set with `strangsible-server user add --role` / `user update --role`), so `auth.roles.default` is only their fallback. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
 
 Each project can raise roles for specific groups on top of this global mapping with a `roles` block in its [project.yml](./203-reference-project-yml.md) entry (`roles: { ops: secret-manager }` grants `secret-manager` for that project only). Project mappings only ever raise the global role — they never lower it — and apply to identities with directory groups (LDAP/OAuth2); local accounts and API tokens have no groups.
 
 ## Sandboxing
 
-Strangle sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md).
+Strangsible sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md).
 
 ## Retention and host cleanup
 
@@ -164,8 +164,8 @@ A fully commented `server.yml` with every key set. Values in angle brackets are 
 listen_addr: ':8080' # API and UI address
 tls: # serve the API and UI over HTTPS; both files are then required
   enabled: true
-  cert_file: /etc/strangle/tls.crt
-  key_file: /etc/strangle/tls.key
+  cert_file: /etc/strangsible/tls.crt
+  key_file: /etc/strangsible/tls.key
 log_level: info # debug, info, warn, error; JSON logs on stderr
 river_logs:
   level: warn # River client/migrator logs
@@ -174,12 +174,12 @@ database_logs:
 schedule: '@every 15m' # fallback cron schedule
 workers: 2 # worker processes per project
 workdir: workdir # worker sockets, scratch and runtime files; relative paths resolve against this file
-problem_docs_url: https://github.com/kakwa/strangle/blob/main/docs/999-problems.md # base of the problem-document type URLs
+problem_docs_url: https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md # base of the problem-document type URLs
 
 # Runs, users, tokens, secrets and the job queue share this database.
 # postgres:// or postgresql:// selects PostgreSQL; anything else selects SQLite.
 database:
-  dsn: postgres://strangle:change-me@127.0.0.1:5432/strangle
+  dsn: postgres://strangsible:change-me@127.0.0.1:5432/strangsible
 
 # Base64 AES key (16/24/32 bytes). Required: secret values and SSH private
 # keys are always encrypted at rest. Generate with `openssl rand -base64 32`.
@@ -192,7 +192,7 @@ auth_disable: false
 
 auth:
   local:
-    enabled: true # local user login (accounts from `strangle-server user add`)
+    enabled: true # local user login (accounts from `strangsible-server user add`)
   roles:
     default: viewer # role for identities without a more specific mapping
     groups:
@@ -210,13 +210,13 @@ auth:
     skip_tls_verify: false
   oauth2:
     enabled: true
-    client_id: strangle
+    client_id: strangsible
     client_secret: <client-secret>
-    auth_url: https://idp.example.com/realms/strangle/protocol/openid-connect/auth
-    token_url: https://idp.example.com/realms/strangle/protocol/openid-connect/token
-    user_info_url: https://idp.example.com/realms/strangle/protocol/openid-connect/userinfo
+    auth_url: https://idp.example.com/realms/strangsible/protocol/openid-connect/auth
+    token_url: https://idp.example.com/realms/strangsible/protocol/openid-connect/token
+    user_info_url: https://idp.example.com/realms/strangsible/protocol/openid-connect/userinfo
     scopes: [openid, profile, email]
-    redirect_url: https://strangle.example.com/api/v1/login/oauth2/callback
+    redirect_url: https://strangsible.example.com/api/v1/login/oauth2/callback
     username_claim: preferred_username
     groups_claim: groups # empty disables group-role mapping
     # ca_file: /etc/ssl/certs/idp-ca.pem  # CA for the provider's TLS connection; system roots otherwise
@@ -228,7 +228,7 @@ sandbox:
   read_allow:
     - /opt/roles # extra readable paths (also for /etc entries, e.g. /etc/machine-id)
   write_allow:
-    - /var/cache/strangle # extra writable paths; the checkout stays read-only
+    - /var/cache/strangsible # extra writable paths; the checkout stays read-only
   exec_allow:
     - /usr/bin/pvesh # extra executable binaries
 
@@ -247,7 +247,7 @@ host_cleanup:
   interval: 1h
   delay: 720h
 
-# Vault/OpenBao KV v2 backend for vault-type secrets; strangle only reads.
+# Vault/OpenBao KV v2 backend for vault-type secrets; strangsible only reads.
 # The AppRole needs read access to the used KV paths.
 vault:
   addr: https://vault.example.com

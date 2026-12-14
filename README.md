@@ -1,16 +1,16 @@
-# Strangle
+# Strangsible
 
-[![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/kakwa/strangle/branch/main/graph/badge.svg)](https://codecov.io/gh/kakwa/strangle)
-<img src="ui/public/favicon.svg" alt="Strangle logo" width="160" align="right" />
+[![CI](https://github.com/kakwa/strangsible/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangsible/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/kakwa/strangsible/branch/main/graph/badge.svg)](https://codecov.io/gh/kakwa/strangsible)
+<img src="ui/public/favicon.svg" alt="Strangsible logo" width="160" align="right" />
 
-Strangle is an Ansible control server that keeps your infrastructure in sync with your playbooks.
+Strangsible is an Ansible control server that keeps your infrastructure in sync with your playbooks.
 
 It provides a sandboxed environment to execute playbooks on a regular schedule, reporting errors and resource changes.
 
 It also comes with other features like `Ansible Facts` recording, `Secret Management`, `Git/Webhook` integration, `Vault/OpenBao` integration or on-demand triggers.
 
-Full documentation is available on [kakwa.github.io/strangle](https://kakwa.github.io/strangle/).
+Full documentation is available on [kakwa.github.io/strangsible](https://kakwa.github.io/strangsible/).
 
 ## Screenshots
 
@@ -35,13 +35,13 @@ Install build dependencies
 sudo apt install ansible build-essential golang-go nodejs npm pkg-config python3 python3-dev
 ```
 
-Compile `./bin/strangle-server`:
+Compile `./bin/strangsible-server`:
 
 ```bash
 make build
 ```
 
-## Run Strangle
+## Run Strangsible
 
 1. **Configure the server and projects.**
 
@@ -50,20 +50,20 @@ make build
 vim config/server.yml
 
 # Create a local user (if you keep auth enabled)
-./bin/strangle-server user add admin --role admin --password-stdin -s config/server.yml
+./bin/strangsible-server user add admin --role admin --password-stdin -s config/server.yml
 
-# Add your Ansible projects dir/git Strangle should manage
+# Add your Ansible projects dir/git Strangsible should manage
 vim config/project.yml
 ```
 
-2. **Add a `strangle.yml` conf to your Ansible project.**
-   Each project referenced by `project.yml` needs a `strangle.yml`.
-   This file declares how Strangle should run the project's playbooks (inventory, options, schedule, etc).
+2. **Add a `.strangsible.yml` conf to your Ansible project.**
+   Each project referenced by `project.yml` needs a `.strangsible.yml`.
+   This file declares how Strangsible should run the project's playbooks (inventory, options, schedule, etc).
 
 For example:
 
 ```yaml
-# strangle.yml (at the root of your Ansible project)
+# .strangsible.yml (at the root of your Ansible project)
 playbooks:
   - name: base
     playbook: ./site.yml
@@ -77,12 +77,12 @@ playbooks:
 3. **Start the server.**
 
 ```bash
-./bin/strangle-server serve -s config/server.yml -p config/project.yml
+./bin/strangsible-server serve -s config/server.yml -p config/project.yml
 ```
 
-4. **Open Strangle in your browser.** <http://localhost:8080>.
+4. **Open Strangsible in your browser.** <http://localhost:8080>.
 
-## Running Strangle with Podman Test Stack
+## Running Strangsible with Podman Test Stack
 
 For a more prod-like setup, you can use the podman stack used for testing
 
@@ -105,18 +105,18 @@ make build
 go run ./tests/stackload
 
 # Run against the Podman test stack configuration (auth disabled)
-./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
+./bin/strangsible-server serve -s tests/server.yml -p tests/project.yml
 
 # Or with Keycloak (OAuth2/OIDC) login pre-enabled
 # (keycloak URL: http://127.0.0.1:10443 admin/admin)
-./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
+./bin/strangsible-server serve -s tests/server-oauth.yml -p tests/project.yml
 ```
 
 Then sign in at <http://localhost:8080>.
 
 OIDC/Keycloak users:
 
-| Username         | Password         | Strangle role    |
+| Username         | Password         | Strangsible role |
 | ---------------- | ---------------- | ---------------- |
 | `admin`          | `admin`          | `admin`          |
 | `secret-manager` | `secret-manager` | `secret-manager` |

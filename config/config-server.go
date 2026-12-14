@@ -1,12 +1,12 @@
-// Package config loads strangle's runtime configuration from three kinds of
+// Package config loads strangsible's runtime configuration from three kinds of
 // YAML files:
 //
 //   - server.yml: process-level settings (listen address, log level, default
 //     run schedule, database, auth placeholder).
 //   - project.yml: the inventory of Ansible projects (projects) that
-//     strangle applies; a project may carry a git upstream that strangle
+//     strangsible applies; a project may carry a git upstream that strangsible
 //     clones and keeps in sync.
-//   - strangle.yml: one per project, at the root of the project directory.
+//   - .strangsible.yml: one per project, at the root of the project directory.
 //     Each entry of its `playbooks` list is a named job with its own
 //     playbook file, inventory, cron schedule and Ansible/SSH options.
 //
@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"github.com/robfig/cron/v3"
 	"gopkg.in/yaml.v3"
 )
@@ -38,15 +38,15 @@ type ServerConfig struct {
 	LogLevel string `yaml:"log_level,omitempty"`
 	// RiverLogs holds the logging settings for the River job queue library.
 	// It is independent of LogLevel so River's internal chatter can be
-	// quietened without hiding strangle's own logs. Defaults to warn.
+	// quietened without hiding strangsible's own logs. Defaults to warn.
 	RiverLogs RiverLogsConfig `yaml:"river_logs,omitempty"`
 	// DatabaseLogs holds the logging settings for the GORM SQL statements the
 	// run-history store emits. It is independent of LogLevel so query chatter
-	// can be quietened (or turned on at debug) without affecting strangle's
+	// can be quietened (or turned on at debug) without affecting strangsible's
 	// own logs. Defaults to warn: errors and slow queries, nothing else.
 	DatabaseLogs DatabaseLogsConfig `yaml:"database_logs,omitempty"`
 	// Schedule is the fallback schedule for jobs that do not set one in
-	// strangle.yml, in robfig/cron v3 format. Defaults to @every 15m.
+	// .strangsible.yml, in robfig/cron v3 format. Defaults to @every 15m.
 	Schedule string `yaml:"schedule,omitempty"`
 	// Database configures the run-history database.
 	Database DatabaseConfig `yaml:"database,omitempty"`
@@ -54,7 +54,7 @@ type ServerConfig struct {
 	// execute playbook jobs. Each worker owns one embedded Ansible
 	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
 	Workers int `yaml:"workers,omitempty"`
-	// Workdir is the base directory for strangle's runtime files: the
+	// Workdir is the base directory for strangsible's runtime files: the
 	// worker socket tree, sandbox manifests, per-project scratch
 	// directories and each worker's embedded Ansible plugins. An absolute
 	// path is used as-is; a relative path resolves against the server
@@ -66,7 +66,7 @@ type ServerConfig struct {
 	// answers with carries a type URL of the form
 	// <problem_docs_url>#<anchor> that describes the condition, so a
 	// client can de-reference the type of any error it receives. Defaults
-	// to the strangle repository's docs/999-problems.md.
+	// to the strangsible repository's docs/999-problems.md.
 	ProblemDocsURL string `yaml:"problem_docs_url,omitempty"`
 	// AuthDisable forces UI authentication off, running the API open. Unless
 	// it is set, at least one login backend (auth.local.enabled,
@@ -103,7 +103,7 @@ type ServerConfig struct {
 // WorkdirPath resolves Workdir to an absolute path: an absolute value is
 // used as-is, a relative one against the server configuration file's
 // directory. An empty value defaults to the "workdir" subdirectory of that
-// directory, so strangle's runtime files live next to its configuration by
+// directory, so strangsible's runtime files live next to its configuration by
 // default.
 func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
 	dir := strings.TrimSpace(s.Workdir)
@@ -117,7 +117,7 @@ func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
 }
 
 // RiverLogsConfig is the `river_logs` block of server.yml. It only applies to
-// logs emitted by the River library (client and migrator); strangle's own
+// logs emitted by the River library (client and migrator); strangsible's own
 // scheduler entries still follow server.log_level.
 type RiverLogsConfig struct {
 	// Level is debug, info, warn (also accepted: warning) or error.
@@ -170,7 +170,7 @@ func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
 // server-level, like the certificate Vault spec of a playbook, but shared by
 // every project: each vault-type secret points at one KV secret path (one
 // key per secret name), and the value is read under the secret's own key.
-// strangle only reads from the store; the values are managed externally.
+// strangsible only reads from the store; the values are managed externally.
 // An absent block (no addr) leaves vault-type secret reads reporting that
 // Vault is not configured.
 type VaultConfig struct {
@@ -270,10 +270,10 @@ type AuthConfig struct {
 
 // LocalAuthConfig is the auth.local block of server.yml: local,
 // database-backed user login — the accounts created with
-// `strangle-server user add`.
+// `strangsible-server user add`.
 type LocalAuthConfig struct {
 	// Enabled turns local user login on. When true, accounts created with
-	// `strangle-server user add` may log in through POST /login; when false
+	// `strangsible-server user add` may log in through POST /login; when false
 	// (the default) local login is off even if accounts exist.
 	Enabled bool `yaml:"enabled,omitempty"`
 }
@@ -283,7 +283,7 @@ type LocalAuthConfig struct {
 // identity's directory groups. Per-project group mappings live in the
 // projects' own project.yml entries (see ProjectSpec.Roles). Local accounts
 // have no groups; their roles are stored with the account
-// (`strangle-server user add --role`).
+// (`strangsible-server user add --role`).
 type RolesConfig struct {
 	// Default is the role every authenticated identity gets unless a Groups
 	// entry grants a higher one. Defaults to "viewer".
@@ -461,7 +461,7 @@ func (s *ServerConfig) validate() error {
 		return fmt.Errorf("server: schedule: %w", err)
 	}
 	if strings.TrimSpace(s.ProblemDocsURL) == "" {
-		s.ProblemDocsURL = "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md"
+		s.ProblemDocsURL = "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md"
 	}
 	if u, err := url.Parse(s.ProblemDocsURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("server: problem_docs_url %q must be an http(s) URL", s.ProblemDocsURL)

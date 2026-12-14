@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 	"github.com/moogar0880/problems"
 )
 
 // defaultProblemDocsBase is the fallback base for problem type URLs.
-const defaultProblemDocsBase = "https://kakwa.github.io/strangle/docs/problems"
+const defaultProblemDocsBase = "https://kakwa.github.io/strangsible/docs/problems"
 
 // problemDocsBase is the effective base, overridable via problem_docs_url.
 var problemDocsBase = defaultProblemDocsBase
@@ -135,7 +135,7 @@ func errAuthenticationDisabled() *problems.Problem {
 // errLocalLoginDisabled covers local login while the local backend is off.
 func errLocalLoginDisabled() *problems.Problem {
 	return problems.NewDetailedProblem(http.StatusUnauthorized,
-		"local login is not enabled: set auth.local.enabled to true and create an account with strangle-server user add").
+		"local login is not enabled: set auth.local.enabled to true and create an account with strangsible-server user add").
 		WithType(problemType("local-login-disabled")).
 		WithTitle("Local login is disabled")
 }
@@ -280,7 +280,7 @@ func errInternal(err error) *problems.Problem {
 // apiError mirrors the problem JSON shape for the OpenAPI description; the
 // runtime body is a problems.Problem serialized by the error handler.
 type apiError struct {
-	Type     string `json:"type" example:"https://kakwa.github.io/strangle/docs/problems#unknown-project"`
+	Type     string `json:"type" example:"https://kakwa.github.io/strangsible/docs/problems#unknown-project"`
 	Title    string `json:"title" example:"Unknown project"`
 	Status   int    `json:"status" example:"404"`
 	Detail   string `json:"detail" example:"unknown project \"acme\""`

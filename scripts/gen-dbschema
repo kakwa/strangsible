@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Generate strangle-dbschema.svg from the live PostgreSQL database.
-# Requires postgresql_autodoc and graphviz (dot); expects a local strangle DB.
+# Generate strangsible-dbschema.svg from the live PostgreSQL database.
+# Requires postgresql_autodoc and graphviz (dot); expects a local strangsible DB.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# postgresql_autodoc names its output after -f (strangle.dot here), so rename
+# postgresql_autodoc names its output after -f (strangsible.dot here), so rename
 # it to the name used for the rendered diagram.
-postgresql_autodoc -h 127.0.0.1 -U postgres -d strangle -t dot -f strangle
-mv -f strangle.dot strangle-dbschema.dot
+postgresql_autodoc -h 127.0.0.1 -U postgres -d strangsible -t dot -f strangsible
+mv -f strangsible.dot strangsible-dbschema.dot
 
 # Add layout constraints to the generated DOT:
 # - keep River's internal tables in a "river" cluster
@@ -100,7 +100,7 @@ awk '
             river_standalone[idx], river_standalone[idx + cols]
       }
   }
-' strangle-dbschema.dot strangle-dbschema.dot > strangle-dbschema.dot.tmp
-mv -f strangle-dbschema.dot.tmp strangle-dbschema.dot
+' strangsible-dbschema.dot strangsible-dbschema.dot > strangsible-dbschema.dot.tmp
+mv -f strangsible-dbschema.dot.tmp strangsible-dbschema.dot
 
-dot -Tsvg strangle-dbschema.dot -o strangle-dbschema.svg
+dot -Tsvg strangsible-dbschema.dot -o strangsible-dbschema.svg

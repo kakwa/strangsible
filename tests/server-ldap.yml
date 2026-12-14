@@ -2,7 +2,7 @@
 # pre-enabled. This is the auth-enabled variant of tests/server.yml. Start the
 # server from the repository root with:
 #
-#   ./bin/strangle-server serve -s tests/server-ldap.yml -p tests/project.yml
+#   ./bin/strangsible-server serve -s tests/server-ldap.yml -p tests/project.yml
 #
 # Prerequisites: bring up the docker-compose stack (includes the OpenLDAP
 # directory) and load the test dataset:
@@ -15,20 +15,20 @@
 # docker-compose/ldap/ldif/50-bootstrap.ldif (seeded on first start).
 #
 # Example (from the seeded directory):
-#   username: strangle
-#   password: strangle
+#   username: strangsible
+#   password: strangsible
 #
 # See docker-compose/README.md and tests/README.md.
 
 # HTTP listen address. Defaults to :8080. (The docker-compose stack's
-# Keycloak listens on 10443, so 8080 is free for the strangle server.)
+# Keycloak listens on 10443, so 8080 is free for the strangsible server.)
 listen_addr: ":8080"
 
 # Log level: debug, info, warn or error. Defaults to info.
 log_level: debug
 
 # River's own logs (client and migrator) have a separate level so they can be
-# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+# kept quiet without hiding strangsible's logs. Defaults to warn (warning).
 river_logs:
   level: warn
 
@@ -37,26 +37,26 @@ river_logs:
 database_logs:
   level: warn
 
-# Fallback for jobs that do not define their own schedule in strangle.yml
+# Fallback for jobs that do not define their own schedule in .strangsible.yml
 # (robfig/cron v3 format). Every minute, so the test runs are easy to watch.
 schedule: "@every 1m"
 
 # Database. The test stack uses the compose stack's PostgreSQL by default
-# (make start-deps); the stack creates the "strangle" database on first
+# (make start-deps); the stack creates the "strangsible" database on first
 # start. For a local SQLite file instead, comment the line below and
 # uncomment the path after it: the file is created by the loader tool
 # (go run ./tests/stackload) and lives in this directory, and the path
 # resolves against the directory the server was started from, so start
 # the server from the repository root:
 database:
-  dsn: postgres://postgres@127.0.0.1:5432/strangle
-  # dsn: tests/strangle-test.db
+  dsn: postgres://postgres@127.0.0.1:5432/strangsible
+  # dsn: tests/strangsible-test.db
 
 # How many worker child processes to spawn per project for running
 # playbooks. Defaults to 1.
 workers: 2
 
-# Base directory for strangle's runtime files. Relative paths resolve
+# Base directory for strangsible's runtime files. Relative paths resolve
 # against this file's directory, so this is tests/workdir, the same
 # directory the default configuration uses.
 workdir: workdir/
@@ -69,7 +69,7 @@ encryption:
 
 # LDAP login, pre-configured for the docker-compose OpenLDAP directory.
 # Directory (from docker-compose): dc=example,dc=com, admin cn=admin,dc=example,dc=com / admin.
-# Bootstrap user: uid=strangle / strangle (ou=people,dc=example,dc=com).
+# Bootstrap user: uid=strangsible / strangsible (ou=people,dc=example,dc=com).
 auth:
   ldap:
     enabled: true
@@ -81,7 +81,7 @@ auth:
     # Optional: resolve group membership for role mapping.
     # group_base_dn: ou=groups,dc=example,dc=com
     # group_user_attr: member
-  # Map LDAP group names to Strangle roles (claim/group mapping). Adjust to
+  # Map LDAP group names to Strangsible roles (claim/group mapping). Adjust to
   # match your directory's group DNs/names.
   roles:
     default: viewer

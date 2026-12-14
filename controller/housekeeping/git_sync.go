@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/controller/project_manager"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 

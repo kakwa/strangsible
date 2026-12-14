@@ -9,7 +9,7 @@ describe('Auth', () => {
     cy.intercept('GET', '/api/v1/me').as('me')
     cy.visit('/')
     cy.wait('@me')
-    cy.contains('h3', 'strangle')
+    cy.contains('h3', 'strangsible')
     cy.contains('label', 'Username')
     cy.contains('label', 'Password')
     cy.contains('button', 'Sign in')

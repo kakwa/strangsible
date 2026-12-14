@@ -9,31 +9,31 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/openbao/openbao/api/v2"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/utils/vault"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/utils/vault"
 )
 
 // VaultClient builds a live vault.Client from the test environment for the
 // integration tests. It targets the dev Vault of the deps stack (docker-compose/
-// docker-compose.yml), which pre-creates the "strangle" AppRole with access
+// docker-compose.yml), which pre-creates the "strangsible" AppRole with access
 // to the KV v2 mount at "secret" under projects/*, and skips the test when
 // the environment is not configured.
 //
 // All three variables must be set:
 //
-//	STRANGLE_TEST_VAULT_ADDR      e.g. http://127.0.0.1:8200
-//	STRANGLE_TEST_VAULT_ROLE_ID   the AppRole role ID
-//	STRANGLE_TEST_VAULT_SECRET_ID the AppRole secret ID
+//	STRANGSIBLE_TEST_VAULT_ADDR      e.g. http://127.0.0.1:8200
+//	STRANGSIBLE_TEST_VAULT_ROLE_ID   the AppRole role ID
+//	STRANGSIBLE_TEST_VAULT_SECRET_ID the AppRole secret ID
 //
 // make start-deps prints both IDs; in CI they are derived from the root
 // token of the dev Vault before the test step runs.
 func VaultClient(t ginkgo.GinkgoTInterface) *vault.Client {
 	t.Helper()
-	addr := os.Getenv("STRANGLE_TEST_VAULT_ADDR")
-	roleID := os.Getenv("STRANGLE_TEST_VAULT_ROLE_ID")
-	secretID := os.Getenv("STRANGLE_TEST_VAULT_SECRET_ID")
+	addr := os.Getenv("STRANGSIBLE_TEST_VAULT_ADDR")
+	roleID := os.Getenv("STRANGSIBLE_TEST_VAULT_ROLE_ID")
+	secretID := os.Getenv("STRANGSIBLE_TEST_VAULT_SECRET_ID")
 	if addr == "" || roleID == "" || secretID == "" {
-		t.Skip("STRANGLE_TEST_VAULT_ADDR, STRANGLE_TEST_VAULT_ROLE_ID and STRANGLE_TEST_VAULT_SECRET_ID must be set for the live Vault tests")
+		t.Skip("STRANGSIBLE_TEST_VAULT_ADDR, STRANGSIBLE_TEST_VAULT_ROLE_ID and STRANGSIBLE_TEST_VAULT_SECRET_ID must be set for the live Vault tests")
 	}
 	vc, err := vault.New(cfg.VaultConfig{
 		Addr:      addr,
@@ -51,15 +51,15 @@ func VaultClient(t ginkgo.GinkgoTInterface) *vault.Client {
 // SeedKV writes one KV v2 secret at path, relative to the "secret" mount, so
 // the read-only vault client tests have something to read. The client itself
 // never writes, so this seeds directly over the wire with the same AppRole
-// credentials. Gated on the same STRANGLE_TEST_VAULT_* variables as
+// credentials. Gated on the same STRANGSIBLE_TEST_VAULT_* variables as
 // VaultClient; skip the test if they are not set.
 func SeedKV(t ginkgo.GinkgoTInterface, path string, values map[string]string) {
 	t.Helper()
-	addr := os.Getenv("STRANGLE_TEST_VAULT_ADDR")
-	roleID := os.Getenv("STRANGLE_TEST_VAULT_ROLE_ID")
-	secretID := os.Getenv("STRANGLE_TEST_VAULT_SECRET_ID")
+	addr := os.Getenv("STRANGSIBLE_TEST_VAULT_ADDR")
+	roleID := os.Getenv("STRANGSIBLE_TEST_VAULT_ROLE_ID")
+	secretID := os.Getenv("STRANGSIBLE_TEST_VAULT_SECRET_ID")
 	if addr == "" || roleID == "" || secretID == "" {
-		t.Skip("STRANGLE_TEST_VAULT_ADDR, STRANGLE_TEST_VAULT_ROLE_ID and STRANGLE_TEST_VAULT_SECRET_ID must be set for the live Vault tests")
+		t.Skip("STRANGSIBLE_TEST_VAULT_ADDR, STRANGSIBLE_TEST_VAULT_ROLE_ID and STRANGSIBLE_TEST_VAULT_SECRET_ID must be set for the live Vault tests")
 	}
 	ac, err := api.NewClient(&api.Config{
 		Address:            strings.TrimRight(addr, "/"),

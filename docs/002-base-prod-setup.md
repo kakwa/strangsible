@@ -44,18 +44,18 @@ EOF
 apt update
 ```
 
-## 2. Install the Strangle package
+## 2. Install the Strangsible package
 
 Install the server, its systemd unit and the default configuration under
-`/etc/strangle/`. The service is installed but not enabled automatically.
+`/etc/strangsible/`. The service is installed but not enabled automatically.
 
 ```sh
-apt install strangle-server
+apt install strangsible-server
 ```
 
 ## 3. Install and create the PostgreSQL database
 
-Strangle stores runs, users, tokens, secrets and the job queue in PostgreSQL.
+Strangsible stores runs, users, tokens, secrets and the job queue in PostgreSQL.
 Install the server, then create a dedicated role and database.
 
 ```sh
@@ -70,16 +70,16 @@ su - postgres
 
 ```sql
 -- replace AAAAAAAAAAAAAAAAAA with an actual password
-CREATE ROLE strangle LOGIN PASSWORD 'AAAAAAAAAAAAAAAAAA';
-CREATE DATABASE strangle OWNER strangle;
+CREATE ROLE strangsible LOGIN PASSWORD 'AAAAAAAAAAAAAAAAAA';
+CREATE DATABASE strangsible OWNER strangsible;
 ```
 
 ## 4. Create the server configuration
 
-Write `/etc/strangle/server.yml`: listen address, logs, scheduler, database DSN,
+Write `/etc/strangsible/server.yml`: listen address, logs, scheduler, database DSN,
 encryption key, workers, local authentication and sandboxing.
 
-Generate the encryption key first. Strangle uses it to encrypt secrets and SSH
+Generate the encryption key first. Strangsible uses it to encrypt secrets and SSH
 private keys at rest and refuses to start without it:
 
 ```sh
@@ -104,13 +104,13 @@ database_logs:
 schedule: '@every 15m'
 
 database:
-  dsn: postgres://strangle:BBBBBBBBBBBB@127.0.0.1:5432/strangle
+  dsn: postgres://strangsible:BBBBBBBBBBBB@127.0.0.1:5432/strangsible
 
 encryption:
   key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 workers: 2
-workdir: /var/lib/strangle/
+workdir: /var/lib/strangsible/
 
 auth:
   local:
@@ -122,25 +122,25 @@ sandbox:
 
 ## 5. Create the project list
 
-Write `/etc/strangle/project.yml` with the author's project list. Each entry
+Write `/etc/strangsible/project.yml` with the author's project list. Each entry
 registers an Ansible project, clones its git repository into `path`, pulls it
 every minute and authenticates with the named SSH key. All four checkouts live
-under `/var/lib/strangle/`.
+under `/var/lib/strangsible/`.
 
 The `ssh_keys` entries are **deploy keys for GitHub sync only**: GitHub
 authenticates with a static public key and does not accept SSH user
 certificates, so the repository clones keep a long-lived key. The connections
 from the playbooks to the managed hosts use short-lived SSH certificates
 instead (section 8); those are declared here in `project.yml` and referenced
-by label from each project's `strangle.yml`.
+by label from each project's `.strangsible.yml`.
 
-Each cloned repository must contain its own `strangle.yml` declaring the
+Each cloned repository must contain its own `.strangsible.yml` declaring the
 playbooks to run; see [Set up an Ansible project](./102-howto-project-setup.md).
 
 ```yaml
 projects:
   - name: homelab
-    path: /var/lib/strangle/homelab
+    path: /var/lib/strangsible/homelab
     git:
       url: git@github.com:kakwa/home.tf.git
       branch: main
@@ -152,12 +152,12 @@ projects:
           public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
     ssh_keys:
       - name: homelab
-        private_key_file: /etc/strangle/ssh/homelab.key
+        private_key_file: /etc/strangsible/ssh/homelab.key
   - name: backup
-    path: /var/lib/strangle/backup
+    path: /var/lib/strangsible/backup
     ssh_keys:
       - name: backup
-        private_key_file: /etc/strangle/ssh/backup.key
+        private_key_file: /etc/strangsible/ssh/backup.key
     git:
       url: git@github.com:kakwa/ansible-borg.git
       branch: main
@@ -168,10 +168,10 @@ projects:
         - host: github.com
           public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
   - name: netbsd
-    path: /var/lib/strangle/netbsd
+    path: /var/lib/strangsible/netbsd
     ssh_keys:
       - name: netbsd
-        private_key_file: /etc/strangle/ssh/netbsd.key
+        private_key_file: /etc/strangsible/ssh/netbsd.key
     git:
       url: git@github.com:kakwa/ansible-netbsd.git
       branch: main
@@ -182,10 +182,10 @@ projects:
         - host: github.com
           public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
   - name: mediacenter
-    path: /var/lib/strangle/mediacenter
+    path: /var/lib/strangsible/mediacenter
     ssh_keys:
       - name: mediacenter
-        private_key_file: /etc/strangle/ssh/mediacenter.key
+        private_key_file: /etc/strangsible/ssh/mediacenter.key
     git:
       url: git@github.com:kakwa/ansible-mediacenter.git
       branch: main
@@ -199,15 +199,15 @@ projects:
 
 ## 6. Create the SSH deploy keys
 
-Generate one deploy key per project. Strangle uses these keys to clone and
+Generate one deploy key per project. Strangsible uses these keys to clone and
 update the repositories, so leave them without a passphrase.
 
 ```sh
-mkdir -p /etc/strangle/ssh/
-ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/backup.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/netbsd.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/homelab.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/mediacenter.key
+mkdir -p /etc/strangsible/ssh/
+ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/backup.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/netbsd.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/homelab.key
+ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/mediacenter.key
 ```
 
 ## 7. Register the deploy keys on GitHub
@@ -215,32 +215,32 @@ ssh-keygen -t ed25519 -N '' -f /etc/strangle/ssh/mediacenter.key
 In each of the example repositories, open **Settings → Deploy keys → Add deploy
 key**, paste the matching public key and leave write access disabled.
 
-| Repository                                                                        | Show the public key                         |
-| --------------------------------------------------------------------------------- | ------------------------------------------- |
-| [ansible-borg](https://github.com/kakwa/ansible-borg/settings/keys)               | `cat /etc/strangle/ssh/backup.key.pub`      |
-| [ansible-netbsd](https://github.com/kakwa/ansible-netbsd/settings/keys)           | `cat /etc/strangle/ssh/netbsd.key.pub`      |
-| [home.tf](https://github.com/kakwa/home.tf/settings/keys)                         | `cat /etc/strangle/ssh/homelab.key.pub`     |
-| [ansible-mediacenter](https://github.com/kakwa/ansible-mediacenter/settings/keys) | `cat /etc/strangle/ssh/mediacenter.key.pub` |
+| Repository                                                                        | Show the public key                            |
+| --------------------------------------------------------------------------------- | ---------------------------------------------- |
+| [ansible-borg](https://github.com/kakwa/ansible-borg/settings/keys)               | `cat /etc/strangsible/ssh/backup.key.pub`      |
+| [ansible-netbsd](https://github.com/kakwa/ansible-netbsd/settings/keys)           | `cat /etc/strangsible/ssh/netbsd.key.pub`      |
+| [home.tf](https://github.com/kakwa/home.tf/settings/keys)                         | `cat /etc/strangsible/ssh/homelab.key.pub`     |
+| [ansible-mediacenter](https://github.com/kakwa/ansible-mediacenter/settings/keys) | `cat /etc/strangsible/ssh/mediacenter.key.pub` |
 
 ## 8. Set up short-lived SSH certificates
 
 The example uses short-lived SSH user certificates, signed locally by a CA,
 instead of authorizing a long-lived key on each host for the playbook
-connections. Generate the CA and the subject key on the Strangle host:
+connections. Generate the CA and the subject key on the Strangsible host:
 
 ```sh
-ssh-keygen -t ed25519 -N '' -C strangle-user-ca -f /etc/strangle/ssh/user_ca
-ssh-keygen -t ed25519 -N '' -C strangle-ansible -f /etc/strangle/ssh/ansible.key
+ssh-keygen -t ed25519 -N '' -C strangsible-user-ca -f /etc/strangsible/ssh/user_ca
+ssh-keygen -t ed25519 -N '' -C strangsible-ansible -f /etc/strangsible/ssh/ansible.key
 ```
 
-The CA private key never leaves the Strangle host: Strangle signs a
+The CA private key never leaves the Strangsible host: Strangsible signs a
 certificate for the subject key on first dial and reissues it before expiry,
 so no long-lived key is stored on the targets.
 
 ### Issue the certificates from each project
 
 The mechanism declarations are admin-controlled and go in each project's
-`project.yml`; the `strangle.yml` files from the Ansible repositories only
+`project.yml`; the `.strangsible.yml` files from the Ansible repositories only
 reference them by label (see
 [Set up SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md)).
 Add the subject key and the certificate mechanism to each project entry:
@@ -249,32 +249,32 @@ Add the subject key and the certificate mechanism to each project entry:
 # project.yml, one project entry
 projects:
   - name: homelab
-    path: /var/lib/strangle/homelab
+    path: /var/lib/strangsible/homelab
     # ... git: block as above ...
     ssh_keys:
       - name: homelab # GitHub sync key (above)
-        private_key_file: /etc/strangle/ssh/homelab.key
+        private_key_file: /etc/strangsible/ssh/homelab.key
       - name: ansible # certificate subject key
-        private_key_file: /etc/strangle/ssh/ansible.key
+        private_key_file: /etc/strangsible/ssh/ansible.key
     ssh_certificates:
       - name: lab
         backend: internal # sign locally with the CA key, no Vault needed
         ttl: 10m # default; between 1m and 24h
         principals:
           - kakwa # login account on the targets
-        key_id_prefix: strangle
+        key_id_prefix: strangsible
         internal:
-          ca_key_file: /etc/strangle/ssh/user_ca
+          ca_key_file: /etc/strangsible/ssh/user_ca
 ```
 
-and reference the labels once at the project level in `strangle.yml`, so every
+and reference the labels once at the project level in `.strangsible.yml`, so every
 playbook inherits them:
 
 ```yaml
-# strangle.yml, at the root of each project repository
+# .strangsible.yml, at the root of each project repository
 options:
   ssh:
-    # Subject key: Strangle sends a short-lived certificate signed with the
+    # Subject key: Strangsible sends a short-lived certificate signed with the
     # CA above instead of the raw key.
     private_key: ansible
     certificate: lab
@@ -287,11 +287,11 @@ Notes:
 - Use either a static key (`private_key`/`use_agent`/`password`) or a
   `certificate` label, not both; with `certificate` set, the `private_key`
   above is the subject key the certificate is issued for.
-- File paths in `strangle.yml` are rejected outright, so a compromised
-  repository cannot point Strangle at server-side files; unknown labels fail
+- File paths in `.strangsible.yml` are rejected outright, so a compromised
+  repository cannot point Strangsible at server-side files; unknown labels fail
   the config load.
 - `options.ssh` is frozen at worker start, so changing it requires a restart of
-  `strangle-server`.
+  `strangsible-server`.
 
 ### Deploy the user CA on a Debian target
 
@@ -305,10 +305,10 @@ TARGET=ansible-master.int.kakwalab.ovh
 SSH_USER=kakwa
 SUDO=sudo # empty when logging in as root
 
-cat /etc/strangle/ssh/user_ca.pub | ssh "$SSH_USER@$TARGET" "
+cat /etc/strangsible/ssh/user_ca.pub | ssh "$SSH_USER@$TARGET" "
   set -eu
   $SUDO mkdir -p /etc/ssh/sshd_config.d
-  $SUDO tee /etc/ssh/sshd_config.d/99-strangle.conf > /dev/null <<'EOF'
+  $SUDO tee /etc/ssh/sshd_config.d/99-strangsible.conf > /dev/null <<'EOF'
 TrustedUserCAKeys /etc/ssh-ca/user_ca.pub
 EOF
   $SUDO mkdir -p /etc/ssh-ca
@@ -337,12 +337,12 @@ ssh kakwa@sun.kakwalab.ovh '
 '
 
 # Copy the static SSH key for the ansible connection
-ssh-copy-id -i /etc/strangle/ssh/ansible.key.pub kakwa@sun.kakwalab.ovh
+ssh-copy-id -i /etc/strangsible/ssh/ansible.key.pub kakwa@sun.kakwalab.ovh
 ```
 
 The project's `project.yml` declares the static `netbsd` key as an `ssh_keys`
 entry (see the example above) but no `ssh_certificates` entry, and its
-`strangle.yml` uses the `kakwa` account, enables privilege escalation for the
+`.strangsible.yml` uses the `kakwa` account, enables privilege escalation for the
 playbook and authenticates with the static key by label:
 
 ```yaml
@@ -368,25 +368,25 @@ for static key configuration.
 
 ## 9. Set file permissions
 
-Make the private keys and configuration readable by the `strangle` service
+Make the private keys and configuration readable by the `strangsible` service
 group, while keeping them writable only by root.
 
 ```sh
-chown root:strangle /etc/strangle/ssh/*
-chmod 640 /etc/strangle/ssh/*
+chown root:strangsible /etc/strangsible/ssh/*
+chmod 640 /etc/strangsible/ssh/*
 
-chown root:strangle /etc/strangle/server.yml /etc/strangle/project.yml
-chmod 640 /etc/strangle/server.yml /etc/strangle/project.yml
+chown root:strangsible /etc/strangsible/server.yml /etc/strangsible/project.yml
+chmod 640 /etc/strangsible/server.yml /etc/strangsible/project.yml
 ```
 
 ## 10. Create an admin user
 
 Create the author's local administrator account (`kakwa`) used to log in to the
 web UI and API. The command prompts for the password; set
-`STRANGLE_USER_ADD_PASSWORD` to avoid the prompt in scripts.
+`STRANGSIBLE_USER_ADD_PASSWORD` to avoid the prompt in scripts.
 
 ```sh
-strangle-server user add kakwa --role admin -s /etc/strangle/server.yml
+strangsible-server user add kakwa --role admin -s /etc/strangsible/server.yml
 ```
 
 ## 11. Start the service
@@ -395,9 +395,9 @@ Enable the service at boot and start it now. The database schema is
 created/migrated automatically at startup.
 
 ```sh
-systemctl enable --now strangle-server
-systemctl status strangle-server
-journalctl -u strangle-server -f
+systemctl enable --now strangsible-server
+systemctl status strangsible-server
+journalctl -u strangsible-server -f
 ```
 
 The UI and API should then be available at `http://<host>:8080/`.

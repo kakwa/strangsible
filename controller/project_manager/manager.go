@@ -1,7 +1,7 @@
-// Package project_manager manages strangle's projects and their projects. Git-backed projects
+// Package project_manager manages strangsible's projects and their projects. Git-backed projects
 // are kept cloned into their configured path and pinned to a tracked ref
 // (branch, tag or commit); a sync moves the checkout and reloads the
-// project's strangle.yml, so per-branch content (templated paths such as
+// project's .strangsible.yml, so per-branch content (templated paths such as
 // `inventory: inventories/{{ .Branch }}.ini`) takes effect immediately.
 package project_manager
 
@@ -12,9 +12,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/project_manager/git"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller/project_manager/git"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 
@@ -122,7 +122,7 @@ func (m *Manager) GitStatus(name string) (GitStatus, bool) {
 
 // InitialSync syncs every git-backed project to its tracked ref. A failure on
 // one project does not stop the others; the first error is returned so the
-// caller can report it. Projects whose strangle.yml fails to load keep their
+// caller can report it. Projects whose .strangsible.yml fails to load keep their
 // previous (possibly empty) playbook list.
 func (m *Manager) InitialSync(ctx context.Context) error {
 	var firstErr error
@@ -152,7 +152,7 @@ func (m *Manager) gitNames() []string {
 
 // Sync moves the project's checkout to its tracked ref (or to branch when
 // given, which becomes the new tracked ref) and reloads the project's
-// strangle.yml, substituting the template variables (the current ref as
+// .strangsible.yml, substituting the template variables (the current ref as
 // {{ .Branch }} plus the project's vars). It returns the new HEAD revision
 // and whether the revision changed.
 func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, error) {
@@ -176,20 +176,20 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 		return "", false, err
 	}
 
-	// Reload the project's strangle.yml from the fresh checkout. A broken
+	// Reload the project's .strangsible.yml from the fresh checkout. A broken
 	// file does not roll the checkout back: the old playbook list is kept
 	// and the error is reported, so a bad push is visible but cannot freeze
 	// the project on an empty playbook list.
 	t, err := m.loadTargetLocked(name, m.refs[name])
 	if err != nil {
-		m.logger.Errorw("reload strangle.yml after sync failed", "project", name, "error", err)
+		m.logger.Errorw("reload .strangsible.yml after sync failed", "project", name, "error", err)
 		return rev, changed, err
 	}
 	m.projects[name] = t
 	return rev, changed, nil
 }
 
-// Reload re-reads the strangle.yml of every git-backed project from its
+// Reload re-reads the .strangsible.yml of every git-backed project from its
 // checkout without touching git. Worker processes, which share the master's
 // checkouts, use it to resolve the playbooks their SSH managers are built
 // from. A project whose file fails to load keeps its previous (possibly
@@ -201,7 +201,7 @@ func (m *Manager) Reload() error {
 	for _, name := range m.gitNames() {
 		t, err := m.loadTargetLocked(name, m.refs[name])
 		if err != nil {
-			m.logger.Errorw("reload strangle.yml failed", "project", name, "error", err)
+			m.logger.Errorw("reload .strangsible.yml failed", "project", name, "error", err)
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -212,7 +212,7 @@ func (m *Manager) Reload() error {
 	return firstErr
 }
 
-// loadTargetLocked reads the project's strangle.yml from its checkout
+// loadTargetLocked reads the project's .strangsible.yml from its checkout
 // directory, applying templating ({{ .Branch }} plus the project's vars).
 // The caller must hold m.mu.
 func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) {

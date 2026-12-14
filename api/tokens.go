@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"github.com/labstack/echo/v5"
 )
 

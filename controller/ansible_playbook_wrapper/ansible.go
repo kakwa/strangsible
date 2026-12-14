@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 
@@ -86,7 +86,7 @@ func NewAnsible(projects []cfg.ProjectConfig, exec Executor, st store.Store, log
 }
 
 // UpdateProjects updates the configured projects, e.g. after a git sync has
-// reloaded a project's strangle.yml.
+// reloaded a project's .strangsible.yml.
 func (a *Ansible) UpdateProjects(projects []cfg.ProjectConfig) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -204,7 +204,7 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cf
 		}
 		// The worker's bridge carries no scope information, so tell it which
 		// SSH manager should serve this job. Every playbook runs through the
-		// strangle_ssh connection, so every job has a scope.
+		// strangsible_ssh connection, so every job has a scope.
 		sshScope := pb.SSHKey()
 		a.logger.Infow("running playbook",
 			"project", t.Name,
@@ -366,7 +366,7 @@ func runFailure(result Result, runErr error) error {
 // inventoryFailure adds a missing-inventory diagnosis to a run failure. An
 // Ansible inventory passed to -i may be a path (file, directory or executable
 // script) or an inline comma-separated host list; only a path that does not
-// exist is a strangle-side error. Ansible silently falls back to implicit
+// exist is a strangsible-side error. Ansible silently falls back to implicit
 // localhost in that case, which makes a misconfigured run look successful.
 func inventoryFailure(pb cfg.PlaybookConfig, result Result, failure error) error {
 	inv := strings.TrimSpace(pb.Inventory)

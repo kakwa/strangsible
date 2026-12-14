@@ -13,7 +13,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"go.uber.org/zap"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -24,19 +24,19 @@ func TestProjectManager(t *testing.T) {
 }
 
 var testSig = &object.Signature{
-	Name:  "strangle-test",
-	Email: "strangle-test@example.com",
+	Name:  "strangsible-test",
+	Email: "strangsible-test@example.com",
 	When:  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 }
 
 const (
-	mainStrangle = `
+	mainStrangsible = `
 playbooks:
   - name: site
     playbook: site.yml
     inventory: inventory.ini
 `
-	featureStrangle = `
+	featureStrangsible = `
 playbooks:
   - name: feature
     playbook: feature.yml
@@ -57,9 +57,9 @@ func writeFixtureFile(t GinkgoTInterface, dir, name, content string) {
 
 // newOrigin builds a local origin repository with go-git:
 //
-//	main:    strangle.yml (playbook "site")
-//	feature: strangle.yml (playbook "feature", templated inventory)
-//	broken:  a strangle.yml without playbooks
+//	main:    .strangsible.yml (playbook "site")
+//	feature: .strangsible.yml (playbook "feature", templated inventory)
+//	broken:  a .strangsible.yml without playbooks
 //
 // and returns the repository path and the branch heads. HEAD is left on
 // main.
@@ -92,10 +92,10 @@ func newOrigin(t GinkgoTInterface) (string, map[string]string) {
 	}
 
 	mainHead := commit("main", map[string]string{
-		"strangle.yml":  mainStrangle,
-		"site.yml":      "placeholder\n",
-		"inventory.ini": "placeholder\n",
-		"feature.yml":   "placeholder\n",
+		".strangsible.yml": mainStrangsible,
+		"site.yml":         "placeholder\n",
+		"inventory.ini":    "placeholder\n",
+		"feature.yml":      "placeholder\n",
 	})
 	if err := repo.Storer.SetReference(
 		plumbing.NewHashReference(plumbing.NewBranchReferenceName("feature"), plumbing.NewHash(mainHead))); err != nil {
@@ -105,7 +105,7 @@ func newOrigin(t GinkgoTInterface) (string, map[string]string) {
 		plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("feature"))); err != nil {
 		t.Fatalf("switch HEAD to feature: %v", err)
 	}
-	featureHead := commit("feature", map[string]string{"strangle.yml": featureStrangle})
+	featureHead := commit("feature", map[string]string{".strangsible.yml": featureStrangsible})
 	if err := repo.Storer.SetReference(
 		plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("main"))); err != nil {
 		t.Fatalf("switch HEAD back to main: %v", err)
@@ -233,12 +233,12 @@ var _ = Describe("Sync", func() {
 		Expect(st.Rev).To(Equal(revs["feature"]))
 	})
 
-	It("keeps the old playbooks when the strangle.yml reload fails after a sync", func() {
+	It("keeps the old playbooks when the .strangsible.yml reload fails after a sync", func() {
 		m, origin, _ := newFixture(GinkgoT())
 		err := m.InitialSync(context.Background())
 		Expect(err).ToNot(HaveOccurred())
 
-		// Add a "broken" branch upstream: a strangle.yml without playbooks.
+		// Add a "broken" branch upstream: a .strangsible.yml without playbooks.
 		orepo, err := gogit.PlainOpen(origin)
 		Expect(err).ToNot(HaveOccurred())
 		mainRef, err := orepo.Reference(plumbing.ReferenceName("refs/heads/main"), true)
@@ -249,8 +249,8 @@ var _ = Describe("Sync", func() {
 			plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("broken")))).To(Succeed())
 		wt, err := orepo.Worktree()
 		Expect(err).ToNot(HaveOccurred())
-		writeFixtureFile(GinkgoT(), origin, "strangle.yml", "working_dir: x\n")
-		_, err = wt.Add("strangle.yml")
+		writeFixtureFile(GinkgoT(), origin, ".strangsible.yml", "working_dir: x\n")
+		_, err = wt.Add(".strangsible.yml")
 		Expect(err).ToNot(HaveOccurred())
 		_, err = wt.Commit("broken", &gogit.CommitOptions{Author: testSig})
 		Expect(err).ToNot(HaveOccurred())
@@ -277,13 +277,13 @@ var _ = Describe("Sync", func() {
 })
 
 var _ = Describe("Reload", func() {
-	It("re-reads the strangle.yml from the checkout", func() {
+	It("re-reads the .strangsible.yml from the checkout", func() {
 		m, _, _ := newFixture(GinkgoT())
 		err := m.InitialSync(context.Background())
 		Expect(err).ToNot(HaveOccurred())
 
 		// Simulate the master having updated the checkout: the worker re-reads
-		// the strangle.yml without touching git.
+		// the .strangsible.yml without touching git.
 		alt := `
 playbooks:
   - name: site
@@ -294,7 +294,7 @@ playbooks:
     inventory: inventory.ini
 `
 		tgt, _ := m.Project("one")
-		Expect(os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte(alt), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(tgt.Path, ".strangsible.yml"), []byte(alt), 0o644)).To(Succeed())
 		err = m.Reload()
 		Expect(err).ToNot(HaveOccurred())
 		tgt, _ = m.Project("one")
@@ -302,13 +302,13 @@ playbooks:
 		Expect(tgt.Playbooks[1].Name).To(Equal("extra"))
 	})
 
-	It("keeps the old playbooks when the strangle.yml fails to load", func() {
+	It("keeps the old playbooks when the .strangsible.yml fails to load", func() {
 		m, _, _ := newFixture(GinkgoT())
 		err := m.InitialSync(context.Background())
 		Expect(err).ToNot(HaveOccurred())
 
 		tgt, _ := m.Project("one")
-		Expect(os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte("working_dir: x\n"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(tgt.Path, ".strangsible.yml"), []byte("working_dir: x\n"), 0o644)).To(Succeed())
 		err = m.Reload()
 		Expect(err).To(HaveOccurred())
 		tgt, _ = m.Project("one")

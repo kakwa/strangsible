@@ -8,13 +8,13 @@ slug: /
 
 This documentation follows the [Diátaxis](https://diataxis.fr/) framework:
 practical guides to get started and solve specific goals, exhaustive reference
-information, and an understanding of how Strangle works under the hood.
+information, and an understanding of how Strangsible works under the hood.
 
-## Strangle Setup
+## Strangsible Setup
 
-- [Demo setup](./000-demo-setup.md) — the smallest possible Strangle: one
+- [Demo setup](./000-demo-setup.md) — the smallest possible Strangsible: one
   server, one project and a playbook that pushes a file into `/tmp/`.
-- [Set up Base Strangle Server](./101-howto-server-setup.md) — the real
+- [Set up Base Strangsible Server](./101-howto-server-setup.md) — the real
   `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
 - [Set up an Ansible project](./102-howto-project-setup.md) — register a
   project and declare its playbooks.
@@ -45,14 +45,14 @@ information, and an understanding of how Strangle works under the hood.
 
 ## Reference
 
-- [Command line](./201-reference-cli.md) — `strangle-server` help, serve and
+- [Command line](./201-reference-cli.md) — `strangsible-server` help, serve and
   local user management.
 - [server.yml](./202-reference-server-yml.md) — every server
   configuration key: settings, database, encryption, auth, roles, sandbox,
   retention, vault.
 - [project.yml](./203-reference-project-yml.md) — project list,
   paths, template vars, git sync, retention, SSH keys.
-- [strangle.yml](./204-reference-strangle-yml.md) — playbooks,
+- [.strangsible.yml](./204-reference-strangsible-yml.md) — playbooks,
   schedules, run options, templating.
 - [SSH](./205-reference-ssh.md) — transport options and
   host-key policies.
@@ -82,4 +82,4 @@ external integrations. Its interactive reference is rendered with Stoplight
 Elements from the OpenAPI document generated with `make swag` — see the
 [HTTP API reference](./207-reference-api.md).
 
-Strangle is GPL-3.0-or-later; see [LICENSE](https://github.com/kakwa/strangle/blob/main/LICENSE).
+Strangsible is GPL-3.0-or-later; see [LICENSE](https://github.com/kakwa/strangsible/blob/main/LICENSE).

@@ -10,13 +10,13 @@ import (
 	"encoding/pem"
 	"net/http"
 
-	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	store "github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
-	"github.com/kakwa/strangle/utils/cipher"
+	"github.com/kakwa/strangsible/api"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
+	"github.com/kakwa/strangsible/utils/cipher"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -80,7 +80,7 @@ var _ = Describe("Secrets Encrypted At Rest", func() {
 		// The raw row is encrypted: prefixed and free of the plaintext.
 		var raw string
 		Expect(db.QueryRow("SELECT value FROM secrets WHERE name = $1", "db_password").Scan(&raw)).To(Succeed())
-		Expect(raw).To(HavePrefix("strangle:"))
+		Expect(raw).To(HavePrefix("strangsible:"))
 		Expect(raw).ToNot(ContainSubstring(value))
 	})
 })
@@ -114,13 +114,13 @@ var _ = Describe("SSH Keys Encrypted At Rest", func() {
 		// The raw row is encrypted: prefixed and free of the PEM marker.
 		var raw string
 		Expect(db.QueryRow("SELECT private_key FROM ssh_keys WHERE name = $1", "deploy").Scan(&raw)).To(Succeed())
-		Expect(raw).To(HavePrefix("strangle:"))
+		Expect(raw).To(HavePrefix("strangsible:"))
 		Expect(raw).ToNot(ContainSubstring("PRIVATE KEY"))
 	})
 })
 
 var _ = Describe("Unencrypted Secret Rows", func() {
-	// strangle never stores sensitive values in clear: a row without the
+	// strangsible never stores sensitive values in clear: a row without the
 	// encrypted prefix (for example one from a database created before
 	// encryption) is rejected on read instead of returned as-is.
 	It("rejects an unprefixed row on read", func() {

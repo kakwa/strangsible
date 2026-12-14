@@ -1,7 +1,7 @@
 # Test and demo configs
 
 This directory holds every example configuration and Ansible playbook used for
-testing or demonstrating strangle. The live defaults the binaries load are in
+testing or demonstrating strangsible. The live defaults the binaries load are in
 [`../config`](../config) (`server.yml` and `project.yml`).
 
 ## The docker-compose test stack
@@ -15,23 +15,23 @@ containers and the shared SSH key are documented in
 - [`server.yml`](server.yml), [`server-oauth.yml`](server-oauth.yml), [`server-ldap.yml`](server-ldap.yml) and [`project.yml`](project.yml) — the dedicated
   server and project configuration for the stack. They use the compose
   stack's **PostgreSQL** by default (`make start-deps` creates the
-  `strangle` database on first start; the SQLite DSN is left commented) and
+  `strangsible` database on first start; the SQLite DSN is left commented) and
   point at the two projects below. Start the server from the repository root:
 
   ```sh
   # auth disabled (open)
-  ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
+  ./bin/strangsible-server serve -s tests/server.yml -p tests/project.yml
 
   # or with Keycloak (OAuth2/OIDC) login pre-enabled
-  ./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
+  ./bin/strangsible-server serve -s tests/server-oauth.yml -p tests/project.yml
 
   # or with LDAP login pre-enabled (docker-compose OpenLDAP)
-  ./bin/strangle-server serve -s tests/server-ldap.yml -p tests/project.yml
+  ./bin/strangsible-server serve -s tests/server-ldap.yml -p tests/project.yml
   ```
 
   [`server-oauth.yml`](server-oauth.yml) is the auth-enabled variant: it logs in
   via the docker-compose Keycloak `oauth` realm. Pre-provisioned users are
-  named after their Strangle role (password = username): `admin`,
+  named after their Strangsible role (password = username): `admin`,
   `secret-manager`, `user`, `machine`, `viewer`. Each user carries a matching
   Keycloak realm role exposed as the `roles` userinfo claim; the role
   mapping is claim-based via `auth.oauth2.groups_claim` + `auth.roles.groups`
@@ -39,14 +39,14 @@ containers and the shared SSH key are documented in
 
   [`server-ldap.yml`](server-ldap.yml) is the LDAP auth-enabled variant: it logs in
   against the docker-compose OpenLDAP directory (`dc=example,dc=com`). The
-  seeded example user is `uid=strangle` / `strangle` (see
+  seeded example user is `uid=strangsible` / `strangsible` (see
   `docker-compose/ldap/ldif/50-bootstrap.ldif`). Group/role mapping is configured
   via `auth.roles.groups` (empty by default in the example).
 
 - [`stack-multi/`](stack-multi) — project with **three hosts** (node-1..3).
   Its `apply` playbook always reports **changed** (it rewrites a marker file
   with the current time) and uses the internal secret `marker_secret` through
-  `{{ strangle_secrets.marker_secret }}`.
+  `{{ strangsible_secrets.marker_secret }}`.
 - [`stack-single/`](stack-single) — project with **one host** (node-4). Its
   `apply` playbook always **fails**, so the run history has a failure to show.
 - [`stackload/`](stackload/main.go) — a small Go tool that prepares the
@@ -62,12 +62,12 @@ containers and the shared SSH key are documented in
 
   ```sh
   # From the repository root, against the compose stack's PostgreSQL
-  # (make start-deps creates the strangle database on first start):
+  # (make start-deps creates the strangsible database on first start):
   go run ./tests/stackload
 
   # Against a SQLite file instead (removes the file first for a fresh
   # database):
-  go run ./tests/stackload -dsn tests/strangle-test.db -reset
+  go run ./tests/stackload -dsn tests/strangsible-test.db -reset
   ```
 
   The steps are idempotent and safe to re-run. `dataset` syncs the projects
@@ -90,20 +90,20 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/projects/stack-single/playbooks/app
 ```
 
 `GET /api/v1/projects/{p}/runs/{id}` shows the per-host task results. A
-successful `stack-multi` run leaves `/tmp/strangle-marker.txt` on nodes 1–3
+successful `stack-multi` run leaves `/tmp/strangsible-marker.txt` on nodes 1–3
 containing `secret=demo-secret-value` (the value of the `marker_secret`
-internal secret, injected as `strangle_secrets.marker_secret`); the value is
+internal secret, injected as `strangsible_secrets.marker_secret`); the value is
 redacted in the persisted run output. `stack-single` ends with a genuine
 `fail` task on node-4 (`failed_hosts: 1`, `unreachable_hosts: 0`).
 
 The test database is disposable. With the default PostgreSQL, stop the
-server, drop and recreate the `strangle` database, and re-run
+server, drop and recreate the `strangsible` database, and re-run
 `go run ./tests/stackload` (`WITH (FORCE)` detaches any connections the
 stopped server left behind):
 
 ```sh
-docker exec strangle-postgres psql -U postgres -c 'DROP DATABASE IF EXISTS strangle WITH (FORCE)'
-docker exec strangle-postgres createdb -O postgres strangle
+docker exec strangsible-postgres psql -U postgres -c 'DROP DATABASE IF EXISTS strangsible WITH (FORCE)'
+docker exec strangsible-postgres createdb -O postgres strangsible
 ```
 
 (Or reset the whole stack, volumes included: `docker compose -f
@@ -117,8 +117,8 @@ though SSH itself works.
 
 ## Other
 
-- [`config/strangle.yml`](config/strangle.yml) — documented reference for a
-  per-project `strangle.yml`.
+- [`config/.strangsible.yml`](config/.strangsible.yml) — documented reference for a
+  per-project `.strangsible.yml`.
 - [`seed/`](seed/README.md) — deterministic generator for a large test dataset
   (orgs, projects, playbooks, hosts and past runs, some failed), with
   instructions for creating the database and running the server against it.
@@ -133,7 +133,7 @@ though SSH itself works.
 ## SQLite note
 
 If you point a test configuration at the SQLite alternative
-(`tests/strangle-test.db`) instead of the compose stack's PostgreSQL, the
+(`tests/strangsible-test.db`) instead of the compose stack's PostgreSQL, the
 file is shared by the master process, the worker children and the queue. Both the
 store (GORM) and the queue (River) open it with the same pragmas — `busy_timeout`,
 `foreign_keys`, `journal_mode(WAL)` and `_txlock=immediate` (see

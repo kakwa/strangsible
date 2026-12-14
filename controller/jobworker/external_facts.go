@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 )
 
 // factsVariable is the name under which a run's external facts are injected

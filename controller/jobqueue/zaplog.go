@@ -10,7 +10,7 @@ import (
 )
 
 // zapSlogHandler adapts a zap core to slog.Handler so the River client's
-// *slog.Logger emits into strangle's zap logger instead of the standard
+// *slog.Logger emits into strangsible's zap logger instead of the standard
 // library logging stack.
 type zapSlogHandler struct {
 	core   zapcore.Core

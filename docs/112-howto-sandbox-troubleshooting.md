@@ -5,18 +5,18 @@ title: 'Troubleshoot sandboxing'
 
 # Troubleshoot sandboxing
 
-Strangle isolates each project in its own space, relying on
+Strangsible isolates each project in its own space, relying on
 [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker.
 
 When a run fails because a file cannot be read, written or executed, you might need to adjust
 the allowlist in `server.yml` with the parameters below.
 
-| Parameter             | Default | Example                 | Description                                                                |
-| --------------------- | ------- | ----------------------- | -------------------------------------------------------------------------- |
-| `sandbox.enabled`     | `true`  | `false`                 | Enable Landlock worker isolation.                                          |
-| `sandbox.read_allow`  | —       | `[/opt/roles]`          | Extra readable paths, including any `/etc` entries beyond the default set. |
-| `sandbox.write_allow` | —       | `[/var/cache/strangle]` | Extra writable paths.                                                      |
-| `sandbox.exec_allow`  | —       | `[/usr/bin/pvesh]`      | Extra executable binaries.                                                 |
+| Parameter             | Default | Example                    | Description                                                                |
+| --------------------- | ------- | -------------------------- | -------------------------------------------------------------------------- |
+| `sandbox.enabled`     | `true`  | `false`                    | Enable Landlock worker isolation.                                          |
+| `sandbox.read_allow`  | —       | `[/opt/roles]`             | Extra readable paths, including any `/etc` entries beyond the default set. |
+| `sandbox.write_allow` | —       | `[/var/cache/strangsible]` | Extra writable paths.                                                      |
+| `sandbox.exec_allow`  | —       | `[/usr/bin/pvesh]`         | Extra executable binaries.                                                 |
 
 ```yaml
 sandbox:
@@ -24,7 +24,7 @@ sandbox:
   read_allow:
     - /opt/roles # extra readable paths (also for /etc entries, e.g. /etc/machine-id)
   write_allow:
-    - /var/cache/strangle # extra writable paths; the checkout stays read-only
+    - /var/cache/strangsible # extra writable paths; the checkout stays read-only
   exec_allow:
     - /usr/bin/pvesh # extra executable binaries
 ```
@@ -60,10 +60,10 @@ the kernel refused, and the syscall record shows the failed `execve`:
 
 ```text
 type=UNKNOWN[1423] msg=audit(1797038015.533:43115): domain=122b36ec3 blockers=fs.execute path="/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" dev="dm-1" ino=11811243
-type=SYSCALL msg=audit(1797038015.533:43115): arch=c000003e syscall=59 success=no exit=-13 ... comm="strangle-server" exe="/usr/bin/strangle-server" ... SYSCALL=execve
+type=SYSCALL msg=audit(1797038015.533:43115): arch=c000003e syscall=59 success=no exit=-13 ... comm="strangsible-server" exe="/usr/bin/strangsible-server" ... SYSCALL=execve
 ```
 
-The corresponding Strangle log names the command Ansible tried to run:
+The corresponding Strangsible log names the command Ansible tried to run:
 
 ```json
 {

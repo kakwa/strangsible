@@ -7,7 +7,7 @@ import ScreenshotCarousel from '@site/src/components/ScreenshotCarousel';
 export default function Home() {
   return (
     <Layout
-      title="Strangle"
+      title="Strangsible"
       description="An Ansible control server that keeps your infrastructure in sync with your playbooks.">
       <header className="hero hero--primary heroBanner">
         <div className="container">
@@ -16,7 +16,7 @@ export default function Home() {
               <ScreenshotCarousel />
             </div>
             <div className="heroCopy">
-              <h1 className="hero__title">Strangle</h1>
+              <h1 className="hero__title">Strangsible</h1>
               <p className="heroSubtitle">
                 An Ansible Control Server to run your Playbooks.
               </p>

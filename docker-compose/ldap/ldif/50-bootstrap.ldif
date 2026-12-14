@@ -3,10 +3,10 @@ dn: ou=people,dc=example,dc=com
 objectClass: organizationalUnit
 ou: people
 
-dn: uid=strangle,ou=people,dc=example,dc=com
+dn: uid=strangsible,ou=people,dc=example,dc=com
 objectClass: inetOrgPerson
-uid: strangle
-cn: Strangle Service
+uid: strangsible
+cn: Strangsible Service
 sn: Service
-mail: strangle@example.com
-userPassword: strangle
+mail: strangsible@example.com
+userPassword: strangsible

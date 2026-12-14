@@ -9,17 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/ui"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/ui"
+	"github.com/kakwa/strangsible/utils/logging"
 	"github.com/labstack/echo/v5"
 	echoSwagger "github.com/swaggo/echo-swagger/v2"
 	swag "github.com/swaggo/swag/v2"
 	"go.uber.org/zap"
 
-	_ "github.com/kakwa/strangle/api/docs" // swag-generated OpenAPI module
+	_ "github.com/kakwa/strangsible/api/docs" // swag-generated OpenAPI module
 )
 
 type Server struct {

@@ -1,4 +1,4 @@
-# Simulated SSH target node for the strangle test stack.
+# Simulated SSH target node for the strangsible test stack.
 #
 # The base image ships a built-in 'abc' user; the entrypoint keeps it as
 # 'abc' (USER_NAME=abc) and applies PUID/PGID (see docker-compose.yml).

@@ -5,8 +5,8 @@ title: 'Set up Vault secrets'
 
 # Set up Vault secrets
 
-Vault-type secrets store only a KV v2 path in Strangle; the values stay in
-Vault/OpenBao and are read on demand — Strangle never writes to the store.
+Vault-type secrets store only a KV v2 path in Strangsible; the values stay in
+Vault/OpenBao and are read on demand — Strangsible never writes to the store.
 This is separate from the Vault backend used to sign
 [SSH certificates](./108-howto-ssh-short-lived-certificates.md#vault).
 
@@ -27,7 +27,7 @@ The block is active when `addr` is set. Without it the API still stores, lists
 and details vault-type secrets — it never reads values — but the worker cannot
 resolve them at run time.
 
-Strangle logs in through AppRole and caches the token until shortly before
+Strangsible logs in through AppRole and caches the token until shortly before
 lease expiry. The role needs read access to the used paths:
 
 ```hcl
@@ -38,7 +38,7 @@ path "secret/data/projects/*" {
 
 ## 2. Store a value
 
-Strangle reads the value under the secret's own key. For secret `db_creds` at
+Strangsible reads the value under the secret's own key. For secret `db_creds` at
 path `projects/site/db`:
 
 ```sh
@@ -64,9 +64,9 @@ Content-Type: application/json
   API needs no Vault connection at all.
 
 The worker resolves values at run time and injects them as
-`strangle_secrets.<name>`. See [Manage secrets](./109-howto-secrets.md) and
+`strangsible_secrets.<name>`. See [Manage secrets](./109-howto-secrets.md) and
 the [secrets reference](./206-reference-secrets.md).
 
-For local development, the [docker-compose/](https://github.com/kakwa/strangle/tree/main/docker-compose) directory of the repository provides a dev Vault with a KV
-v2 mount, SSH engine and seeded `strangle` AppRole. `make start-deps` prints
+For local development, the [docker-compose/](https://github.com/kakwa/strangsible/tree/main/docker-compose) directory of the repository provides a dev Vault with a KV
+v2 mount, SSH engine and seeded `strangsible` AppRole. `make start-deps` prints
 the credentials.

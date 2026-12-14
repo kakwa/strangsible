@@ -1,8 +1,8 @@
-# Sample per-project configuration (strangle.yml).
+# Sample per-project configuration (.strangsible.yml).
 #
 # This is a reference example. Every project listed in project.yml carries
-# its own strangle.yml at the root of its project directory — that live file
-# is what strangle actually reads. Copy this file into a project directory and
+# its own .strangsible.yml at the root of its project directory — that live file
+# is what strangsible actually reads. Copy this file into a project directory and
 # adjust it for that project.
 
 # The named jobs to run, in order. Each job has its own playbook, inventory
@@ -27,7 +27,7 @@ playbooks:
     inventory: ./inventory/hypervisor.yml
     # schedule: "0 3 * * 1"   # overrides the project-level schedule above
     # Secret names this job uses, resolved at run time into the
-    # `strangle_secrets` variable: {{ strangle_secrets.db_creds }}.
+    # `strangsible_secrets` variable: {{ strangsible_secrets.db_creds }}.
     # Values are managed per project (API or the *Secrets* UI), not in this
     # file: internal values live
     # in the database, vault-type secrets only their KV path and read the
@@ -96,7 +96,7 @@ playbooks:
 #   #   backend: vault
 #   #   vault:
 #   #     addr: https://vault.example.com
-#   #     role: strangle
+#   #     role: strangsible
 #   #     role_id_file: /run/secrets/vault_role_id
 #   #     secret_id_file: /run/secrets/vault_secret_id
 #

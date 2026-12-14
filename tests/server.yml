@@ -2,7 +2,7 @@
 # (docker-compose/README.md), dedicated to the stack projects in this
 # directory. Start the server from the repository root with:
 #
-#   ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
+#   ./bin/strangsible-server serve -s tests/server.yml -p tests/project.yml
 #
 # The test dataset (projects, the shared SSH key and the internal secret)
 # is loaded into the database by the loader tool:
@@ -12,14 +12,14 @@
 # See tests/README.md for the full procedure.
 
 # HTTP listen address. Defaults to :8080. (The docker-compose stack's
-# Keycloak listens on 10443, so 8080 is free for the strangle server.)
+# Keycloak listens on 10443, so 8080 is free for the strangsible server.)
 listen_addr: ":8080"
 
 # Log level: debug, info, warn or error. Defaults to info.
 log_level: debug
 
 # River's own logs (client and migrator) have a separate level so they can be
-# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+# kept quiet without hiding strangsible's logs. Defaults to warn (warning).
 river_logs:
   level: warn
 
@@ -28,26 +28,26 @@ river_logs:
 database_logs:
   level: warn
 
-# Fallback for jobs that do not define their own schedule in strangle.yml
+# Fallback for jobs that do not define their own schedule in .strangsible.yml
 # (robfig/cron v3 format). Every minute, so the test runs are easy to watch.
 schedule: "@every 1m"
 
 # Database. The test stack uses the compose stack's PostgreSQL by default
-# (make start-deps); the stack creates the "strangle" database on first
+# (make start-deps); the stack creates the "strangsible" database on first
 # start. For a local SQLite file instead, comment the line below and
 # uncomment the DSN after it: the file is created by the loader tool
 # (go run ./tests/stackload) and lives in this directory, and the path
 # resolves against the directory the server was started from, so start
 # the server from the repository root:
 database:
-  dsn: postgres://postgres@127.0.0.1:5432/strangle
-  # dsn: tests/strangle-test.db
+  dsn: postgres://postgres@127.0.0.1:5432/strangsible
+  # dsn: tests/strangsible-test.db
 
 # How many worker child processes to spawn per project for running
 # playbooks. Defaults to 1.
 workers: 2
 
-# Base directory for strangle's runtime files. Relative paths resolve
+# Base directory for strangsible's runtime files. Relative paths resolve
 # against this file's directory, so this is tests/workdir, the same
 # directory the default configuration uses.
 workdir: workdir/
@@ -61,24 +61,24 @@ encryption:
 # Disable UI authentication explicitly (local/dev test setup).
 # Comment `auth_disable` and uncomment the `auth.oauth2` block below to
 # log in through the docker-compose Keycloak. For a ready-to-use config with
-# role mappings (one user per Strangle role), see tests/server-oauth.yml.
+# role mappings (one user per Strangsible role), see tests/server-oauth.yml.
 auth_disable: true
 
 # auth:
 #   oauth2:
 #     enabled: true
-#     client_id: strangle
-#     client_secret: strangle-secret
-#     auth_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/auth
-#     token_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/token
-#     user_info_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/userinfo
+#     client_id: strangsible
+#     client_secret: strangsible-secret
+#     auth_url: http://127.0.0.1:10443/realms/strangsible/protocol/openid-connect/auth
+#     token_url: http://127.0.0.1:10443/realms/strangsible/protocol/openid-connect/token
+#     user_info_url: http://127.0.0.1:10443/realms/strangsible/protocol/openid-connect/userinfo
 #     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
 #     scopes: ["openid", "profile", "email"]
 #   # Optional: map a Keycloak group to an admin role.
 #   # roles:
 #   #   default: viewer
 #   #   groups:
-#   #     strangle-admins: admin
+#   #     strangsible-admins: admin
 
 # Landlock sandboxing between projects: each project's checkout is
 # read-only for its workers, Ansible writes go to a private scratch

@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	store "github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/redact"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/redact"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -177,11 +177,11 @@ var _ = Describe("injectSecrets", func() {
 		Expect(err).ToNot(HaveOccurred())
 		var decoded map[string]any
 		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
-		secretDict, ok := decoded["strangle_secrets"].(map[string]any)
-		Expect(ok).To(BeTrue(), fmt.Sprintf("secrets file missing strangle_secrets dict: %s", data))
+		secretDict, ok := decoded["strangsible_secrets"].(map[string]any)
+		Expect(ok).To(BeTrue(), fmt.Sprintf("secrets file missing strangsible_secrets dict: %s", data))
 		Expect(secretDict["plain"]).To(Equal("hunter2"))
 		_, ok = secretDict["json"].(map[string]any)
-		Expect(ok).To(BeTrue(), fmt.Sprintf("strangle_secrets.json is not a structured dict: %v", secretDict["json"]))
+		Expect(ok).To(BeTrue(), fmt.Sprintf("strangsible_secrets.json is not a structured dict: %v", secretDict["json"]))
 
 		// The anonymizer covers each raw value, every string leaf of structured
 		// values, and the old values of rotated secrets.

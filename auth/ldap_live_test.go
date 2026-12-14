@@ -12,12 +12,12 @@ import (
 )
 
 // skipNoLDAP returns the live LDAP URL or skips the test. The URL is the
-// STRANGLE_TEST_LDAP_URL of the docker-compose stack (e.g. ldap://127.0.0.1:389).
+// STRANGSIBLE_TEST_LDAP_URL of the docker-compose stack (e.g. ldap://127.0.0.1:389).
 func skipNoLDAP(t GinkgoTInterface) string {
 	t.Helper()
-	url := os.Getenv("STRANGLE_TEST_LDAP_URL")
+	url := os.Getenv("STRANGSIBLE_TEST_LDAP_URL")
 	if url == "" {
-		t.Skip("STRANGLE_TEST_LDAP_URL not set")
+		t.Skip("STRANGSIBLE_TEST_LDAP_URL not set")
 	}
 	return url
 }
@@ -28,9 +28,9 @@ func skipNoLDAP(t GinkgoTInterface) string {
 // its own directory).
 func skipNoLDAPCA(t GinkgoTInterface) string {
 	t.Helper()
-	caFile := os.Getenv("STRANGLE_TEST_LDAP_CA_FILE")
+	caFile := os.Getenv("STRANGSIBLE_TEST_LDAP_CA_FILE")
 	if caFile == "" {
-		t.Skip("STRANGLE_TEST_LDAP_CA_FILE not set")
+		t.Skip("STRANGSIBLE_TEST_LDAP_CA_FILE not set")
 	}
 	return caFile
 }
@@ -91,7 +91,7 @@ func ensureTestGroup(t GinkgoTInterface, url, adminDN, adminPassword, ouDN, grou
 
 var _ = Describe("LDAPClient", func() {
 	// TestLDAPAuthenticateLive runs a real authentication round trip against
-	// the docker-compose LDAP stack. The directory seeds the uid=strangle user
+	// the docker-compose LDAP stack. The directory seeds the uid=strangsible user
 	// and does not allow anonymous reads, so the client binds as the admin
 	// service account before searching.
 	It("authenticates a live user and rejects wrong credentials", func() {
@@ -106,12 +106,12 @@ var _ = Describe("LDAPClient", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		ident, err := client.Authenticate(ctx, "strangle", "strangle")
+		ident, err := client.Authenticate(ctx, "strangsible", "strangsible")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ident.Name).To(Equal("strangle"))
+		Expect(ident.Name).To(Equal("strangsible"))
 
 		// A wrong password is rejected with the sentinel credential error.
-		_, err = client.Authenticate(ctx, "strangle", "wrong-password")
+		_, err = client.Authenticate(ctx, "strangsible", "wrong-password")
 		Expect(errors.Is(err, ErrLDAPAuth)).To(BeTrue())
 
 		// An unknown user is rejected too.
@@ -137,9 +137,9 @@ var _ = Describe("LDAPClient", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		ident, err := client.Authenticate(ctx, "strangle", "strangle")
+		ident, err := client.Authenticate(ctx, "strangsible", "strangsible")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(ident.Name).To(Equal("strangle"))
+		Expect(ident.Name).To(Equal("strangsible"))
 	})
 
 	// TestLDAPAuthenticateLDAPSWithoutCA is the negative twin of the test
@@ -159,7 +159,7 @@ var _ = Describe("LDAPClient", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		_, err = client.Authenticate(ctx, "strangle", "strangle")
+		_, err = client.Authenticate(ctx, "strangsible", "strangsible")
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, ErrLDAPAuth)).To(BeFalse())
 	})
@@ -173,9 +173,9 @@ var _ = Describe("LDAPClient", func() {
 		url := skipNoLDAP(GinkgoT())
 		const (
 			ouDN     = "ou=groups,dc=example,dc=com"
-			groupDN  = "cn=strangle-test-group,ou=groups,dc=example,dc=com"
-			groupCN  = "strangle-test-group"
-			memberDN = "uid=strangle,ou=people,dc=example,dc=com"
+			groupDN  = "cn=strangsible-test-group,ou=groups,dc=example,dc=com"
+			groupCN  = "strangsible-test-group"
+			memberDN = "uid=strangsible,ou=people,dc=example,dc=com"
 		)
 		ensureTestGroup(GinkgoT(), url, "cn=admin,dc=example,dc=com", "admin", ouDN, groupDN, groupCN, memberDN)
 
@@ -190,7 +190,7 @@ var _ = Describe("LDAPClient", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
-		ident, err := client.Authenticate(ctx, "strangle", "strangle")
+		ident, err := client.Authenticate(ctx, "strangsible", "strangsible")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ident.Groups).To(ContainElement(groupCN))
 	})

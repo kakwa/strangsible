@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
 
@@ -243,7 +243,7 @@ func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskR
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   request body runTriggerRequest false "optional comment, check flag and host limit"
 // @Success 202 {object} runTriggerResponse "Run queued"
 // @Failure 400 {object} apiError "invalid request"
@@ -266,7 +266,7 @@ func (s *Server) TriggerPlaybookRun(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   limit query int false "Maximum number of runs" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Success 200 {object} runListResponse "Runs"
@@ -311,7 +311,7 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   run path uint64 true "Run ID"
 // @Success 200 {object} runDetailResponse "Run with task results"
 // @Failure 400 {object} apiError "invalid run ID"
@@ -340,7 +340,7 @@ func (s *Server) PlaybookRun(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   request body runTriggerRequest false "optional comment and check flag"
 // @Success 202 {object} runTriggerResponse "Run queued"
@@ -364,7 +364,7 @@ func (s *Server) TriggerHostRun(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   run path uint64 true "Run ID"
 // @Success 200 {object} runDetailResponse "Run with the host's task results"
@@ -434,7 +434,7 @@ func numericIDFrom(c *echo.Context) uint64 {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   run path uint64 true "Run ID"
 // @Param   limit query int false "Maximum number of tasks" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
@@ -457,7 +457,7 @@ func (s *Server) PlaybookRunTasks(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   run path uint64 true "Run ID"
 // @Param   limit query int false "Maximum number of tasks" default(50)

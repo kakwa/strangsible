@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -20,12 +20,12 @@ func TestSandboxing(t *testing.T) {
 }
 
 const (
-	helperManifestEnv  = "STRANGLE_SANDBOX_TEST_MANIFEST"
-	helperProjectEnv   = "STRANGLE_SANDBOX_TEST_COLLECTION"
-	helperNeighborEnv  = "STRANGLE_SANDBOX_TEST_NEIGHBOR"
-	helperScratchEnv   = "STRANGLE_SANDBOX_TEST_SCRATCH"
-	helperAllowedEnv   = "STRANGLE_SANDBOX_TEST_EXEC_ALLOWED"
-	helperForbiddenEnv = "STRANGLE_SANDBOX_TEST_EXEC_FORBIDDEN"
+	helperManifestEnv  = "STRANGSIBLE_SANDBOX_TEST_MANIFEST"
+	helperProjectEnv   = "STRANGSIBLE_SANDBOX_TEST_COLLECTION"
+	helperNeighborEnv  = "STRANGSIBLE_SANDBOX_TEST_NEIGHBOR"
+	helperScratchEnv   = "STRANGSIBLE_SANDBOX_TEST_SCRATCH"
+	helperAllowedEnv   = "STRANGSIBLE_SANDBOX_TEST_EXEC_ALLOWED"
+	helperForbiddenEnv = "STRANGSIBLE_SANDBOX_TEST_EXEC_FORBIDDEN"
 )
 
 // TestSandboxHelperProcess is run as a child process by the Landlock isolation
@@ -276,7 +276,7 @@ var _ = Describe("Build", func() {
 		root := GinkgoT().TempDir()
 		dbDir := filepath.Join(root, "data")
 		Expect(os.MkdirAll(dbDir, 0o700)).ToNot(HaveOccurred())
-		dbFile := filepath.Join(dbDir, "strangle.db")
+		dbFile := filepath.Join(dbDir, "strangsible.db")
 		Expect(os.WriteFile(dbFile, []byte("sqlite"), 0o600)).ToNot(HaveOccurred())
 		project := cfg.ProjectConfig{
 			Name: "home", Path: filepath.Join(root, "project"), WorkingDir: filepath.Join(root, "project"),
@@ -316,7 +316,7 @@ var _ = Describe("Build", func() {
 		// A relative path resolves against the process working directory, the
 		// same one the worker inherits.
 		GinkgoT().Chdir(root)
-		rules := build(GinkgoT(), "data/strangle.db")
+		rules := build(GinkgoT(), "data/strangsible.db")
 		Expect(rules[dbFile].Mode).To(Equal(ModeRW))
 		Expect(rules[dbFile].Kind).To(Equal(KindFile))
 		// A database that does not exist yet still gets rules, marked
@@ -331,7 +331,7 @@ var _ = Describe("Build", func() {
 		Expect(dir.Mode).To(Equal(ModeRW), "missing db dir: rule = %+v", dir)
 		Expect(dir.IgnoreMissing).To(BeTrue(), "missing db dir: rule = %+v", dir)
 		// A PostgreSQL DSN addresses a server, not a file: no database rules.
-		rules = build(GinkgoT(), "postgres://user:pass@localhost:5432/strangle")
+		rules = build(GinkgoT(), "postgres://user:pass@localhost:5432/strangsible")
 		for _, p := range []string{dbFile, dbDir} {
 			Expect(rules[p].Mode).To(BeEmpty(), "postgres dsn: unexpected rule for %q: %+v", p, rules[p])
 		}

@@ -1,4 +1,4 @@
-# Local integration stack for strangle: Vault (KV v2 + AppRole + SSH engine),
+# Local integration stack for strangsible: Vault (KV v2 + AppRole + SSH engine),
 # PostgreSQL, LDAP, Keycloak (OAuth/OIDC) and four simulated SSH target nodes.
 #
 #   make start-deps   # bring the stack up, print the Vault AppRole credentials
@@ -9,7 +9,7 @@
 services:
   vault:
     image: hashicorp/vault:1.17
-    container_name: strangle-vault
+    container_name: strangsible-vault
     # Dev mode (root token "root", in-memory): the dev server starts in the
     # background, the init script configures the KV v2 mount, the SSH secrets
     # engine, the AppRole auth and a seeded demo secret, and the container
@@ -27,20 +27,20 @@ services:
       # Reading the AppRole role ID fails until init.sh has finished, so
       # `--wait` (and CI) only proceed once the KV mount, the policy and the
       # role are configured — not merely once the dev server is listening.
-      test: ["CMD-SHELL", "vault read -field=role_id auth/approle/role/strangle/role-id >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "vault read -field=role_id auth/approle/role/strangsible/role-id >/dev/null 2>&1"]
       interval: 5s
       timeout: 3s
       retries: 30
 
   postgres:
     image: postgres:16
-    container_name: strangle-postgres
+    container_name: strangsible-postgres
     environment:
       # Created on first initialization: the dedicated test configurations
       # (tests/server*.yml) point at this database. The default "postgres"
       # database is kept for the integration test suites, which create and
       # drop their own per-test databases (tests/testutil).
-      POSTGRES_DB: strangle
+      POSTGRES_DB: strangsible
       POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "5432:5432"
@@ -58,7 +58,7 @@ services:
     # honour classic LDAP_* vars, which makes it unsuitable for a deterministic
     # test stack.
     image: osixia/openldap:1.5.0
-    container_name: strangle-ldap
+    container_name: strangsible-ldap
     ports:
       # Host ports are unprivileged (>=1024) so the stack runs under rootless
       # podman without raising net.ipv4.ip_unprivileged_port_start. Inside the
@@ -66,7 +66,7 @@ services:
       - "1389:389"
       - "1636:636"
     environment:
-      LDAP_ORGANISATION: "Strangle"
+      LDAP_ORGANISATION: "Strangsible"
       LDAP_DOMAIN: "example.com"
       LDAP_BASE_DN: "dc=example,dc=com"
       LDAP_ADMIN_USERNAME: "admin"
@@ -85,7 +85,7 @@ services:
       LDAP_SEED_INTERNAL_LDAP_TLS_CA_CRT_FILE: /container/service/seed/certs/ca.crt
       LDAP_LOG_LEVEL: "256"
       # LDAPS (636) is on by default (LDAP_TLS=true) and serves the seeded
-      # certificate. never: do not require a client certificate (the strangle
+      # certificate. never: do not require a client certificate (the strangsible
       # client verifies the server but presents no certificate of its own);
       # the image default (demand) would reject it as mutual TLS.
       LDAP_TLS_VERIFY_CLIENT: never
@@ -113,22 +113,22 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:25.0.6
-    container_name: strangle-keycloak
+    container_name: strangsible-keycloak
     command: ["start-dev", "--import-realm"]
     ports:
-      # Host port 10443: keep 8080 free for the strangle server (the default
+      # Host port 10443: keep 8080 free for the strangsible server (the default
       # listen address of the test configuration, tests/server.yml).
       - "10443:8080"
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: "admin"
     volumes:
-      # Pre-provisioned "strangle" realm (client + test user) for the local
+      # Pre-provisioned "strangsible" realm (client + test user) for the local
       # test stack. Imported on first start by --import-realm.
       - ./keycloak/realm-oauth.json:/opt/keycloak/data/import/realm-oauth.json:ro
     healthcheck:
       # The image ships no curl/wget, so the check issues a raw HTTP GET over
-      # bash's /dev/tcp socket. The imported realm is the one strangle uses; a
+      # bash's /dev/tcp socket. The imported realm is the one strangsible uses; a
       # 200 means Keycloak is up and the realm is ready.
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/oauth/.well-known/openid-configuration HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
       interval: 10s
@@ -143,8 +143,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node
-    image: strangle-test-ssh-node:local
-    container_name: strangle-node-1
+    image: strangsible-test-ssh-node:local
+    container_name: strangsible-node-1
     # The linuxserver image runs sshd on 2222 inside the container.
     ports:
       - "2201:2222"
@@ -160,7 +160,7 @@ services:
       PUBLIC_KEY_FILE: /keys/authorized_keys
       USER_PASSWORD: "node-1-password"
     volumes:
-      # Shared test key for strangle (see ./ssh/README.md). Mounted ro: the
+      # Shared test key for strangsible (see ./ssh/README.md). Mounted ro: the
       # image entrypoint copies it into /config/.ssh/authorized_keys.
       - ./ssh/authorized_keys:/keys/authorized_keys:ro
     healthcheck:
@@ -177,8 +177,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node
-    image: strangle-test-ssh-node:local
-    container_name: strangle-node-2
+    image: strangsible-test-ssh-node:local
+    container_name: strangsible-node-2
     # The linuxserver image runs sshd on 2222 inside the container.
     ports:
       - "2202:2222"
@@ -194,7 +194,7 @@ services:
       PUBLIC_KEY_FILE: /keys/authorized_keys
       USER_PASSWORD: "node-2-password"
     volumes:
-      # Shared test key for strangle (see ./ssh/README.md). Mounted ro: the
+      # Shared test key for strangsible (see ./ssh/README.md). Mounted ro: the
       # image entrypoint copies it into /config/.ssh/authorized_keys.
       - ./ssh/authorized_keys:/keys/authorized_keys:ro
     healthcheck:
@@ -211,8 +211,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node
-    image: strangle-test-ssh-node:local
-    container_name: strangle-node-3
+    image: strangsible-test-ssh-node:local
+    container_name: strangsible-node-3
     # The linuxserver image runs sshd on 2222 inside the container.
     ports:
       - "2203:2222"
@@ -228,7 +228,7 @@ services:
       PUBLIC_KEY_FILE: /keys/authorized_keys
       USER_PASSWORD: "node-3-password"
     volumes:
-      # Shared test key for strangle (see ./ssh/README.md). Mounted ro: the
+      # Shared test key for strangsible (see ./ssh/README.md). Mounted ro: the
       # image entrypoint copies it into /config/.ssh/authorized_keys.
       - ./ssh/authorized_keys:/keys/authorized_keys:ro
     healthcheck:
@@ -245,8 +245,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node
-    image: strangle-test-ssh-node:local
-    container_name: strangle-node-4
+    image: strangsible-test-ssh-node:local
+    container_name: strangsible-node-4
     # The linuxserver image runs sshd on 2222 inside the container.
     ports:
       - "2204:2222"
@@ -262,7 +262,7 @@ services:
       PUBLIC_KEY_FILE: /keys/authorized_keys
       USER_PASSWORD: "node-4-password"
     volumes:
-      # Shared test key for strangle (see ./ssh/README.md). Mounted ro: the
+      # Shared test key for strangsible (see ./ssh/README.md). Mounted ro: the
       # image entrypoint copies it into /config/.ssh/authorized_keys.
       - ./ssh/authorized_keys:/keys/authorized_keys:ro
     healthcheck:

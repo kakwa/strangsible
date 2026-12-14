@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"github.com/labstack/echo/v5"
 )
 
@@ -85,7 +85,7 @@ func (s *Server) initAuth() {
 	case local:
 		s.authLogger.Warnw("local login enabled but no users are configured yet",
 			"backends", s.loginBackends(),
-			"hint", "create the first account with: strangle-server user add <name> -s server.yml")
+			"hint", "create the first account with: strangsible-server user add <name> -s server.yml")
 	default:
 		s.authLogger.Infow("UI authentication enabled via external login backends", "backends", s.loginBackends())
 	}
@@ -172,7 +172,7 @@ func (s *Server) sessionFrom(r *http.Request) (*auth.Session, bool) {
 // present.
 func bearerTokenValue(r *http.Request) (string, bool) {
 	value := r.Header.Get("Authorization")
-	if token := r.Header.Get("X-Strangle-Token"); token != "" && value == "" {
+	if token := r.Header.Get("X-Strangsible-Token"); token != "" && value == "" {
 		value = "Bearer " + token
 	}
 	token, ok := strings.CutPrefix(value, "Bearer ")

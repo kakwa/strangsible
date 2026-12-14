@@ -6,7 +6,7 @@ const sidebars = {
     'index',
     {
       type: 'category',
-      label: 'Strangle Setup',
+      label: 'Strangsible Setup',
       collapsed: false,
       items: [
         'demo-setup',
@@ -35,7 +35,7 @@ const sidebars = {
         'reference-cli',
         'reference-server-yml',
         'reference-project-yml',
-        'reference-strangle-yml',
+        'reference-strangsible-yml',
         'reference-ssh',
         'reference-secrets',
         'reference-api',

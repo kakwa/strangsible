@@ -16,7 +16,7 @@ import (
 
 	cpy "go.nhat.io/cpy/v3"
 
-	"github.com/kakwa/strangle/controller/ssh"
+	"github.com/kakwa/strangsible/controller/ssh"
 )
 
 // setupScript defines the helpers used for capturing Python output and for
@@ -30,41 +30,41 @@ import (
 // C handlers afterwards. Refusing to install handlers for those signals keeps
 // SIGINT/SIGTERM delivery working for the life of the process.
 const setupScript = `
-import io as _strangle_io
-import signal as _strangle_signal
+import io as _strangsible_io
+import signal as _strangsible_signal
 # The callbacks write their objects into these modules; they are cleared at
 # the start of every run so a playbook cannot inherit data from an earlier one.
-import sys as _strangle_stores_sys
-import types as _strangle_stores_types
+import sys as _strangsible_stores_sys
+import types as _strangsible_stores_types
 
-_strangle_facts_store = _strangle_stores_sys.modules.get('strangle_facts_store')
-if _strangle_facts_store is None:
-    _strangle_facts_store = _strangle_stores_types.ModuleType('strangle_facts_store')
-    _strangle_stores_sys.modules['strangle_facts_store'] = _strangle_facts_store
-_strangle_facts_store.facts = {}
+_strangsible_facts_store = _strangsible_stores_sys.modules.get('strangsible_facts_store')
+if _strangsible_facts_store is None:
+    _strangsible_facts_store = _strangsible_stores_types.ModuleType('strangsible_facts_store')
+    _strangsible_stores_sys.modules['strangsible_facts_store'] = _strangsible_facts_store
+_strangsible_facts_store.facts = {}
 
-_strangle_results_store = _strangle_stores_sys.modules.get('strangle_results_store')
-if _strangle_results_store is None:
-    _strangle_results_store = _strangle_stores_types.ModuleType('strangle_results_store')
-    _strangle_stores_sys.modules['strangle_results_store'] = _strangle_results_store
-_strangle_results_store.results = []
-_strangle_results_store.summary = []
-_strangle_results_store.errors = []
+_strangsible_results_store = _strangsible_stores_sys.modules.get('strangsible_results_store')
+if _strangsible_results_store is None:
+    _strangsible_results_store = _strangsible_stores_types.ModuleType('strangsible_results_store')
+    _strangsible_stores_sys.modules['strangsible_results_store'] = _strangsible_results_store
+_strangsible_results_store.results = []
+_strangsible_results_store.summary = []
+_strangsible_results_store.errors = []
 
-_strangle_orig_signal = _strangle_signal.signal
-_strangle_protected = (_strangle_signal.SIGINT, _strangle_signal.SIGTERM)
+_strangsible_orig_signal = _strangsible_signal.signal
+_strangsible_protected = (_strangsible_signal.SIGINT, _strangsible_signal.SIGTERM)
 
-def _strangle_guarded_signal(signum, handler):
-    if signum in _strangle_protected:
-        return _strangle_signal.getsignal(signum)
-    return _strangle_orig_signal(signum, handler)
+def _strangsible_guarded_signal(signum, handler):
+    if signum in _strangsible_protected:
+        return _strangsible_signal.getsignal(signum)
+    return _strangsible_orig_signal(signum, handler)
 
-_strangle_signal.signal = _strangle_guarded_signal
+_strangsible_signal.signal = _strangsible_guarded_signal
 
-class _StrangleBuffer(_strangle_io.RawIOBase):
+class _StrangsibleBuffer(_strangsible_io.RawIOBase):
     def __init__(self):
         super().__init__()
-        self._buf = _strangle_io.BytesIO()
+        self._buf = _strangsible_io.BytesIO()
 
     def writable(self):
         return True
@@ -75,24 +75,24 @@ class _StrangleBuffer(_strangle_io.RawIOBase):
     def getvalue(self):
         return self._buf.getvalue().decode('utf-8', 'replace')
 
-def _strangle_new_stdout():
-    return _strangle_io.TextIOWrapper(_StrangleBuffer(), encoding='utf-8', errors='replace', line_buffering=True)
+def _strangsible_new_stdout():
+    return _strangsible_io.TextIOWrapper(_StrangsibleBuffer(), encoding='utf-8', errors='replace', line_buffering=True)
 
-def _strangle_reset_ansible():
+def _strangsible_reset_ansible():
     import warnings
     warnings.filterwarnings('ignore', message='AnsibleProjectFinder has already been configured')
 
     # Drop facts and results gathered by the previous run.
-    _strangle_facts_store.facts = {}
-    _strangle_results_store.results = []
-    _strangle_results_store.summary = []
-    _strangle_results_store.errors = []
+    _strangsible_facts_store.facts = {}
+    _strangsible_results_store.results = []
+    _strangsible_results_store.summary = []
+    _strangsible_results_store.errors = []
 
     # Ansible caches parsed CLI args and vault secrets in process-wide
     # singletons. Clear them so each Run gets a fresh set of arguments.
     from ansible.parsing.vault import VaultSecretsContext
     from ansible.utils.context_objects import GlobalCLIArgs
-    from ansible.utils import vars as _strangle_vars
+    from ansible.utils import vars as _strangsible_vars
     VaultSecretsContext._current = None
     GlobalCLIArgs._Singleton__instance = None
 
@@ -100,19 +100,19 @@ def _strangle_reset_ansible():
     # function attribute on first use. Without clearing them, the first Run's
     # --extra-vars (or the absence of any) is served to every later Run in the
     # process, so a secret file injected for a later Run would be ignored.
-    _strangle_vars.load_extra_vars.extra_vars = None
-    _strangle_vars.load_options_vars.options_vars = None
+    _strangsible_vars.load_extra_vars.extra_vars = None
+    _strangsible_vars.load_options_vars.options_vars = None
 
     # Ansible modules each create their own Display() instance at import
     # time, and every instance deduplicates messages for the life of the
     # process. Clear the memory of all live instances so messages repeated
     # from a new run are shown again.
-    import sys as _strangle_sys
-    from ansible.utils.display import Display as _strangle_Display
-    for _mod in list(_strangle_sys.modules.values()):
+    import sys as _strangsible_sys
+    from ansible.utils.display import Display as _strangsible_Display
+    for _mod in list(_strangsible_sys.modules.values()):
         for _attr in ('display', '_display'):
             _d = getattr(_mod, _attr, None)
-            if isinstance(_d, _strangle_Display):
+            if isinstance(_d, _strangsible_Display):
                 _d._errors.clear()
                 _d._warns.clear()
                 _d._deprecations.clear()
@@ -220,7 +220,7 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		return fail(err)
 	}
 	enabled := os.Getenv("ANSIBLE_CALLBACKS_ENABLED")
-	for _, name := range []string{"strangle_facts", "strangle_results"} {
+	for _, name := range []string{"strangsible_facts", "strangsible_results"} {
 		if strings.Contains(enabled, name) {
 			continue
 		}
@@ -340,19 +340,19 @@ func (r *Runner) Close() {
 }
 
 func run(dir string, args []string) (result Result, err error) {
-	if rc := cpy.PyRun_SimpleString("_strangle_reset_ansible()"); rc != 0 {
+	if rc := cpy.PyRun_SimpleString("_strangsible_reset_ansible()"); rc != 0 {
 		return Result{}, pythonError("ansible: failed to reset state")
 	}
 
 	if dir != "" {
-		snippet := "import os as _strangle_os\n" +
-			"_strangle_cwd = _strangle_os.getcwd()\n" +
-			"_strangle_os.chdir(" + pyString(dir) + ")"
+		snippet := "import os as _strangsible_os\n" +
+			"_strangsible_cwd = _strangsible_os.getcwd()\n" +
+			"_strangsible_os.chdir(" + pyString(dir) + ")"
 		if rc := cpy.PyRun_SimpleString(snippet); rc != 0 {
 			return Result{}, pythonError("ansible: failed to change working directory")
 		}
 		defer func() {
-			_ = cpy.PyRun_SimpleString("_strangle_os.chdir(_strangle_cwd)")
+			_ = cpy.PyRun_SimpleString("_strangsible_os.chdir(_strangsible_cwd)")
 		}()
 	}
 
@@ -369,7 +369,7 @@ func run(dir string, args []string) (result Result, err error) {
 	cpy.PySys_SetObject("argv", argv)
 
 	mainMod := cpy.PyImport_AddModule("__main__")
-	factory := mainMod.GetAttrString("_strangle_new_stdout")
+	factory := mainMod.GetAttrString("_strangsible_new_stdout")
 	if factory == nil {
 		return Result{}, pythonError("ansible: missing output helper")
 	}
@@ -448,7 +448,7 @@ func displayTail(buf *cpy.PyObject) string {
 		return ""
 	}
 	// buf is the TextIOWrapper installed as sys.stdout; its underlying
-	// _StrangleBuffer (the "buffer" attribute) exposes getvalue().
+	// _StrangsibleBuffer (the "buffer" attribute) exposes getvalue().
 	underlying := buf.GetAttrString("buffer")
 	if underlying == nil {
 		cpy.PyErr_Clear()

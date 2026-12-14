@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v6/plumbing/transport"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/ssh"
-	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller/ssh"
+	store "github.com/kakwa/strangsible/model"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -18,7 +18,7 @@ import (
 // ECDSA and RSA variants for servers that do not offer ed25519. The list must
 // be set explicitly: go-git's SSH transport loads a known_hosts database
 // whenever HostKeyAlgorithms is empty — even when a HostKeyCallback is set —
-// to derive per-host algorithms, and strangle manages host keys through its
+// to derive per-host algorithms, and strangsible manages host keys through its
 // own store and never reads known_hosts files.
 var defaultHostKeyAlgorithms = []string{
 	gossh.KeyAlgoED25519,

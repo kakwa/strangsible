@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/utils/logging"
 	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )

@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -18,14 +18,14 @@ import (
 // userAddPasswordEnv carries the password for `user add` when no
 // --password-stdin line is given; when it is unset too, add prompts on the
 // terminal.
-const userAddPasswordEnv = "STRANGLE_USER_ADD_PASSWORD"
+const userAddPasswordEnv = "STRANGSIBLE_USER_ADD_PASSWORD"
 
 // userCmd manages the local UI accounts stored in the database users table:
 //
-//	strangle-server user add <name> [--role role]...
-//	strangle-server user update <name> [--role role] [--password-stdin]
-//	strangle-server user list
-//	strangle-server user remove <name>
+//	strangsible-server user add <name> [--role role]...
+//	strangsible-server user update <name> [--role role] [--password-stdin]
+//	strangsible-server user list
+//	strangsible-server user remove <name>
 //
 // Accounts are provisioned out of band, not through the API. Once the first
 // account exists, the web UI requires a login.

@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	store "github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/api"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -138,9 +138,9 @@ var _ = Describe("Token Bearer", func() {
 		Expect(projects).To(HaveLen(2))
 	})
 
-	It("accepts the webhook-style X-Strangle-Token header", func() {
+	It("accepts the webhook-style X-Strangsible-Token header", func() {
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts",
-			map[string]string{"X-Strangle-Token": raw}).Code).To(Equal(http.StatusOK))
+			map[string]string{"X-Strangsible-Token": raw}).Code).To(Equal(http.StatusOK))
 	})
 
 	It("keeps /me session-only: a bearer token is not a UI login", func() {

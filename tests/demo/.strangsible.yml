@@ -1,7 +1,7 @@
 # Per-project configuration for the `demo` project (this directory). The
 # default config/project.yml includes a `demo` entry pointing here to run it.
-# Every project directory carries its own live strangle.yml — see
-# tests/config/strangle.yml for a documented reference.
+# Every project directory carries its own live .strangsible.yml — see
+# tests/config/.strangsible.yml for a documented reference.
 
 playbooks:
   - name: demo

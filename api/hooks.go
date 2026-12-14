@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kakwa/strangle/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/project_manager"
 	"github.com/labstack/echo/v5"
 )
 

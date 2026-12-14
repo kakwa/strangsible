@@ -10,16 +10,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/redact"
-	"github.com/kakwa/strangle/utils/vault"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/redact"
+	"github.com/kakwa/strangsible/utils/vault"
 )
 
 // secretVariable is the name under which a run's declared secrets are injected
 // into the playbook, as a single dict keyed by secret name. A playbook reads
-// one as {{ strangle_secrets.<name> }}.
-const secretVariable = "strangle_secrets"
+// one as {{ strangsible_secrets.<name> }}.
+const secretVariable = "strangsible_secrets"
 
 // SecretProvider resolves one secret of a project to its value. Only the
 // secret names cross the master/worker wire; the worker looks the values up at
@@ -104,7 +104,7 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymi
 		return nil, nil, cleanup, fmt.Errorf("secret(s) not found for project %q: %s", req.Project, strings.Join(missing, ", "))
 	}
 
-	// Build the strangle_secrets dict and write it to a private file (0600).
+	// Build the strangsible_secrets dict and write it to a private file (0600).
 	// The file holds plaintext secret material for the duration of the run
 	// only; cleanup removes it when the run ends.
 	secrets := make(map[string]any, len(values))

@@ -93,17 +93,17 @@ func NewBridge(multi *Multi, dir string) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.CreateTemp(abs, "strangle-ssh-lock-*")
+	lock, err := os.CreateTemp(abs, "strangsible-ssh-lock-*")
 	if err != nil {
 		return nil, err
 	}
 
 	b := &Bridge{
 		multi: multi,
-		reqR:  os.NewFile(uintptr(reqFDs[0]), "strangle-ssh-req-r"),
-		reqW:  os.NewFile(uintptr(reqFDs[1]), "strangle-ssh-req-w"),
-		respR: os.NewFile(uintptr(respFDs[0]), "strangle-ssh-resp-r"),
-		respW: os.NewFile(uintptr(respFDs[1]), "strangle-ssh-resp-w"),
+		reqR:  os.NewFile(uintptr(reqFDs[0]), "strangsible-ssh-req-r"),
+		reqW:  os.NewFile(uintptr(reqFDs[1]), "strangsible-ssh-req-w"),
+		respR: os.NewFile(uintptr(respFDs[0]), "strangsible-ssh-resp-r"),
+		respW: os.NewFile(uintptr(respFDs[1]), "strangsible-ssh-resp-w"),
 		lock:  lock,
 	}
 	go b.serve()
@@ -116,7 +116,7 @@ func NewBridge(multi *Multi, dir string) (*Bridge, error) {
 // fd would share one lock across all processes.
 func (b *Bridge) PythonSetup() string {
 	return fmt.Sprintf(
-		"import builtins\nbuiltins._strangle_ssh_fds = {'req': %d, 'resp': %d, 'lock_path': %q}\n",
+		"import builtins\nbuiltins._strangsible_ssh_fds = {'req': %d, 'resp': %d, 'lock_path': %q}\n",
 		b.reqW.Fd(), b.respR.Fd(), b.lock.Name(),
 	)
 }

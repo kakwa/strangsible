@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gorm.io/gorm"
@@ -23,10 +23,10 @@ var _ = Describe("dialectorFor", func() {
 		{"postgres://user:pass@host:5432/db", "postgres", ""},
 		{"postgresql://user@host/db", "postgres", ""},
 		{"POSTGRES://host/db", "postgres", ""},
-		{"/var/lib/strangle/strangle.db", "sqlite", ""},
+		{"/var/lib/strangsible/strangsible.db", "sqlite", ""},
 		{"./data.db", "sqlite", ""},
-		{"file:/var/lib/strangle/strangle.db", "sqlite", ""},
-		{"sqlite:///var/lib/strangle/strangle.db", "sqlite", ""},
+		{"file:/var/lib/strangsible/strangsible.db", "sqlite", ""},
+		{"sqlite:///var/lib/strangsible/strangsible.db", "sqlite", ""},
 		{"sqlite3://./data.db", "sqlite", ""},
 		{"", "", "empty"},
 		{"   ", "", "empty"},
@@ -53,7 +53,7 @@ var _ = Describe("dialectorFor", func() {
 // gorm.ErrDuplicatedKey.
 var _ = Describe("SQLite round trip", func() {
 	It("round-trips runs, hosts, tasks and pruning", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "strangle.db")
+		path := filepath.Join(GinkgoT().TempDir(), "strangsible.db")
 		d, err := Open(context.Background(), path)
 		Expect(err).ToNot(HaveOccurred(), "Open(%q)", path)
 		defer d.Close()
@@ -215,7 +215,7 @@ var _ = Describe("SQLite round trip", func() {
 var _ = Describe("SaveRun retry", func() {
 	It("replaces the first attempt's rows on a re-finalized run", func() {
 		ctx := context.Background()
-		d, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "strangle.db"))
+		d, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "strangsible.db"))
 		Expect(err).ToNot(HaveOccurred())
 		defer d.Close()
 

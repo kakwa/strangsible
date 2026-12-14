@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gokrazy/rsync/rsyncclient"
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -469,7 +469,7 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 
 		opts := []rsyncclient.Option{
 			rsyncclient.WithStderr(writeOnlyCloser{localStderr}),
-			// strangle is a long-lived process and the fork's landlock
+			// strangsible is a long-lived process and the fork's landlock
 			// ratchet is one-way: applying it here would permanently
 			// restrict every later file access in the process, so opt out.
 			rsyncclient.DontRestrict(),

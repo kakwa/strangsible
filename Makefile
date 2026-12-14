@@ -29,15 +29,15 @@ all: build
 
 # Build the UI into ui/dist first: the output is embedded into the server
 # binary at compile time (see ui/ui.go), so a stale or missing dist would
-# end up baked into bin/strangle-server.
+# end up baked into bin/strangsible-server.
 build: swag ui
-	$(GO) build -o bin/strangle-server ./cmd/strangle-server
+	$(GO) build -o bin/strangsible-server ./cmd/strangsible-server
 
 run: build
-	./bin/strangle-server serve
+	./bin/strangsible-server serve
 
 # The integration suites run against a live PostgreSQL and Vault. When the
-# STRANGLE_TEST_* variables are not provided (e.g. locally), scripts/run-with-deps.sh
+# STRANGSIBLE_TEST_* variables are not provided (e.g. locally), scripts/run-with-deps.sh
 # brings up what is missing (podman or docker), exports the variables, and
 # tears the stack down again; with the variables set (CI) it runs as-is.
 test: swag
@@ -105,19 +105,19 @@ swag-check:
 start-deps:
 	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }
 	$(COMPOSE) up -d --wait
-	@echo "Vault AppRole (project strangle):"
+	@echo "Vault AppRole (project strangsible):"
 	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
-		strangle-vault vault read -field=role_id auth/approle/role/strangle/role-id \
+		strangsible-vault vault read -field=role_id auth/approle/role/strangsible/role-id \
 		| sed 's/^/  role_id: /'
 	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
-		strangle-vault vault write -field=secret_id -f auth/approle/role/strangle/secret-id \
+		strangsible-vault vault write -field=secret_id -f auth/approle/role/strangsible/secret-id \
 		| sed 's/^/  secret_id: /'
 
 stop-deps:
 	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }
 	$(COMPOSE) down
 
-# Build the UI into ui/dist (served by the strangle server).
+# Build the UI into ui/dist (served by the strangsible server).
 ui:
 	cd ui && npm install && npm run build
 

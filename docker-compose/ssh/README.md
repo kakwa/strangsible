@@ -4,7 +4,7 @@ A hardcoded Ed25519 keypair used by the test setups against the four
 simulated nodes in `../docker-compose.yml`:
 
 - `id_ed25519` — the private key (PEM, `OPENSSH PRIVATE KEY` format). This is
-  what the loader tool loads into strangle's `ssh_keys` table.
+  what the loader tool loads into strangsible's `ssh_keys` table.
 - `id_ed25519.pub` / `authorized_keys` — the public key. It is bind-mounted
   read-only at `/keys/authorized_keys` inside every node container; the image
   entrypoint copies it to the user's `/config/.ssh/authorized_keys` (via the
@@ -30,7 +30,7 @@ The key is loaded into the database by the loader tool
 go run ./tests/stackload
 
 # Or just the key, for any database (SQLite path or Postgres DSN):
-go run ./tests/stackload keys -dsn 'postgres://postgres@127.0.0.1:5432/strangle'
+go run ./tests/stackload keys -dsn 'postgres://postgres@127.0.0.1:5432/strangsible'
 ```
 
 The tool inserts one `ssh_keys` row **per project** (keys are scoped by

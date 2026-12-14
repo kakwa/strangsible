@@ -3,11 +3,11 @@ package ssh
 import (
 	"fmt"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 )
 
 // BuildMulti creates one SSH manager per playbook, and a dispatcher over
-// them. Every playbook runs through the strangle_ssh connection, so a
+// them. Every playbook runs through the strangsible_ssh connection, so a
 // manager exists for each one regardless of the options it configures;
 // credentials may come from static configuration or from additional signer
 // providers registered per scope.

@@ -12,15 +12,15 @@ import (
 )
 
 // SecretRecord is one named secret document stored in the database, scoped to
-// a project. Playbooks declare the names they need in strangle.yml; the worker
-// resolves the values at run time and injects them under the strangle_secrets
+// a project. Playbooks declare the names they need in .strangsible.yml; the worker
+// resolves the values at run time and injects them under the strangsible_secrets
 // variable, so secret material never has to live on the project checkout's
 // disk.
 // Secret types select where a secret's value lives. Internal secrets keep
 // their value in the database; vault secrets keep only the name and the KV
 // path in the database, and the value is read at run time from the
 // configured Vault (or OpenBao) KV v2 mount. Vault is externally managed:
-// strangle only reads from it.
+// strangsible only reads from it.
 const (
 	SecretTypeInternal = "internal"
 	SecretTypeVault    = "vault"
@@ -221,7 +221,7 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 
 // ErrVaultSecretManagedExternally reports an attempt to change the value of a
 // vault-type secret through the store. Vault secrets are externally managed:
-// strangle only reads their values from Vault, so only their path can change.
+// strangsible only reads their values from Vault, so only their path can change.
 var ErrVaultSecretManagedExternally = errors.New("vault secret is managed in Vault; only its path can be changed")
 
 // UpdateSecret replaces the value of an existing internal secret. When the

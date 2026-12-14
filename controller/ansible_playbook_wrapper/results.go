@@ -8,12 +8,12 @@ import (
 
 	cpy "go.nhat.io/cpy/v3"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 )
 
 const (
-	factsStoreModule   = "strangle_facts_store"
-	resultsStoreModule = "strangle_results_store"
+	factsStoreModule   = "strangsible_facts_store"
+	resultsStoreModule = "strangsible_results_store"
 	maxPyMappingDepth  = 32
 )
 
@@ -47,7 +47,7 @@ type Result struct {
 }
 
 // readResults converts the task results, per-host recap and playbook-level
-// errors recorded by the strangle_results callback into Go structs. Missing
+// errors recorded by the strangsible_results callback into Go structs. Missing
 // or malformed fields are skipped: a callback problem must not fail an
 // otherwise successful run.
 func readResults() (hosts []HostSummary, tasks []TaskResult, errs []store.PlaybookLog) {
@@ -131,7 +131,7 @@ func readPlaybookLogs(module *cpy.PyObject, attr string) []store.PlaybookLog {
 	return out
 }
 
-// readFacts converts the facts dict collected by the strangle_facts callback
+// readFacts converts the facts dict collected by the strangsible_facts callback
 // into JSON blobs. Errors are non-fatal: a playbook still succeeds even if a
 // fact value cannot be represented.
 func readFacts() map[string]json.RawMessage {

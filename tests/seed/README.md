@@ -11,12 +11,12 @@ config would erase the dataset.
 
 ## Seed
 
-Strangle creates its own tables; SQLite needs no database server:
+Strangsible creates its own tables; SQLite needs no database server:
 
 ```sh
 go run ./tests/seed \
-  -dsn /tmp/strangle-seed.db \
-  -config-dir /tmp/strangle-seed
+  -dsn /tmp/strangsible-seed.db \
+  -config-dir /tmp/strangsible-seed
 ```
 
 `-config-dir` writes `server.yml`, `project.yml` and a `projects/` tree;
@@ -38,7 +38,7 @@ Useful flags (`go run ./tests/seed -h`):
 
 | Flag                   | Default            | Meaning                                 |
 | ---------------------- | ------------------ | --------------------------------------- |
-| `-dsn`                 | `strangle-seed.db` | SQLite file path or PostgreSQL DSN      |
+| `-dsn`                 | `strangsible-seed.db` | SQLite file path or PostgreSQL DSN      |
 | `-config-dir`          | —                  | Also emit the matching YAML config tree |
 | `-reset`               | `false`            | Delete an existing SQLite file first    |
 | `-seed`                | `1`                | Random seed                             |
@@ -55,9 +55,9 @@ fails overall even with `-failure-rate 0`.
 ## Run with the dataset
 
 ```sh
-go run ./cmd/strangle-server serve \
-  -s /tmp/strangle-seed/server.yml \
-  -p /tmp/strangle-seed/project.yml
+go run ./cmd/strangsible-server serve \
+  -s /tmp/strangsible-seed/server.yml \
+  -p /tmp/strangsible-seed/project.yml
 ```
 
 Open <http://localhost:8080> and log in as `admin` / `admin` (or one of the
@@ -69,7 +69,7 @@ The generator refuses a non-empty database; use `-reset` to replace a SQLite
 file, or drop/recreate the PostgreSQL database.
 
 ```sh
-sqlite3 /tmp/strangle-seed.db "select count(*) from runs;"
+sqlite3 /tmp/strangsible-seed.db "select count(*) from runs;"
 ```
 
 ## Tests

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangsible/auth"
 	"gorm.io/gorm"
 )
 

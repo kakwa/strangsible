@@ -85,12 +85,12 @@ export default function LoginScreen({ onSuccess }) {
           <Center>
             <img
               src="/favicon.svg"
-              alt="Strangle logo"
+              alt="Strangsible logo"
               style={{ height: 112, width: 'auto' }}
             />
           </Center>
           <Title order={3} ta="center">
-            strangle
+            strangsible
           </Title>
           {error && (
             <Alert color="red" title="Sign in failed">

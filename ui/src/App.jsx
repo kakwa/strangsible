@@ -461,8 +461,8 @@ function AppInner({ me, onLogout }) {
           {noAccess ? (
             <Alert color="yellow" title="No access">
               You are signed in as <strong>{me?.username || 'unknown'}</strong>,
-              but your account has no role granting access to Strangle. Ask an
-              administrator to assign you a role (or set a default role).
+              but your account has no role granting access to Strangsible. Ask
+              an administrator to assign you a role (or set a default role).
             </Alert>
           ) : (
             <Routes>

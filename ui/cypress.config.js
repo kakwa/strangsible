@@ -1,4 +1,4 @@
-// The e2e suite runs against a local mock of the strangle API (see
+// The e2e suite runs against a local mock of the strangsible API (see
 // cypress/support/mock-server.mjs), which serves the production build in
 // dist/ together with fixture data shaped exactly like the real API
 // responses. The suite is therefore hermetic: no ansible, no postgres, no

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"golang.org/x/crypto/ssh"
 )
 

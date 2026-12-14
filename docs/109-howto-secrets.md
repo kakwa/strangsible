@@ -5,7 +5,7 @@ title: 'Manage secrets'
 
 # Manage secrets
 
-Strangle keeps encrypted values in the database and injects them into playbook
+Strangsible keeps encrypted values in the database and injects them into playbook
 runs as variables, so playbooks never carry credentials in their files. This
 guide covers the two ways to provide secret values — internal storage and
 Vault/OpenBao — and how playbooks consume, rotate and mask them. For the
@@ -15,7 +15,7 @@ endpoint list and setting fields, see
 ## 1. Store a secret
 
 Internal storage encrypts values at rest with the server's `encryption.key`
-(see [Set up Base Strangle Server](./101-howto-server-setup.md)). Create a
+(see [Set up Base Strangsible Server](./101-howto-server-setup.md)). Create a
 secret in the UI under **Secrets**, or through the API:
 
 ```text
@@ -44,7 +44,7 @@ update time).
 ## 2. Or read from Vault/OpenBao
 
 A secret can instead point at a KV v2 path; the value is resolved from the
-Vault at run time and never stored by Strangle:
+Vault at run time and never stored by Strangsible:
 
 ```yaml
 # in the secret's definition, type: vault
@@ -72,10 +72,10 @@ fails. Full details are in [Vault-backed secrets](./110-howto-vault-secrets.md).
 ## 3. Consume the secret in a playbook
 
 A playbook declares the secret names it uses; the worker resolves them at run
-time and injects one `strangle_secrets` variable:
+time and injects one `strangsible_secrets` variable:
 
 ```yaml
-# strangle.yml
+# .strangsible.yml
 playbooks:
   - name: demo
     playbook: site.yml
@@ -83,7 +83,7 @@ playbooks:
 ```
 
 ```jinja
-{{ strangle_secrets.db_creds }}
+{{ strangsible_secrets.db_creds }}
 ```
 
 A missing secret fails the run before any task starts. Only secrets attached to

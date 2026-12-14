@@ -1,8 +1,8 @@
 package api
 
 import (
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"

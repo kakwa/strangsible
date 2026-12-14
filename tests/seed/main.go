@@ -1,4 +1,4 @@
-// Command strangle-seed fills a fresh strangle database with a deterministic
+// Command strangsible-seed fills a fresh strangsible database with a deterministic
 // test dataset: projects, playbooks, hosts and past playbook runs (a share
 // of them failed). It also creates three UI accounts (password equal to the
 // login) with grants for all, one and two projects. It goes through the
@@ -7,12 +7,12 @@
 //
 // Examples:
 //
-//	go run ./tests/seed -dsn ./strangle-seed.db -reset
-//	go run ./tests/seed -dsn 'postgres://user:pass@localhost/strangle_seed' -config-dir ./tests/seed/generated
+//	go run ./tests/seed -dsn ./strangsible-seed.db -reset
+//	go run ./tests/seed -dsn 'postgres://user:pass@localhost/strangsible_seed' -config-dir ./tests/seed/generated
 //
 // The project database must be empty. -reset deletes a SQLite file first; a
 // PostgreSQL database has to be created empty. -config-dir writes the matching
-// server.yml, project.yml and per-project strangle.yml files so the server
+// server.yml, project.yml and per-project .strangsible.yml files so the server
 // can be started with the same projects/playbooks the seed uses. See
 // README.md in this directory for the full procedure.
 package main
@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
 )
 
 type options struct {
@@ -54,8 +54,8 @@ type options struct {
 
 func main() {
 	var o options
-	flag.StringVar(&o.DSN, "dsn", "strangle-seed.db", "SQLite file path or Postgres DSN to seed")
-	flag.StringVar(&o.ConfigDir, "config-dir", "", "write matching server.yml/project.yml/strangle.yml files here (needed to run the server)")
+	flag.StringVar(&o.DSN, "dsn", "strangsible-seed.db", "SQLite file path or Postgres DSN to seed")
+	flag.StringVar(&o.ConfigDir, "config-dir", "", "write matching server.yml/project.yml/.strangsible.yml files here (needed to run the server)")
 	flag.BoolVar(&o.Reset, "reset", false, "delete an existing SQLite file before seeding (not supported for Postgres)")
 	flag.Int64Var(&o.Seed, "seed", 1, "random seed; the same seed reproduces the same dataset")
 	flag.IntVar(&o.ProjectsMin, "projects-min", 15, "minimum projects")
@@ -551,7 +551,7 @@ func writeConfig(o options, specs []projectSpec) error {
 				return err
 			}
 		}
-		if err := writeFile(filepath.Join(dir, "strangle.yml"), project.String()); err != nil {
+		if err := writeFile(filepath.Join(dir, ".strangsible.yml"), project.String()); err != nil {
 			return err
 		}
 		var inv strings.Builder

@@ -1,7 +1,7 @@
 package ansible_playbook_wrapper
 
 import (
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 	"go.uber.org/zap/zapcore"
 )
 

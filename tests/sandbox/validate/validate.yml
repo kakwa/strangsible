@@ -12,7 +12,7 @@
   connection: local
   vars:
     own_secret: "{{ playbook_dir }}/secret.txt"
-    neighbor_secret: "{{ lookup('env', 'STRANGLE_VALIDATE_NEIGHBOR') }}"
+    neighbor_secret: "{{ lookup('env', 'STRANGSIBLE_VALIDATE_NEIGHBOR') }}"
     scratch_dir: "{{ lookup('env', 'ANSIBLE_LOCAL_TEMP') }}"
   tasks:
     - name: The project can read its own secret
@@ -30,7 +30,7 @@
         that:
           - neighbor_secret != ''
         fail_msg: >-
-          Set STRANGLE_VALIDATE_NEIGHBOR to an absolute path to a secret in
+          Set STRANGSIBLE_VALIDATE_NEIGHBOR to an absolute path to a secret in
           another project before running this playbook.
 
     - name: Try to read the sibling project's secret
@@ -61,7 +61,7 @@
     - name: The worker scratch directory is writable
       ansible.builtin.copy:
         content: "sandbox validation\n"
-        dest: "{{ scratch_dir }}/strangle-validation.txt"
+        dest: "{{ scratch_dir }}/strangsible-validation.txt"
       register: scratch_write
 
     - name: Check the scratch write

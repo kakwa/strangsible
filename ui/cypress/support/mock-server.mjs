@@ -1,4 +1,4 @@
-// Mock strangle API for the Cypress e2e suite.
+// Mock strangsible API for the Cypress e2e suite.
 //
 // Serves the production build in dist/ (with SPA fallback) plus fixed fixture
 // data for the versioned, project-scoped API. There are deliberately no
@@ -629,7 +629,7 @@ function projectDetail(project) {
 // cookie except health, login, logout and me. The single account is
 // admin/secret. User tokens are global: one token works against every project.
 
-const SESSION_COOKIE = 'strangle_session'
+const SESSION_COOKIE = 'strangsible_session'
 const USERS = { admin: 'secret' }
 const SESSION_TTL_MS = 12 * HOUR
 const sessions = new Map() // token -> { username, expires }
@@ -661,7 +661,7 @@ function sessionOf(req) {
 
 function bearerOf(req) {
   const auth = req.headers.authorization || ''
-  const x = req.headers['x-strangle-token']
+  const x = req.headers['x-strangsible-token']
   const header = x && !auth ? `Bearer ${x}` : auth
   const m = header.match(/^Bearer (.+)$/)
   return m ? m[1] : null
@@ -916,7 +916,7 @@ function triggerRun(req, res, project, playbook, host) {
 const OPENAPI_SPEC = {
   openapi: '3.1.0',
   info: {
-    title: 'Strangle API',
+    title: 'Strangsible API',
     version: 'v1',
     description:
       'Versioned HTTP API for inspecting and administering Ansible playbook projects.',
@@ -1344,7 +1344,11 @@ const OPENAPI_SPEC = {
   },
   components: {
     securitySchemes: {
-      sessionCookie: { type: 'apiKey', in: 'cookie', name: 'strangle_session' },
+      sessionCookie: {
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'strangsible_session',
+      },
       userBearer: { type: 'http', scheme: 'bearer' },
     },
     schemas: {
@@ -1935,6 +1939,6 @@ createServer((req, res) => {
   return serveStatic(req, res, url)
 }).listen(PORT, '127.0.0.1', () => {
   console.log(
-    `mock strangle server on http://127.0.0.1:${PORT} (serving ${dist})`,
+    `mock strangsible server on http://127.0.0.1:${PORT} (serving ${dist})`,
   )
 })

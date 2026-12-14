@@ -1,4 +1,4 @@
-"""Ansible callback that records structured results for strangle.
+"""Ansible callback that records structured results for strangsible.
 
 The runner owns the embedded interpreter, so task outcomes, the PLAY RECAP
 counters and playbook-level errors are stored as Python objects in a module.
@@ -14,8 +14,8 @@ from typing import Any
 from ansible.plugins.callback import CallbackBase
 from ansible.playbook.task_include import TaskInclude
 
-_STORE = 'strangle_results_store'
-_DISPLAY_PATCHED = '_strangle_display_patched'
+_STORE = 'strangsible_results_store'
+_DISPLAY_PATCHED = '_strangsible_display_patched'
 
 
 def _results_store() -> types.ModuleType:
@@ -92,7 +92,7 @@ def _text(value: Any) -> str:
 class CallbackModule(CallbackBase):
     CALLBACK_VERSION = 2.0
     CALLBACK_TYPE = 'aggregate'
-    CALLBACK_NAME = 'strangle_results'
+    CALLBACK_NAME = 'strangsible_results'
     CALLBACK_NEEDS_ENABLED = True
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

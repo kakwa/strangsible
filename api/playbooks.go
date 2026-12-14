@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
 

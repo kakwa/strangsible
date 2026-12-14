@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

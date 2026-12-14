@@ -2,7 +2,7 @@ import React, {useState, useCallback} from 'react';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 
 const slideData = [
-  {src: '/img/strangle_logo.svg', alt: 'Strangle logo', caption: 'An Ansible Control Server to run your Playbooks'},
+  {src: '/img/strangsible_logo.svg', alt: 'Strangsible logo', caption: 'An Ansible Control Server to run your Playbooks'},
   {src: '/img/screenshots/00-login.png', alt: 'Login screen', caption: 'Sign in with local or OIDC authentication'},
   {src: '/img/screenshots/01-dashboard.png', alt: 'Dashboard', caption: 'Dashboard with project status at a glance'},
   {src: '/img/screenshots/02-playbooks.png', alt: 'Playbooks', caption: 'Playbooks, schedules, and run history'},
@@ -36,7 +36,7 @@ export default function ScreenshotCarousel() {
     <div
       className="screenshot-carousel"
       aria-roledescription="carousel"
-      aria-label="Strangle screenshots">
+      aria-label="Strangsible screenshots">
       <div className="screenshot-carousel-frame">
         <button
           type="button"

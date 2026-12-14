@@ -10,7 +10,7 @@ slug: /internals/architecture
 
 ```mermaid
 flowchart TB
-    subgraph master["strangle-server serve (master)"]
+    subgraph master["strangsible-server serve (master)"]
         direction TB
         http["config, HTTP (/api/v1, UI, Swagger)"]
         pm["project_manager: git checkout/sync/reload"]
@@ -19,7 +19,7 @@ flowchart TB
         sch["scheduler + River client"]
     end
 
-    subgraph worker["strangle-server worker --socket ... (× workers per project)"]
+    subgraph worker["strangsible-server worker --socket ... (× workers per project)"]
         direction TB
         cpy["embedded CPython + Ansible"]
         ssh["SSH managers (one per playbook scope)"]
@@ -43,11 +43,11 @@ A job is a `(project, playbook)` pair with cron precedence **job → project →
 | `TaskState`  | Latest state per host/task; internal                                         |
 | `Host`       | Project/name/playbook/inventory identity, last status, latest facts          |
 
-Housekeeping prunes finished runs and stale hosts with per-project overrides. Git hooks re-sync a checkout and reload `strangle.yml`; the scheduler picks changes up in about 10 seconds. SSH managers pool connections per playbook scope across runs.
+Housekeeping prunes finished runs and stale hosts with per-project overrides. Git hooks re-sync a checkout and reload `.strangsible.yml`; the scheduler picks changes up in about 10 seconds. SSH managers pool connections per playbook scope across runs.
 
 ## Secrets
 
-Only secret names cross the master→worker RPC path. The worker resolves them from the project's store or Vault, writes a per-run `0600` extra-vars file, passes it to Ansible and deletes it. A missing name fails the run before any task starts. Ansible receives one `strangle_secrets` dictionary; JSON objects/arrays are passed structured.
+Only secret names cross the master→worker RPC path. The worker resolves them from the project's store or Vault, writes a per-run `0600` extra-vars file, passes it to Ansible and deletes it. A missing name fails the run before any task starts. Ansible receives one `strangsible_secrets` dictionary; JSON objects/arrays are passed structured.
 
 Because `--diff` is always on, the worker anonymizes each secret value, each string leaf of structured values and previous values from `__old_values__` before replying. Masking covers task diffs/errors, facts and the 4 KiB failure tail; the full transcript is never retained. Internal secret values are always encrypted at rest.
 

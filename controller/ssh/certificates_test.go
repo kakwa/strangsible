@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"golang.org/x/crypto/ssh"
@@ -125,7 +125,7 @@ var _ = Describe("VaultProvider", func() {
 				logins++
 				mu.Unlock()
 				_, _ = w.Write([]byte(`{"auth":{"client_token":"vault-token","lease_duration":3600}}`))
-			case "/v1/ssh-lab/sign/strangle":
+			case "/v1/ssh-lab/sign/strangsible":
 				if got := r.Header.Get("X-Vault-Token"); got != "vault-token" {
 					Fail(fmt.Sprintf("X-Vault-Token = %q", got))
 				}
@@ -178,7 +178,7 @@ var _ = Describe("VaultProvider", func() {
 					Addr:      server.URL,
 					Namespace: "lab",
 					Mount:     "ssh-lab",
-					Role:      "strangle",
+					Role:      "strangsible",
 					RoleID:    "role",
 					SecretID:  "secret",
 				},

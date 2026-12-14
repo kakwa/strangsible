@@ -3,9 +3,9 @@ package housekeeping
 import (
 	"context"
 
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/model"
-	"github.com/kakwa/strangle/utils/logging"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
 

@@ -18,7 +18,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Proxy API calls to the strangle server during development.
+      // Proxy API calls to the strangsible server during development.
       '/api': 'http://localhost:8080',
     },
   },

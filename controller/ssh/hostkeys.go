@@ -10,8 +10,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/kakwa/strangle/config"
-	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/config"
+	store "github.com/kakwa/strangsible/model"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )

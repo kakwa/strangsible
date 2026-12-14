@@ -3,7 +3,7 @@ package project_manager
 import (
 	"context"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 )
 
 // Syncer syncs a git-backed project. It is implemented by Manager and is the

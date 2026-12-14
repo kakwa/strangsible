@@ -10,7 +10,7 @@ import ApiReferenceLink from '@site/src/components/ApiReferenceLink';
 The complete OpenAPI reference is available here: <ApiReferenceLink />
 
 > [!TIP]
-> The OpenAPI documentation is also integrated into the Strangle Server, with interactive mode enabled
+> The OpenAPI documentation is also integrated into the Strangsible Server, with interactive mode enabled
 
 ## Main URIs
 

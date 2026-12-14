@@ -1,7 +1,7 @@
 package ansible_playbook_wrapper_test
 
 import (
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"os"
 	"os/signal"
 	"path/filepath"

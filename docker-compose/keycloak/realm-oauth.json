@@ -12,23 +12,23 @@
     "realm": [
       {
         "name": "admin",
-        "description": "Strangle admin role"
+        "description": "Strangsible admin role"
       },
       {
         "name": "secret-manager",
-        "description": "Strangle secret-manager role"
+        "description": "Strangsible secret-manager role"
       },
       {
         "name": "user",
-        "description": "Strangle user role"
+        "description": "Strangsible user role"
       },
       {
         "name": "machine",
-        "description": "Strangle machine role"
+        "description": "Strangsible machine role"
       },
       {
         "name": "viewer",
-        "description": "Strangle viewer role"
+        "description": "Strangsible viewer role"
       }
     ]
   },
@@ -126,12 +126,12 @@
   ],
   "clients": [
     {
-      "clientId": "strangle",
-      "name": "Strangle",
+      "clientId": "strangsible",
+      "name": "Strangsible",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
-      "secret": "strangle-secret",
+      "secret": "strangsible-secret",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,

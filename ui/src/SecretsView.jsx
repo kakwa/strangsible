@@ -19,7 +19,7 @@ import { asArray, projectPath, readJSON, requestError } from './api'
 import { fmtTime } from './format'
 
 // SecretsView is project-scoped: it stores, rotates and deletes the secret
-// values that playbooks reference through the `secrets:` list in strangle.yml.
+// values that playbooks reference through the `secrets:` list in .strangsible.yml.
 // The API never returns values: the view only confirms the identity of a
 // stored or rotated secret and manages the rows in the list.
 export function SecretsView({ project }) {

@@ -1,9 +1,9 @@
-// Package cipher provides the symmetric at-rest encryption strangle uses to
+// Package cipher provides the symmetric at-rest encryption strangsible uses to
 // protect secret values and SSH private keys stored in the database.
 //
 // Values are encrypted with AES-GCM using a key from server.yml. Every
-// non-empty encrypted value carries a "strangle:" prefix; Decrypt rejects
-// values without it, since strangle never stores sensitive material in
+// non-empty encrypted value carries a "strangsible:" prefix; Decrypt rejects
+// values without it, since strangsible never stores sensitive material in
 // clear.
 package cipher
 
@@ -19,13 +19,13 @@ import (
 )
 
 // prefix marks an encrypted value. Plain values never carry it.
-const prefix = "strangle:"
+const prefix = "strangsible:"
 
 // ErrNotEncrypted is returned by Decrypt for a non-empty value without the
-// encrypted prefix. strangle never stores sensitive values in clear, so such
+// encrypted prefix. strangsible never stores sensitive values in clear, so such
 // a value is not something this server wrote (for example a row from a
 // database created before encryption was enabled).
-var ErrNotEncrypted = errors.New(`cipher: value is not encrypted (missing "strangle:" prefix)`)
+var ErrNotEncrypted = errors.New(`cipher: value is not encrypted (missing "strangsible:" prefix)`)
 
 // ErrDecrypt is returned when a value with the encrypted prefix cannot be
 // decrypted, for example because the key changed or the row is corrupt.
@@ -73,7 +73,7 @@ func (c *Cipher) Encrypt(v string) (string, error) {
 
 // Decrypt restores a value produced by Encrypt. Empty values are returned
 // unchanged; a non-empty value without the encrypted prefix is an error,
-// since strangle never stores sensitive values in clear.
+// since strangsible never stores sensitive values in clear.
 func (c *Cipher) Decrypt(v string) (string, error) {
 	if v == "" {
 		return "", nil

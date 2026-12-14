@@ -6,7 +6,7 @@ package jobprotocol
 import (
 	"encoding/json"
 
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/model"
 )
 
 // ServiceName is the net/rpc service name both sides register and call.

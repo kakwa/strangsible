@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangsible/config"
 	"github.com/labstack/echo/v5"
 )
 

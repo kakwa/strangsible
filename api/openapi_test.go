@@ -9,11 +9,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangsible/auth"
+	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/controller"
+	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	swag "github.com/swaggo/swag/v2"
@@ -96,7 +96,7 @@ var _ = Describe("Generated OpenAPI spec", func() {
 		spec := generatedSpec(GinkgoT())
 
 		Expect(spec.OpenAPI).To(HavePrefix("3.1"), "openapi = %q, want 3.1.x", spec.OpenAPI)
-		Expect(spec.Info.Title).To(Equal("Strangle API"))
+		Expect(spec.Info.Title).To(Equal("Strangsible API"))
 		Expect(spec.Info.Version).To(Equal("v1"))
 		Expect(len(spec.Paths)).To(BeNumerically(">=", 18), "want the whole versioned API")
 

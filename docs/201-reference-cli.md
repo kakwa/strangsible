@@ -8,14 +8,14 @@ title: 'Command line'
 ## Help
 
 ```sh
-strangle-server help
-strangle-server [command] --help
+strangsible-server help
+strangsible-server [command] --help
 ```
 
-## Starting Strangle Server
+## Starting Strangsible Server
 
 ```sh
-strangle-server serve -s path/to/server.yml -p path/to/project.yml
+strangsible-server serve -s path/to/server.yml -p path/to/project.yml
 ```
 
 # Managing local users
@@ -23,25 +23,25 @@ strangle-server serve -s path/to/server.yml -p path/to/project.yml
 Create:
 
 ```sh
-strangle-server user -s path/to/server.yml add <USER_NAME> --role <ROLE> [--password-stdin]
+strangsible-server user -s path/to/server.yml add <USER_NAME> --role <ROLE> [--password-stdin]
 ```
 
 Update:
 
 ```sh
-strangle-server user update <USER_NAME> --role <ROLE> [--password-stdin]
+strangsible-server user update <USER_NAME> --role <ROLE> [--password-stdin]
 ```
 
 List:
 
 ```sh
-strangle-server user list
+strangsible-server user list
 ```
 
 Remove:
 
 ```sh
-strangle-server user remove <USER_NAME>
+strangsible-server user remove <USER_NAME>
 ```
 
 ## Workers
@@ -50,11 +50,11 @@ strangle-server user remove <USER_NAME>
 > not for direct use. Run it only as an internal child of `serve`.
 
 ```sh
-strangle-server worker --socket ... --worker-id ... [-s server.yml -p project.yml ...]
+strangsible-server worker --socket ... --worker-id ... [-s server.yml -p project.yml ...]
 ```
 
 ## Shell completion
 
 ```sh
-strangle-server completion bash|zsh|fish|powershell > completion-script
+strangsible-server completion bash|zsh|fish|powershell > completion-script
 ```

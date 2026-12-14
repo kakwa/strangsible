@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kakwa/strangle/controller/jobmanager"
-	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangsible/controller/jobmanager"
+	store "github.com/kakwa/strangsible/model"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"

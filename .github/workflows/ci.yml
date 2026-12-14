@@ -12,13 +12,13 @@ jobs:
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
-      STRANGLE_TEST_DSN: postgres://postgres@127.0.0.1:5432/postgres
+      STRANGSIBLE_TEST_DSN: postgres://postgres@127.0.0.1:5432/postgres
       # The live LDAP suites (auth package, api login/ldap) run against the
       # compose stack's directory: plain LDAP on 1389, LDAPS on 1636 with the
       # repo's test CA. Absolute path because ginkgo -r runs each package
       # from its own directory (same reasoning as scripts/run-with-deps.sh).
-      STRANGLE_TEST_LDAP_URL: ldap://127.0.0.1:1389
-      STRANGLE_TEST_LDAP_CA_FILE: ${{ github.workspace }}/docker-compose/ldap/certs/ca.crt
+      STRANGSIBLE_TEST_LDAP_URL: ldap://127.0.0.1:1389
+      STRANGSIBLE_TEST_LDAP_CA_FILE: ${{ github.workspace }}/docker-compose/ldap/certs/ca.crt
     steps:
       - uses: actions/checkout@v7
 
@@ -27,7 +27,7 @@ jobs:
         # suites use (make start-deps / scripts/run-with-deps.sh), so CI and
         # local runs cannot drift apart. --wait blocks until each service's
         # health check passes; the Vault check only passes once its init
-        # script has configured the KV mount and the strangle AppRole.
+        # script has configured the KV mount and the strangsible AppRole.
         run: docker compose -f docker-compose/docker-compose.yml up -d --wait postgres vault ldap
 
       - uses: actions/setup-go@v7
@@ -48,16 +48,16 @@ jobs:
       - name: Export Vault AppRole credentials
         # The live-Vault integration tests and the API suites skip unless
         # these are set; the compose stack's Vault is a dev server with the
-        # root token "root", and its init script created the strangle AppRole.
+        # root token "root", and its init script created the strangsible AppRole.
         run: |
           VAULT=http://127.0.0.1:8200
-          ROLE_ID=$(curl -sf "$VAULT/v1/auth/approle/role/strangle/role-id" | jq -r .data.role_id)
+          ROLE_ID=$(curl -sf "$VAULT/v1/auth/approle/role/strangsible/role-id" | jq -r .data.role_id)
           SECRET_ID=$(curl -sf -X POST -H "X-Vault-Token: root" -d '{}' \
-            "$VAULT/v1/auth/approle/role/strangle/secret-id" | jq -r .data.secret_id)
+            "$VAULT/v1/auth/approle/role/strangsible/secret-id" | jq -r .data.secret_id)
           {
-            echo "STRANGLE_TEST_VAULT_ADDR=$VAULT"
-            echo "STRANGLE_TEST_VAULT_ROLE_ID=$ROLE_ID"
-            echo "STRANGLE_TEST_VAULT_SECRET_ID=$SECRET_ID"
+            echo "STRANGSIBLE_TEST_VAULT_ADDR=$VAULT"
+            echo "STRANGSIBLE_TEST_VAULT_ROLE_ID=$ROLE_ID"
+            echo "STRANGSIBLE_TEST_VAULT_SECRET_ID=$SECRET_ID"
           } >> "$GITHUB_ENV"
 
       - name: Vet
@@ -122,7 +122,7 @@ jobs:
 
       - name: Build
         # make build regenerates the OpenAPI document and the UI bundle first,
-        # then compiles bin/strangle-server with the UI embedded.
+        # then compiles bin/strangsible-server with the UI embedded.
         run: make build
 
       - name: Vulnerability check

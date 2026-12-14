@@ -1,5 +1,5 @@
 # Self-contained demo project: a local playbook applied to localhost.
-# Paths resolve against this file's directory; see tests/demo/strangle.yml.
+# Paths resolve against this file's directory; see tests/demo/.strangsible.yml.
 projects:
   - name: demo
     path: ../tests/demo

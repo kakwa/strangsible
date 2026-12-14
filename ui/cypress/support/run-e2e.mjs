@@ -1,4 +1,4 @@
-// Runs the Cypress e2e suite against the local mock strangle server.
+// Runs the Cypress e2e suite against the local mock strangsible server.
 //
 // Cypress 16 removed the e2e `webServer` config option, so the mock server is
 // managed here: it is spawned before `cypress run` starts, the runner waits
