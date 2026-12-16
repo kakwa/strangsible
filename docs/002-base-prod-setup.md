@@ -10,7 +10,8 @@ these Ansible playbooks are specific to the author's home infrastructure.
 
 But it will walk you through a more real-world basic setup:
 install from a package, PostgreSQL setup, SSH deploy keys, GitHub integration,
-multi-project configuration and short-lived SSH certificates.
+multi-project configuration, short-lived SSH user certificates and signed host
+keys (host certificates).
 
 This page serves as inspiration for documenting your own base deployment.
 
@@ -374,7 +375,67 @@ on the first run. See
 [Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md)
 for static key configuration.
 
-## 9. Set file permissions
+## 9. Sign host keys (host certificates)
+
+To trust hosts without per-host approval in the UI, sign each host's SSH host
+key with a host CA and verify certificates against it (`host_key_policy: ca`).
+
+Generate the host CA once (private key stays on the signing/provisioning side;
+the public key is what Strangsible trusts):
+
+```sh
+ssh-keygen -N '' -C strangsible-host-ca -f /etc/strangsible/ssh/host_ca
+```
+
+Declare the CA in `project.yml` and reference it from `.strangsible.yml`:
+
+```yaml
+# project.yml (inside a project entry)
+    ssh_host_keys:
+      - name: main_ca
+        ca_files:
+          - /etc/strangsible/ssh/host_ca.pub
+```
+
+```yaml
+# .strangsible.yml
+options:
+  ssh:
+    host_key_policy: ca
+    host_key: main_ca
+```
+
+Sign a Debian target's host key and configure `sshd` to present the certificate
+(run from the Strangsible host, which holds the host CA private key). The `-n`
+principals must cover every name Strangsible dials (FQDN, short name, IP as
+needed):
+
+```sh
+TARGET=ansible-master.int.kakwalab.ovh
+SSH_USER=kakwa
+SUDO=sudo # empty when logging in as root
+
+# Fetch the host public key and sign it (-h = host cert).
+scp "$SSH_USER@$TARGET:/etc/ssh/ssh_host_ed25519_key.pub" /tmp/${TARGET}.host.pub
+ssh-keygen -s /etc/strangsible/ssh/host_ca -h \
+  -I "host-${TARGET%%.*}" -n "${TARGET%%.*},${TARGET}" -V +52w /tmp/${TARGET}.host.pub
+
+# Install the certificate and point sshd at it.
+scp /tmp/${TARGET}.host-cert.pub "$SSH_USER@$TARGET:/tmp/ssh_host_ed25519_key-cert.pub"
+ssh "$SSH_USER@$TARGET" "
+  set -eu
+  $SUDO install -o root -g root -m 0644 /tmp/ssh_host_ed25519_key-cert.pub /etc/ssh/ssh_host_ed25519_key-cert.pub
+  printf '%s\n' 'HostCertificate /etc/ssh/ssh_host_ed25519_key-cert.pub' | $SUDO tee /etc/ssh/sshd_config.d/99-strangsible-hostcert.conf > /dev/null
+  $SUDO systemctl restart ssh
+"
+rm -f /tmp/${TARGET}.host.pub /tmp/${TARGET}.host-cert.pub
+```
+
+Re-run the signing step after a host-key rotation or rebuild (the certificate
+does not travel with the key). For cloud-init first-boot signing, see
+[Set up SSH host keys](./106-howto-ssh-host-keys.md).
+
+## 10. Set file permissions
 
 Make the private keys and configuration readable by the `strangsible` service
 group, while keeping them writable only by root.
@@ -387,7 +448,7 @@ chown root:strangsible /etc/strangsible/server.yml /etc/strangsible/project.yml
 chmod 640 /etc/strangsible/server.yml /etc/strangsible/project.yml
 ```
 
-## 10. Create an admin user
+## 11. Create an admin user
 
 Create the author's local administrator account (`kakwa`) used to log in to the
 web UI and API. The command prompts for the password; set
@@ -397,7 +458,7 @@ web UI and API. The command prompts for the password; set
 strangsible-server user add kakwa --role admin -s /etc/strangsible/server.yml
 ```
 
-## 11. Start the service
+## 12. Start the service
 
 Enable the service at boot and start it now. The database schema is
 created/migrated automatically at startup.
