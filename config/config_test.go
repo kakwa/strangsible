@@ -1195,7 +1195,6 @@ playbooks:
       ssh:
         enabled: true
         private_key: deploy
-        certificate: lab
         host_key_policy: auto
 `
 		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangsible)
@@ -1206,6 +1205,35 @@ playbooks:
 		Expect(project.Playbooks).To(HaveLen(1))
 		ssh := project.Playbooks[0].Options.SSH
 		Expect(ssh.PrivateKeyFile).To(Equal(paths["key"]))
+		// No certificate configured: no cert is attached.
+		Expect(ssh.Certificate).To(BeNil())
+		// The auto policy trusts the database, so no verification files.
+		Expect(ssh.KnownHostsFile).To(BeEmpty())
+		Expect(ssh.CAFiles).To(BeEmpty())
+	})
+
+	It("resolves a certificate label into the runtime config (ephemeral subject key)", func() {
+		strangsible := `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    options:
+      ssh:
+        enabled: true
+        certificate: lab
+        host_key_policy: auto
+`
+		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangsible)
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("one")
+		Expect(ok).To(BeTrue())
+		Expect(project.Playbooks).To(HaveLen(1))
+		ssh := project.Playbooks[0].Options.SSH
+		// Certificate mode generates an ephemeral subject key per refresh; no
+		// static key file is loaded.
+		Expect(ssh.PrivateKeyFile).To(BeEmpty())
 		cert := ssh.Certificate
 		Expect(cert).NotTo(BeNil())
 		Expect(cert.Backend).To(Equal(CertificateInternal))
@@ -1261,7 +1289,8 @@ playbooks:
     inventory: inventory
     options:
       ssh:
-        certificate: lab
+        host_key: gh
+        host_key_policy: known_hosts
 `
 		serverPath, projectPath, paths := writeLabelFiles("", projectSSHLabels, strangsible)
 		cfg, err := Load(serverPath, projectPath)
@@ -1269,8 +1298,7 @@ playbooks:
 		project, _ := cfg.Project("one")
 		ssh := project.Playbooks[0].Options.SSH
 		Expect(ssh.PrivateKeyFile).To(Equal(paths["key"]))
-		Expect(ssh.Certificate).NotTo(BeNil())
-		Expect(ssh.Certificate.Internal.CAKeyFile).To(Equal(paths["ca"]))
+		Expect(ssh.KnownHostsFile).To(Equal(paths["kh"]))
 	})
 
 	It("applies the vault defaults at project.yml load time", func() {
@@ -1278,9 +1306,6 @@ playbooks:
 projects:
   - name: one
     path: __TARGET__
-    ssh_keys:
-      - name: deploy
-        private_key_file: keys/id_ed25519
     ssh_certificates:
       - name: lab
         backend: vault
@@ -1299,7 +1324,6 @@ playbooks:
     inventory: inventory
     options:
       ssh:
-        private_key: deploy
         certificate: lab
 `
 		serverPath, projectPath, _ := writeLabelFiles("", project, strangsible)
@@ -1316,6 +1340,8 @@ playbooks:
 		Expect(cert.Vault.AuthMount).To(Equal("approle"))
 		Expect(cert.Vault.RoleID).To(Equal("r"))
 		Expect(cert.Vault.SecretID).To(Equal("s"))
+		// Certificate mode uses an ephemeral subject key.
+		Expect(project2.Playbooks[0].Options.SSH.PrivateKeyFile).To(BeEmpty())
 	})
 
 	It("hard-rejects file paths in .strangsible.yml", func() {
