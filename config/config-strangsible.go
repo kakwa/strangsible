@@ -701,15 +701,16 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 		if err != nil {
 			return o, fmt.Errorf("ssh.certificate %q: %w", s.Certificate, err)
 		}
-		if s.PrivateKey == "" {
-			return o, errors.New("ssh.certificate requires ssh.private_key (the certificate subject)")
+		if s.PrivateKey != "" {
+			return o, errors.New("ssh.certificate uses an ephemeral subject key and does not take ssh.private_key")
 		}
 		if o.SSH.UseAgent {
-			return o, errors.New("ssh.certificate does not support ssh.use_agent; use ssh.private_key")
+			return o, errors.New("ssh.certificate does not support ssh.use_agent")
 		}
-		if o.SSH.PrivateKeyFile == "" {
-			return o, fmt.Errorf("ssh.private_key %q has no private_key_file; certificate subjects must be file-backed keys", s.PrivateKey)
-		}
+		// Certificate mode generates an ephemeral subject key per refresh; no
+		// static key file is loaded.
+		o.SSH.PrivateKeyFile = ""
+		o.SSH.PrivateKeyPassphrase = ""
 		o.SSH.Certificate = &cert
 	}
 	return o, nil

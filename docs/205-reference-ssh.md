@@ -18,16 +18,16 @@ unknown labels fail the config load. See the
 
 ## SSH options
 
-| Parameter         | Default        | Example      | Description                                                                                              |
-| ----------------- | -------------- | ------------ | -------------------------------------------------------------------------------------------------------- |
-| `user`            | `options.user` | `deploy`     | Fallback user.                                                                                           |
-| `port`            | `22`           | `2222`       | Fallback port.                                                                                           |
-| `private_key`     | —              | `deploy`     | Name of an `ssh_keys` entry in `project.yml`; selects the static signer (and certificate subject).       |
-| `use_agent`       | `false`        | `true`       | Use `SSH_AUTH_SOCK` keys.                                                                                |
-| `password`        | —              | `<password>` | Password authentication fallback (discouraged).                                                          |
-| `host_key_policy` | `api`          | `ca`         | `api`, `known_hosts`, `ca`, `auto` or `insecure`.                                                        |
-| `host_key`        | —              | `lab`        | Name of an `ssh_host_keys` entry in `project.yml`; required by the `known_hosts` and `ca` policies only. |
-| `certificate`     | —              | `lab`        | Name of an`ssh_certificates` entry in `project.yml`; enables short-lived user certificates.              |
+| Parameter         | Default        | Example      | Description                                                                                                                            |
+| ----------------- | -------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`            | `options.user` | `deploy`     | Fallback user.                                                                                                                         |
+| `port`            | `22`           | `2222`       | Fallback port.                                                                                                                         |
+| `private_key`     | —              | `deploy`     | Name of an `ssh_keys` entry in `project.yml`; selects the static signer. Not used with `certificate`.                                  |
+| `use_agent`       | `false`        | `true`       | Use `SSH_AUTH_SOCK` keys.                                                                                                              |
+| `password`        | —              | `<password>` | Password authentication fallback (discouraged).                                                                                        |
+| `host_key_policy` | `api`          | `ca`         | `api`, `known_hosts`, `ca`, `auto` or `insecure`.                                                                                      |
+| `host_key`        | —              | `lab`        | Name of an `ssh_host_keys` entry in `project.yml`; required by the `known_hosts` and `ca` policies only.                               |
+| `certificate`     | —              | `lab`        | Name of an `ssh_certificates` entry in `project.yml`; enables short-lived user certificates (ephemeral subject key, no `private_key`). |
 
 ## Example
 
@@ -39,8 +39,8 @@ can be set at the project level and overridden per playbook under `playbooks[].o
 options:
   ssh:
     # -- Authentication ------------------------------------------------------
-    # Static key: the name of an ssh_keys entry in project.yml (used when no
-    # certificate is configured).
+    # Static key (when NOT using a certificate): the name of an ssh_keys entry
+    # in project.yml.
     private_key: deploy
     use_agent: false # true: use keys from SSH_AUTH_SOCK
     password: '<password>' # password fallback; discouraged, prefer keys/certificates
@@ -56,8 +56,9 @@ options:
     host_key: lab
 
     # -- Short-lived user certificates ---------------------------------------
-    # The name of an ssh_certificates entry in project.yml; strangsible issues a
-    # short-lived certificate on dial instead of sending the static key.
+    # The name of an ssh_certificates entry in project.yml; strangible generates
+    # an ephemeral subject key and issues a short-lived certificate on dial.
+    # Do not set private_key when using a certificate.
     certificate: lab
 
 playbooks:

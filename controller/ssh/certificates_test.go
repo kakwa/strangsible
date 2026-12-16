@@ -62,10 +62,8 @@ func certificateFromSigner(t GinkgoTInterface, signer ssh.Signer) *ssh.Certifica
 
 var _ = Describe("InternalCAProvider", func() {
 	It("issues a user certificate that verifies against the CA, caches it and refreshes after the deadline", func() {
-		_, subjectPath := testSignerFile(GinkgoT(), "id_ed25519")
 		authority, caPath := testSignerFile(GinkgoT(), "ca_ed25519")
 		conf := cfg.SSHConfig{
-			PrivateKeyFile: subjectPath,
 			Certificate: &cfg.CertificateConfig{
 				Backend:     cfg.CertificateInternal,
 				TTL:         time.Minute,
@@ -104,7 +102,6 @@ var _ = Describe("InternalCAProvider", func() {
 
 var _ = Describe("VaultProvider", func() {
 	It("logs in once, signs through Vault and refreshes the certificate after the deadline", func() {
-		_, subjectPath := testSignerFile(GinkgoT(), "id_ed25519")
 		authority, _ := testSignerFile(GinkgoT(), "vault_ca_ed25519")
 		var logins, signs int
 		var mu sync.Mutex
@@ -168,7 +165,6 @@ var _ = Describe("VaultProvider", func() {
 		defer server.Close()
 
 		conf := cfg.SSHConfig{
-			PrivateKeyFile: subjectPath,
 			Certificate: &cfg.CertificateConfig{
 				Backend:     cfg.CertificateVault,
 				TTL:         2 * time.Minute,

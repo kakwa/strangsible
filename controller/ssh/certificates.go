@@ -3,6 +3,7 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -45,18 +46,14 @@ func newSignerProvider(conf cfg.SSHConfig, static []ssh.Signer) (SignerProvider,
 		return &staticSignerProvider{signers: static}, nil
 	}
 
-	// Certificate providers sign the public half of this key. The private key
-	// stays local; only the public key is sent to Vault.
-	subject, err := loadPrivateKey(conf.PrivateKeyFile, conf.PrivateKeyPassphrase)
-	if err != nil {
-		return nil, err
-	}
-
+	// Certificate mode uses an ephemeral subject keypair generated per
+	// refresh. The private key stays in memory; only the public key is
+	// signed by the CA (and only the public key is sent to Vault).
 	switch conf.Certificate.Backend {
 	case cfg.CertificateInternal:
-		return newInternalCAProvider(conf, subject)
+		return newInternalCAProvider(conf)
 	case cfg.CertificateVault:
-		return newVaultProvider(conf, subject)
+		return newVaultProvider(conf)
 	default:
 		return nil, fmt.Errorf("unsupported certificate backend %q", conf.Certificate.Backend)
 	}
@@ -94,8 +91,9 @@ func renewalDeadline(validBefore time.Time, ttl time.Duration) time.Time {
 }
 
 // internalCAProvider signs short-lived user certificates with a local CA key.
+// A fresh ephemeral subject keypair is generated on each refresh; only the
+// public key is signed, and the private key never leaves memory.
 type internalCAProvider struct {
-	subject     ssh.Signer
 	authority   ssh.Signer
 	principals  []string
 	keyIDPrefix string
@@ -106,7 +104,7 @@ type internalCAProvider struct {
 	refreshAt time.Time
 }
 
-func newInternalCAProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, error) {
+func newInternalCAProvider(conf cfg.SSHConfig) (SignerProvider, error) {
 	path := conf.Certificate.Internal.CAKeyFile
 	if path == "" {
 		return nil, fmt.Errorf("internal certificate backend requires ca_key_file")
@@ -121,12 +119,23 @@ func newInternalCAProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvid
 		return nil, fmt.Errorf("parse SSH certificate CA key %q: %w", path, err)
 	}
 	return &internalCAProvider{
-		subject:     subject,
 		authority:   authority,
 		principals:  append([]string(nil), conf.Certificate.Principals...),
 		keyIDPrefix: conf.Certificate.KeyIDPrefix,
 		ttl:         conf.Certificate.TTL,
 	}, nil
+}
+
+func generateSubjectSigner() (ssh.Signer, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate ephemeral SSH subject key: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, fmt.Errorf("build ephemeral SSH subject signer: %w", err)
+	}
+	return signer, nil
 }
 
 func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
@@ -138,9 +147,14 @@ func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, erro
 		return []ssh.Signer{p.signer}, p.refreshAt, nil
 	}
 
+	subject, err := generateSubjectSigner()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
 	validBefore := now.Add(p.ttl)
 	cert := &ssh.Certificate{
-		Key:             p.subject.PublicKey(),
+		Key:             subject.PublicKey(),
 		CertType:        ssh.UserCert,
 		KeyId:           fmt.Sprintf("%s-%d", p.keyIDPrefix, now.Unix()),
 		ValidPrincipals: certPrincipals(p.principals, ep.User),
@@ -151,7 +165,7 @@ func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, erro
 	if err := cert.SignCert(rand.Reader, p.authority); err != nil {
 		return nil, time.Time{}, fmt.Errorf("sign SSH user certificate: %w", err)
 	}
-	signer, err := ssh.NewCertSigner(cert, p.subject)
+	signer, err := ssh.NewCertSigner(cert, subject)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("create certificate signer: %w", err)
 	}
@@ -163,12 +177,11 @@ func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, erro
 func (p *internalCAProvider) Close() error { return nil }
 
 // vaultProvider authenticates with AppRole and asks Vault's SSH secrets engine
-// to sign the subject's public key. Only public keys and the requested
-// principals/TTL cross the network.
+// to sign an ephemeral subject public key. The private key stays in memory;
+// only public keys and the requested principals/TTL cross the network.
 type vaultProvider struct {
 	conf        cfg.VaultCertificateConfig
 	httpClient  *http.Client
-	subject     ssh.Signer
 	principals  []string
 	keyIDPrefix string
 	ttl         time.Duration
@@ -193,7 +206,7 @@ type vaultSignResponse struct {
 	} `json:"data"`
 }
 
-func newVaultProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, error) {
+func newVaultProvider(conf cfg.SSHConfig) (SignerProvider, error) {
 	v := conf.Certificate.Vault
 	if v.Mount == "" {
 		v.Mount = "ssh"
@@ -230,7 +243,6 @@ func newVaultProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, e
 	return &vaultProvider{
 		conf:        resolved,
 		httpClient:  &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig}},
-		subject:     subject,
 		principals:  append([]string(nil), conf.Certificate.Principals...),
 		keyIDPrefix: conf.Certificate.KeyIDPrefix,
 		ttl:         conf.Certificate.TTL,
@@ -323,6 +335,11 @@ func (p *vaultProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
 		return []ssh.Signer{p.signer}, p.refreshAt, nil
 	}
 
+	subject, err := generateSubjectSigner()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := p.ensureToken(ctx); err != nil {
@@ -331,8 +348,8 @@ func (p *vaultProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
 
 	path := url.PathEscape(p.conf.Mount) + "/sign/" + url.PathEscape(p.conf.Role)
 	var signed vaultSignResponse
-	err := p.request(ctx, http.MethodPost, path, map[string]string{
-		"public_key":       strings.TrimSpace(string(ssh.MarshalAuthorizedKey(p.subject.PublicKey()))),
+	err = p.request(ctx, http.MethodPost, path, map[string]string{
+		"public_key":       strings.TrimSpace(string(ssh.MarshalAuthorizedKey(subject.PublicKey()))),
 		"valid_principals": strings.Join(certPrincipals(p.principals, ep.User), ","),
 		"ttl":              p.ttl.String(),
 		"key_id":           fmt.Sprintf("%s-%d", p.keyIDPrefix, now.Unix()),
@@ -349,7 +366,7 @@ func (p *vaultProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
 	if !ok {
 		return nil, time.Time{}, fmt.Errorf("vault returned %T, want an SSH certificate", key)
 	}
-	signer, err := ssh.NewCertSigner(cert, p.subject)
+	signer, err := ssh.NewCertSigner(cert, subject)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("create Vault certificate signer: %w", err)
 	}

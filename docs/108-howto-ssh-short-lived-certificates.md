@@ -11,12 +11,15 @@ options; the others cover [host keys](./106-howto-ssh-host-keys.md) and
 [static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
 A `ssh_certificates` entry in `project.yml`, referenced by name through
-`options.ssh.certificate`, issues a user certificate instead of using a static
-`-cert.pub`:
+`options.ssh.certificate`, issues a short-lived user certificate signed by that
+CA:
 
-- `ssh.private_key` names the subject key; it must be file-backed (a
-  `private_key_file` declaration), and `use_agent` is rejected. An adjacent
-  `-cert.pub` is ignored.
+- No static `ssh.private_key` / subject key is configured. Strangsible generates
+  an ephemeral subject keypair in memory for each certificate refresh; the
+  private key never leaves the process, and only the public key is signed (and
+  sent to Vault when using the Vault backend).
+- `use_agent` is rejected in certificate mode (there is no static key to pair
+  with an agent).
 - `ttl` defaults to `10m` and must be between `1m` and `24h`.
 - Certificates are issued on first dial and reissued before expiry. Pooled
   connections close at the refresh deadline, never during a task.
@@ -30,17 +33,14 @@ With your own CA key, declare the mechanism in `project.yml`:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_keys:
-      - name: deploy
-        private_key_file: /run/secrets/ssh/id_ed25519
     ssh_certificates:
       - name: lab
         backend: internal
         ttl: 10m
-        principals: [deploy]
+        principals: [kakwa] # login account(s) on the targets
         key_id_prefix: strangsible
         internal:
-          ca_key_file: /run/secrets/ssh_ca_key
+          ca_key_file: /etc/strangsible/ssh/user_ca
 ```
 
 and reference it by label from `.strangsible.yml`:
@@ -48,7 +48,6 @@ and reference it by label from `.strangsible.yml`:
 ```yaml
 options:
   ssh:
-    private_key: deploy # the ssh_keys name
     certificate: lab # the ssh_certificates name
 ```
 
@@ -69,9 +68,6 @@ Or have Vault/OpenBao sign for you:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_keys:
-      - name: deploy
-        private_key_file: /run/secrets/ssh/id_ed25519
     ssh_certificates:
       - name: lab
         backend: vault
@@ -87,9 +83,10 @@ projects:
           ca_cert_file: /etc/ssl/vault-ca.pem
 ```
 
-Inline `role_id`/`secret_id` work, but files are preferable. The subject key
-never leaves the process; the AppRole token is cached until shortly before
-expiry. The server-level `vault` block for secrets is separate; see
+Inline `role_id`/`secret_id` work, but files are preferable. Strangsible
+generates an ephemeral subject key for each certificate and sends only its
+public key to Vault; the AppRole token is cached until shortly before expiry.
+The server-level `vault` block for secrets is separate; see
 [Vault secrets](./110-howto-vault-secrets.md).
 
 ## cloud-init: trust the user CA

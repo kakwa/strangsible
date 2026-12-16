@@ -1352,24 +1352,7 @@ playbooks:
 		Expect(err.Error()).To(ContainSubstring("cannot unmarshal"))
 	})
 
-	It("requires certificate subjects to be file-backed keys", func() {
-		material, err := testKeyPEM()
-		Expect(err).NotTo(HaveOccurred())
-		inline := strings.ReplaceAll(strings.TrimSpace(material), "\n", "\n          ")
-		project := fmt.Sprintf(`
-projects:
-  - name: one
-    path: __TARGET__
-    ssh_keys:
-      - name: inline
-        private_key: |
-          %s
-    ssh_certificates:
-      - name: lab
-        backend: internal
-        internal:
-          ca_key_file: ca/id_ed25519_ca
-`, inline)
+	It("rejects a static private key when using a certificate (dynamic subject key only)", func() {
 		strangsible := `
 playbooks:
   - name: site
@@ -1377,13 +1360,13 @@ playbooks:
     inventory: inventory
     options:
       ssh:
-        private_key: inline
+        private_key: deploy
         certificate: lab
 `
-		serverPath, projectPath, _ := writeLabelFiles("", project, strangsible)
-		_, err = Load(serverPath, projectPath)
+		serverPath, projectPath, _ := writeLabelFiles("", projectSSHLabels, strangsible)
+		_, err := Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("file-backed"))
+		Expect(err.Error()).To(ContainSubstring("ephemeral subject key"))
 	})
 })
 
@@ -1629,17 +1612,17 @@ var _ = Describe("TestLoadSSHLabelErrors", func() {
 		},
 		{
 			name:     "unknown certificate label",
-			ssh:      "private_key: deploy\n        certificate: nope\n",
+			ssh:      "certificate: nope\n",
 			contains: "not declared in project.yml ssh_certificates",
 		},
 		{
-			name:     "certificate without private key",
-			ssh:      "certificate: lab\n",
-			contains: "requires ssh.private_key",
+			name:     "certificate with private key is rejected (dynamic subject key only)",
+			ssh:      "private_key: deploy\n        certificate: lab\n",
+			contains: "ephemeral subject key",
 		},
 		{
 			name:     "certificate with agent",
-			ssh:      "private_key: deploy\n        use_agent: true\n        certificate: lab\n",
+			ssh:      "use_agent: true\n        certificate: lab\n",
 			contains: "does not support ssh.use_agent",
 		},
 		{
