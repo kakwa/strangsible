@@ -245,10 +245,10 @@ or open this page directly: [github.com/YOURORG/YOURPROJECT/settings/keys](https
 
 Paste the matching public key, leaving write access disabled.
 
-| Repository                                                                              | Show the public key                        |
-| --------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Repository                                                                                  | Show the public key                        |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | [kakwa/ansible-netbsd/settings/keys](https://github.com/kakwa/ansible-netbsd/settings/keys) | `cat /etc/strangsible/ssh/netbsd.key.pub`  |
-| [kakwa/home.tf/settings/keys](https://github.com/kakwa/home.tf/settings/keys)           | `cat /etc/strangsible/ssh/homelab.key.pub` |
+| [kakwa/home.tf/settings/keys](https://github.com/kakwa/home.tf/settings/keys)               | `cat /etc/strangsible/ssh/homelab.key.pub` |
 
 ## 8. Set up the project `.strangsible.yml` files
 
