@@ -111,7 +111,7 @@ options:
   # vault_password_file: /run/secrets/strangsible/vault_pw
 
   # SSH transport options. Labels only: they name mechanisms declared in
-  # project.yml (ssh_keys, ssh_certificates, ssh_host_keys) — never file
+  # project.yml (static_keys, user_cas, host_cas) — never file
   # paths, and unknown labels fail the load. See the SSH reference.
   ssh:
     # enabled is accepted but ignored: every playbook always runs through the
@@ -119,12 +119,12 @@ options:
     # enabled: true
     user: deploy # fallback SSH user (default: options.user)
     port: 22 # fallback SSH port
-    private_key: deploy # ssh_keys entry in project.yml (static signer)
+    private_key: deploy # ssh.static_keys entry in project.yml (static signer)
     use_agent: false # true: use keys from SSH_AUTH_SOCK
     # password: '<password>' # password authentication fallback; discouraged
     host_key_policy: api # api | known_hosts | ca | auto | insecure
-    # host_key: lab # ssh_host_keys entry; required by known_hosts and ca
-    # certificate: lab # ssh_certificates entry; short-lived user certificates
+    # host_key: lab # ssh.host_cas entry; required by known_hosts and ca
+    # certificate: lab # ssh.user_cas entry; short-lived user certificates
 
 playbooks:
   - name: base # unique job identifier ([A-Za-z0-9._-])

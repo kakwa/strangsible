@@ -122,8 +122,8 @@ projects:
 ### Authenticate over SSH
 
 For an SSH repository, set `git.ssh_key` to the name of a key in the project's
-`ssh_keys` block; the key material is read from the database on every sync. A
-name that is not in `ssh_keys` is not fatal: it may resolve from the database
+`ssh.static_keys` block; the key material is read from the database on every sync. A
+name that is not in `ssh.static_keys` is not fatal: it may resolve from the database
 (key added via the API or imported), and startup logs a warning instead of
 refusing to start. Create the key pair as described in
 [Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md):
@@ -135,15 +135,20 @@ projects:
     git: # SSH upstream instead of HTTPS
       url: git@git.example.com:infra/site.git # or ssh://git@git.example.com/infra/site.git
       branch: main
-      ssh_key: deploy # name from this project's ssh_keys
+      ssh_key: deploy # name from this project's ssh.static_keys
       host_key_policy: api # default: approve the server key in the UI
       # host_keys: # trusted up front instead of manual approval
       #   - host: git.example.com
       #     public_key: ssh-ed25519 AAAAC3Nza...
-    ssh_keys:
-      - name: deploy
-        private_key_file: /run/secrets/ssh/id_ed25519
+    ssh:
+      static_keys:
+        - name: deploy
+          private_key_file: /run/secrets/ssh/id_ed25519
 ```
+
+The same host keys can be declared once for all git-backed projects in the
+root `ssh.known_host_keys` block of `project.yml`; they are merged into every
+git-backed project's `git.host_keys` at load time.
 
 ### Trust the git server's host key
 
@@ -154,8 +159,8 @@ git server key into a pending request that blocks the sync until it is
 approved in the UI (see [Set up SSH host keys](./106-howto-ssh-host-keys.md)).
 
 To trust the server from the start, declare its host keys under
-`git.host_keys`; they are stored as approved records at startup, like
-`ssh_keys`. Well-known ed25519 host keys (fingerprints as of December 2026;
+`git.host_keys`; they are stored as approved records at startu
+like `ssh.static_keys`. Well-known ed25519 host keys (fingerprints as of December 2026;
 verify against the provider's official documentation before pinning):
 
 | Host           | SHA256 fingerprint                            | Public key                                                                         |

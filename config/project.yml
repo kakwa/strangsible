@@ -20,35 +20,34 @@
 # values of the project's `vars` entries, e.g. to load a different inventory
 # per branch.
 
-# Optional root-level SSH settings shared by every project in the inventory.
-# `ssh.wellknown_host_keys` lists host keys of well-known git servers trusted
-# up front; they are merged into every git-backed project's `git.host_keys`,
-# so projects do not repeat the same block. `ssh.certificates` lists
-# short-lived certificate authorities shared by every project; they are merged
-# into every project's `ssh_certificates` (a project declaring the same name
-# keeps its own entry). See docs/203-reference-project-yml.md.
+# Shared SSH settings, declared once in the root `ssh:` block and merged into
+# every project by default. The same `ssh:` block shape (minus `modes`) is
+# accepted inside each project; a project sets `ssh.modes.<list>: override`
+# to use only its own entries for that list, and `merge` (the default) adds
+# the project's entries to the shared ones (project wins on name conflicts).
+#
+# The root block also holds `known_host_keys`, the git server host keys
+# trusted up front; they are merged into every git-backed project's
+# `git.host_keys`. See docs/203-reference-project-yml.md.
 # ssh:
-#   certificates: # same shape as a project's ssh_certificates entries;
-#     # referenced by name from each project's .strangsible.yml
-#     # (`ssh.certificate`).
+#   known_host_keys: # git server keys; verify fingerprints before pinning
+#     - host: github.com
+#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+#   static_keys: # private keys offered to workers dialing project hosts
+#     - name: deploy
+#       private_key_file: /run/secrets/ssh/id_ed25519
+#       # passphrase: ...   # for encrypted keys
+#   user_cas: # short-lived user CAs (ssh.certificate label in .strangsible.yml)
 #     - name: lab
 #       backend: internal # internal | vault
 #       ttl: 10m
 #       principals: [deploy]
 #       internal:
 #         ca_key_file: /etc/strangsible/ssh/user_ca
-#   wellknown_host_keys: # ed25519 keys; verify fingerprints against the
-#     # provider's docs before pinning (as of December 2026)
-#     - host: github.com
-#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-#     - host: gitlab.com
-#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
-#     - host: codeberg.org
-#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
-#     - host: bitbucket.org
-#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
-#     - host: git.sr.ht
-#       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
+#   host_cas: # host CAs / known_hosts files (ssh.host_key label in .strangsible.yml)
+#     - name: fleet
+#       ca_files:
+#         - /etc/strangsible/ssh/host_ca.pub
 
 projects:
   # The bundled demo Ansible project (a playbook against localhost).
@@ -70,15 +69,14 @@ projects:
     # docs/203-reference-project-yml.md.
     # roles:
     #   strangsible-ops: secret-manager
-    # Private keys loaded into the database at startup and offered to
-    # workers dialing this project's hosts. The key material is read from
-    # the file into the DB at startup, so this YAML stays the source of
-    # truth for these keys (relative paths resolve against this file).
-    # See docs/013-howto-ssh.md.
-    # ssh_keys:
-    #   - name: deploy
-    #     private_key_file: /run/secrets/ssh/id_ed25519
-    #     # passphrase: ...   # for encrypted keys
+    # Optional per-project SSH material and combination modes; see the root
+    # `ssh:` block above. See docs/013-howto-ssh.md.
+    # ssh:
+    #   modes:
+    #     user_cas: override # ignore the shared user_cas for this project
+    #   static_keys:
+    #     - name: deploy
+    #       private_key_file: /run/secrets/ssh/id_ed25519
 
   # Optional Landlock validation project (see tests/sandbox/validate/README.md):
   # - name: sandbox-validate

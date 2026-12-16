@@ -23,15 +23,16 @@ at startup and offered to workers dialing the project's hosts:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_keys:
-      - name: deploy
-        private_key_file: /run/secrets/ssh/id_ed25519
-        passphrase: '' # optional
-      - name: backup
-        private_key: |
-          -----BEGIN OPENSSH PRIVATE KEY-----
-          ...
-          -----END OPENSSH PRIVATE KEY-----
+    ssh:
+      static_keys:
+        - name: deploy
+          private_key_file: /run/secrets/ssh/id_ed25519
+          passphrase: '' # optional
+        - name: backup
+          private_key: |
+            -----BEGIN OPENSSH PRIVATE KEY-----
+            ...
+            -----END OPENSSH PRIVATE KEY-----
 ```
 
 Each entry needs a unique `name` and exactly one of `private_key` or
@@ -59,7 +60,7 @@ options:
   ssh:
     user: deploy
     port: 22
-    private_key: deploy # the ssh_keys name from project.yml
+    private_key: deploy # the ssh.static_keys name from project.yml
     # or: use_agent: true — keys from SSH_AUTH_SOCK
 ```
 

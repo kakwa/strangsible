@@ -1074,7 +1074,8 @@ var _ = Describe("TestLoadSSHKeys", func() {
 projects:
   - name: one
     path: __TARGET__
-    ssh_keys:
+    ssh:
+      static_keys:
       - name: inline
         private_key: |
           %s
@@ -1106,12 +1107,12 @@ projects:
 			project  string
 			contains string
 		}{
-			{"missing name", "ssh_keys:\n      - private_key: abc\n", "needs a name"},
-			{"duplicate name", "ssh_keys:\n      - name: dup\n        private_key: abc\n      - name: dup\n        private_key: abc\n", "duplicate ssh key name"},
-			{"both sources", "ssh_keys:\n      - name: both\n        private_key: abc\n        private_key_file: key.pem\n", "exactly one"},
-			{"no material", "ssh_keys:\n      - name: empty\n", "exactly one"},
-			{"bad PEM", "ssh_keys:\n      - name: bad\n        private_key: nope\n", "ssh_keys[0] (\"bad\")"},
-			{"missing file", "ssh_keys:\n      - name: missing\n        private_key_file: keys/nope\n", "read private key"},
+			{"missing name", "ssh:\n      static_keys:\n        - private_key: abc\n", "needs a name"},
+			{"duplicate name", "ssh:\n      static_keys:\n        - name: dup\n          private_key: abc\n        - name: dup\n          private_key: abc\n", "duplicate ssh key name"},
+			{"both sources", "ssh:\n      static_keys:\n        - name: both\n          private_key: abc\n          private_key_file: key.pem\n", "exactly one"},
+			{"no material", "ssh:\n      static_keys:\n        - name: empty\n", "exactly one"},
+			{"bad PEM", "ssh:\n      static_keys:\n        - name: bad\n          private_key: nope\n", "ssh.static_keys[0] (\"bad\")"},
+			{"missing file", "ssh:\n      static_keys:\n        - name: missing\n          private_key_file: keys/nope\n", "read private key"},
 		}
 		for _, tc := range tests {
 			project := "projects:\n  - name: one\n    path: __TARGET__\n    " + tc.project
@@ -1150,20 +1151,21 @@ const projectSSHLabels = `
 projects:
   - name: one
     path: __TARGET__
-    ssh_keys:
-      - name: deploy
-        private_key_file: keys/id_ed25519
-    ssh_certificates:
-      - name: lab
-        backend: internal
-        principals: [ubuntu]
-        internal:
-          ca_key_file: ca/id_ed25519_ca
-    ssh_host_keys:
-      - name: gh
-        known_hosts_file: known_hosts
-      - name: hosts
-        ca_files: [hosts_ca.pub]
+    ssh:
+      static_keys:
+        - name: deploy
+          private_key_file: keys/id_ed25519
+      user_cas:
+        - name: lab
+          backend: internal
+          principals: [ubuntu]
+          internal:
+            ca_key_file: ca/id_ed25519_ca
+      host_cas:
+        - name: gh
+          known_hosts_file: known_hosts
+        - name: hosts
+          ca_files: [hosts_ca.pub]
 `
 
 // writeLabelFiles writes the key material and touches the other declared
@@ -1306,16 +1308,17 @@ playbooks:
 projects:
   - name: one
     path: __TARGET__
-    ssh_certificates:
-      - name: lab
-        backend: vault
-        ttl: 15m
-        key_id_prefix: lab
-        vault:
-          addr: https://vault.example.com
-          role: strangsible
-          role_id: r
-          secret_id: s
+    ssh:
+      user_cas:
+        - name: lab
+          backend: vault
+          ttl: 15m
+          key_id_prefix: lab
+          vault:
+            addr: https://vault.example.com
+            role: strangsible
+            role_id: r
+            secret_id: s
 `
 		strangsible := `
 playbooks:
@@ -1489,73 +1492,73 @@ var _ = Describe("TestLoadProjectSSHCertValidation", func() {
 	}{
 		{
 			name:     "nameless entry",
-			block:    "ssh_certificates:\n      - backend: internal\n        internal:\n          ca_key_file: ca/ca\n",
+			block:    "ssh:\n      user_cas:\n        - backend: internal\n          internal:\n            ca_key_file: ca/ca\n",
 			contains: "needs a name",
 		},
 		{
 			name:     "duplicate name",
-			block:    "ssh_certificates:\n      - name: dup\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n      - name: dup\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n",
+			block:    "ssh:\n      user_cas:\n        - name: dup\n          backend: internal\n          internal:\n            ca_key_file: ca/ca\n        - name: dup\n          backend: internal\n          internal:\n            ca_key_file: ca/ca\n",
 			files:    []string{"ca/ca"},
 			contains: "duplicate certificate name",
 		},
 		{
 			name:     "unknown backend",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: other\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: other\n",
 			contains: "backend must be",
 		},
 		{
 			name:     "ttl is not a duration",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        ttl: abc\n        internal:\n          ca_key_file: ca/ca\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          ttl: abc\n          internal:\n            ca_key_file: ca/ca\n",
 			contains: "not a duration",
 		},
 		{
 			name:     "ttl out of bounds",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        ttl: 10s\n        internal:\n          ca_key_file: ca/ca\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          ttl: 10s\n          internal:\n            ca_key_file: ca/ca\n",
 			contains: "between 1m and 24h",
 		},
 		{
 			name:     "internal without ca key",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n",
 			contains: "requires internal.ca_key_file",
 		},
 		{
 			name:     "internal with vault block",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        internal:\n          ca_key_file: ca/ca\n        vault:\n          addr: https://vault.example.com\n          role: strangsible\n          role_id: r\n          secret_id: s\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          internal:\n            ca_key_file: ca/ca\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
 			contains: "does not take a vault block",
 		},
 		{
 			name:     "vault without vault block",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n",
 			contains: "requires a vault block",
 		},
 		{
 			name:     "vault with internal block",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        internal:\n          ca_key_file: ca/ca\n        vault:\n          addr: https://vault.example.com\n          role: strangsible\n          role_id: r\n          secret_id: s\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          internal:\n            ca_key_file: ca/ca\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
 			contains: "does not take an internal block",
 		},
 		{
 			name:     "vault addr is not a URL",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: vault.example.com\n          role: strangsible\n          role_id: r\n          secret_id: s\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
 			contains: "must be an http(s) URL",
 		},
 		{
 			name:     "vault without role",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role_id: r\n          secret_id: s\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role_id: r\n            secret_id: s\n",
 			contains: "vault.role is required",
 		},
 		{
 			name:     "vault without app role credentials",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role: strangsible\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n",
 			contains: "role_id/secret_id",
 		},
 		{
 			name:     "missing ca key file",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: internal\n        internal:\n          ca_key_file: ca/missing\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          internal:\n            ca_key_file: ca/missing\n",
 			contains: "ca_key_file",
 		},
 		{
 			name:     "missing vault credential file",
-			block:    "ssh_certificates:\n      - name: ca\n        backend: vault\n        vault:\n          addr: https://vault.example.com\n          role: strangsible\n          role_id_file: secrets/role_id\n          secret_id: s\n",
+			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id_file: secrets/role_id\n            secret_id: s\n",
 			contains: "role_id_file",
 		},
 	}
@@ -1584,28 +1587,28 @@ var _ = Describe("TestLoadProjectSSHHostKeyValidation", func() {
 	}{
 		{
 			name:     "nameless entry",
-			block:    "ssh_host_keys:\n      - known_hosts_file: known_hosts\n",
+			block:    "ssh:\n      host_cas:\n        - known_hosts_file: known_hosts\n",
 			contains: "needs a name",
 		},
 		{
 			name:     "duplicate name",
-			block:    "ssh_host_keys:\n      - name: dup\n        known_hosts_file: known_hosts\n      - name: dup\n        ca_files: [ca.pub]\n",
+			block:    "ssh:\n      host_cas:\n        - name: dup\n          known_hosts_file: known_hosts\n        - name: dup\n          ca_files: [ca.pub]\n",
 			files:    []string{"known_hosts"},
 			contains: "duplicate host key name",
 		},
 		{
 			name:     "empty entry",
-			block:    "ssh_host_keys:\n      - name: empty\n",
+			block:    "ssh:\n      host_cas:\n        - name: empty\n",
 			contains: "needs a known_hosts_file or ca_files",
 		},
 		{
 			name:     "missing known_hosts file",
-			block:    "ssh_host_keys:\n      - name: gh\n        known_hosts_file: known_hosts\n",
+			block:    "ssh:\n      host_cas:\n        - name: gh\n          known_hosts_file: known_hosts\n",
 			contains: "known_hosts_file",
 		},
 		{
 			name:     "missing ca file",
-			block:    "ssh_host_keys:\n      - name: hosts\n        ca_files: [missing.pub]\n",
+			block:    "ssh:\n      host_cas:\n        - name: hosts\n          ca_files: [missing.pub]\n",
 			contains: "ca_files",
 		},
 	}
@@ -1634,12 +1637,12 @@ var _ = Describe("TestLoadSSHLabelErrors", func() {
 		{
 			name:     "unknown private key label",
 			ssh:      "private_key: nope\n",
-			contains: "not declared in project.yml ssh_keys",
+			contains: "not declared in project.yml ssh.static_keys",
 		},
 		{
 			name:     "unknown certificate label",
 			ssh:      "certificate: nope\n",
-			contains: "not declared in project.yml ssh_certificates",
+			contains: "not declared in project.yml ssh.user_cas",
 		},
 		{
 			name:     "certificate with private key is rejected (dynamic subject key only)",
@@ -1654,7 +1657,7 @@ var _ = Describe("TestLoadSSHLabelErrors", func() {
 		{
 			name:     "unknown host key label",
 			ssh:      "host_key: nope\n        host_key_policy: known_hosts\n",
-			contains: "not declared in project.yml ssh_host_keys",
+			contains: "not declared in project.yml ssh.host_cas",
 		},
 		{
 			name:     "known_hosts policy without host_key",
@@ -1768,7 +1771,8 @@ var _ = Describe("TestLoadGitSSHKeyWarning", func() {
 projects:
   - name: one
     path: __TARGET__
-    ssh_keys:
+    ssh:
+      static_keys:
       - name: deploy
         private_key_file: keys/deploy
     git:
@@ -1783,16 +1787,16 @@ projects:
 		return serverPath, projectPath
 	}
 
-	It("warns when git.ssh_key is not one of the project's ssh_keys", func() {
+	It("warns when git.ssh_key is not one of ssh.static_keys", func() {
 		// The key may live only in the database (added via the API or
 		// imported), so this is a warning, not a fatal configuration error.
 		serverPath, projectPath := writeProject("      ssh_key: ops")
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Warnings).To(ContainElement(ContainSubstring(`ssh_key "ops" is not one of the project's ssh_keys`)))
+		Expect(cfg.Warnings).To(ContainElement(ContainSubstring(`ssh_key "ops" is not one of the project's ssh.static_keys`)))
 	})
 
-	It("does not warn when git.ssh_key names a declared ssh key", func() {
+	It("does not warn when git.ssh_key names a static key", func() {
 		serverPath, projectPath := writeProject("      ssh_key: deploy")
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -1820,7 +1824,7 @@ func testHostPublicKey() (string, error) {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), nil
 }
 
-var _ = Describe("TestLoadWellknownHostKeys", func() {
+var _ = Describe("TestLoadKnownHostKeys", func() {
 	const ghKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl github.example"
 
 	writeProject := func(projectYAML string) (string, string) {
@@ -1832,7 +1836,7 @@ var _ = Describe("TestLoadWellknownHostKeys", func() {
 	It("merges the well-known host keys into every git-backed project", func() {
 		serverPath, projectPath := writeProject(fmt.Sprintf(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: %s
 projects:
@@ -1865,7 +1869,7 @@ projects:
 		Expect(err).NotTo(HaveOccurred())
 		serverPath, projectPath := writeProject(fmt.Sprintf(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: %s
     - host: gitlab.com
@@ -1900,7 +1904,7 @@ projects:
 		Expect(err).NotTo(HaveOccurred())
 		serverPath, projectPath := writeProject(fmt.Sprintf(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: %s
 projects:
@@ -1921,7 +1925,7 @@ projects:
 	It("leaves projects without a git block untouched", func() {
 		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", fmt.Sprintf(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: %s
 projects:
@@ -1939,7 +1943,7 @@ projects:
 	It("rejects a well-known entry without a host", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
 projects:
   - name: homelab
@@ -1950,13 +1954,13 @@ projects:
 `)
 		_, err := Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("ssh.wellknown_host_keys[0] needs a host"))
+		Expect(err.Error()).To(ContainSubstring("ssh.known_host_keys[0] needs a host"))
 	})
 
 	It("rejects a well-known entry with an unparseable public key", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: not-a-key
 projects:
@@ -1968,7 +1972,7 @@ projects:
 `)
 		_, err := Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("ssh.wellknown_host_keys[0]"))
+		Expect(err.Error()).To(ContainSubstring("ssh.known_host_keys[0]"))
 		Expect(err.Error()).To(ContainSubstring("parse public key"))
 	})
 })
@@ -1980,10 +1984,10 @@ var _ = Describe("TestLoadSharedSSHCertificates", func() {
 		return serverPath, projectPath
 	}
 
-	It("merges the shared certificates into every project", func() {
+	It("merges the shared user CAs into every project", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  certificates:
+  user_cas:
     - name: main_ca
       backend: internal
       principals: [kakwa]
@@ -2005,8 +2009,8 @@ projects:
 		for _, name := range []string{"homelab", "local"} {
 			project, ok := cfg.Project(name)
 			Expect(ok).To(BeTrue(), name)
-			Expect(project.SSHCertificates).To(HaveLen(1))
-			cert := project.SSHCertificates[0]
+			Expect(project.UserCAs).To(HaveLen(1))
+			cert := project.UserCAs[0]
 			Expect(cert.Name).To(Equal("main_ca"))
 			Expect(cert.Backend).To(Equal(CertificateInternal))
 			Expect(cert.TTL).To(Equal("10m")) // default applied
@@ -2019,7 +2023,7 @@ projects:
 	It("appends shared entries the project does not declare", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  certificates:
+  user_cas:
     - name: shared_ca
       backend: internal
       internal:
@@ -2027,11 +2031,12 @@ ssh:
 projects:
   - name: site
     path: __TARGET__
-    ssh_certificates:
-      - name: project_ca
-        backend: internal
-        internal:
-          ca_key_file: ca/project_ca
+    ssh:
+      user_cas:
+        - name: project_ca
+          backend: internal
+          internal:
+            ca_key_file: ca/project_ca
 `, strangsibleMinimal)
 		writeTouch(filepath.Dir(projectPath), "ca/shared_ca")
 		writeTouch(filepath.Dir(projectPath), "ca/project_ca")
@@ -2040,15 +2045,15 @@ projects:
 		project, ok := cfg.Project("site")
 		Expect(ok).To(BeTrue())
 		// The project keeps its own entry first; the shared one is appended.
-		Expect(project.SSHCertificates).To(HaveLen(2))
-		Expect(project.SSHCertificates[0].Name).To(Equal("project_ca"))
-		Expect(project.SSHCertificates[1].Name).To(Equal("shared_ca"))
+		Expect(project.UserCAs).To(HaveLen(2))
+		Expect(project.UserCAs[0].Name).To(Equal("project_ca"))
+		Expect(project.UserCAs[1].Name).To(Equal("shared_ca"))
 	})
 
 	It("lets a project entry win over a shared entry with the same name", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  certificates:
+  user_cas:
     - name: lab
       backend: internal
       internal:
@@ -2056,12 +2061,13 @@ ssh:
 projects:
   - name: site
     path: __TARGET__
-    ssh_certificates:
-      - name: lab
-        backend: internal
-        ttl: 15m
-        internal:
-          ca_key_file: ca/project_ca
+    ssh:
+      user_cas:
+        - name: lab
+          backend: internal
+          ttl: 15m
+          internal:
+            ca_key_file: ca/project_ca
 `, strangsibleMinimal)
 		writeTouch(filepath.Dir(projectPath), "ca/shared_ca")
 		writeTouch(filepath.Dir(projectPath), "ca/project_ca")
@@ -2069,16 +2075,60 @@ projects:
 		Expect(err).NotTo(HaveOccurred())
 		project, ok := cfg.Project("site")
 		Expect(ok).To(BeTrue())
-		Expect(project.SSHCertificates).To(HaveLen(1))
-		Expect(project.SSHCertificates[0].TTL).To(Equal("15m"))
-		Expect(project.SSHCertificates[0].Internal.CAKeyFile).To(
+		Expect(project.UserCAs).To(HaveLen(1))
+		Expect(project.UserCAs[0].TTL).To(Equal("15m"))
+		Expect(project.UserCAs[0].Internal.CAKeyFile).To(
 			Equal(filepath.Join(filepath.Dir(projectPath), "ca", "project_ca")))
 	})
 
-	It("rejects duplicate names in ssh.certificates", func() {
+	It("honours ssh.modes.user_cas: override by ignoring the shared CAs", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  certificates:
+  user_cas:
+    - name: shared_ca
+      backend: internal
+      internal:
+        ca_key_file: ca/shared_ca
+projects:
+  - name: site
+    path: __TARGET__
+    ssh:
+      modes:
+        user_cas: override
+      user_cas:
+        - name: project_ca
+          backend: internal
+          internal:
+            ca_key_file: ca/project_ca
+`, strangsibleMinimal)
+		writeTouch(filepath.Dir(projectPath), "ca/shared_ca")
+		writeTouch(filepath.Dir(projectPath), "ca/project_ca")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("site")
+		Expect(ok).To(BeTrue())
+		Expect(project.UserCAs).To(HaveLen(1))
+		Expect(project.UserCAs[0].Name).To(Equal("project_ca"))
+	})
+
+	It("rejects an unknown ssh.modes value", func() {
+		serverPath, projectPath := writeProject(`
+projects:
+  - name: site
+    path: __TARGET__
+    ssh:
+      modes:
+        user_cas: combine
+`, strangsibleMinimal)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("ssh.modes.user_cas"))
+	})
+
+	It("rejects duplicate names in ssh.user_cas", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  user_cas:
     - name: dup
       backend: internal
       internal:
@@ -2100,7 +2150,7 @@ projects:
 	It("rejects a shared entry whose ca key file is missing", func() {
 		serverPath, projectPath := writeProject(`
 ssh:
-  certificates:
+  user_cas:
     - name: lab
       backend: internal
       internal:
@@ -2111,7 +2161,7 @@ projects:
 `, strangsibleMinimal)
 		_, err := Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("project: ssh: certificates[0]"))
+		Expect(err.Error()).To(ContainSubstring("project: ssh: user_cas[0]"))
 		Expect(err.Error()).To(ContainSubstring("ca_key_file"))
 	})
 
@@ -2125,6 +2175,6 @@ projects:
 		Expect(err).NotTo(HaveOccurred())
 		project, ok := cfg.Project("site")
 		Expect(ok).To(BeTrue())
-		Expect(project.SSHCertificates).To(BeEmpty())
+		Expect(project.UserCAs).To(BeEmpty())
 	})
 })

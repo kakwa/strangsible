@@ -172,7 +172,7 @@ playbooks to run (see [step 8](#8-set-up-the-project-strangsibleyml-files) and
 ```yaml
 ssh:
   # Well-known git server host keys trusted up front (ed25519) (as of December 2026)
-  wellknown_host_keys:
+  known_host_keys:
     - host: github.com
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
     - host: gitlab.com
@@ -183,10 +183,10 @@ ssh:
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
     - host: git.sr.ht
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
-  # Shared user CA used for short-lived SSH certificates.
-  # This CA is usable in all project .strangsible.yml files.
-  # Don't use shared CAs for projects and servers managed by different teams.
-  certificates:
+  # Shared user CA used for short-lived SSH certificates (referenced by label
+  # from .strangsible.yml as ssh.certificate). Merged into every project by
+  # default; set `ssh.modes.user_cas: override` on a project to use only its own.
+  user_cas:
     - name: main_ca
       backend: internal
       ttl: 10m
@@ -194,13 +194,22 @@ ssh:
       key_id_prefix: strangsible
       internal:
         ca_key_file: /etc/strangsible/ssh/user_ca
+  # Shared host CA for host-key verification (referenced by label from
+  # .strangsible.yml as ssh.host_key with host_key_policy: ca). Merged into every
+  # project by default; set `ssh.modes.host_cas: override` on a project to use
+  # only its own. (Don't share CAs across teams you don't trust equally.)
+  host_cas:
+    - name: main_ca
+      ca_files:
+        - /etc/strangsible/ssh/host_ca.pub
 
 projects:
   - name: homelab
     path: /var/lib/strangsible/homelab
-    ssh_keys:
-      - name: homelab
-        private_key_file: /etc/strangsible/ssh/homelab.key
+    ssh:
+      static_keys:
+        - name: homelab
+          private_key_file: /etc/strangsible/ssh/homelab.key
     git:
       url: git@github.com:kakwa/home.tf.git
       branch: main
@@ -209,9 +218,10 @@ projects:
       submodules_sync: true
   - name: netbsd
     path: /var/lib/strangsible/netbsd
-    ssh_keys:
-      - name: netbsd
-        private_key_file: /etc/strangsible/ssh/netbsd.key
+    ssh:
+      static_keys:
+        - name: netbsd
+          private_key_file: /etc/strangsible/ssh/netbsd.key
     git:
       url: git@github.com:kakwa/ansible-netbsd.git
       branch: main
@@ -219,6 +229,10 @@ projects:
       ssh_key: netbsd
       submodules_sync: true
 ```
+
+The root `ssh:` block is merged into every project by default; a project opts
+out per list with `ssh.modes.<list>: override` (lists: `known_host_keys`,
+`static_keys`, `user_cas`, `host_cas`).
 
 ## 6. Set up short-lived SSH certificates
 
@@ -316,7 +330,7 @@ EOF
 > [!NOTE]
 > Ideally, this CA should be injected by a mechanism like cloud-init
 
-## 9. Sign host keys (host CA)
+## 9. Sign host keys (shared host CA)
 
 To trust hosts without per-host approval in the UI, sign each host's SSH host
 key with a host CA and verify certificates against it (`host_key_policy: ca`).
@@ -328,16 +342,11 @@ the public key is what Strangsible trusts):
 ssh-keygen -N '' -C strangsible-host-ca -f /etc/strangsible/ssh/host_ca
 ```
 
-Declare the CA in `project.yml` and reference it by label from `.strangsible.yml`.
-Add it to each project that should trust it (same shape per project):
-
-```yaml
-# project.yml (inside a project entry)
-ssh_host_keys:
-  - name: main_ca
-    ca_files:
-      - /etc/strangsible/ssh/host_ca.pub
-```
+Declare the host CA once in the root `ssh:` block of `project.yml` (section 5)
+as `host_cas`, so it is shared by every project. Per project, it is merged by
+default (`ssh.modes.host_cas: merge`); set `ssh.modes.host_cas: override` on a
+project to use only that project's own `ssh.host_cas` (no shared CAs). Reference
+the label from `.strangsible.yml`:
 
 ```yaml
 # .strangsible.yml

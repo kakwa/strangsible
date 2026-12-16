@@ -44,16 +44,16 @@ type ProjectConfig struct {
 	// Vars are the template variables declared for the project in
 	// project.yml, available in its .strangsible.yml templates.
 	Vars map[string]string
-	// SSHKeys are the resolved private keys to load into the database at
+	// SSHKeys are the resolved static keys to load into the database at
 	// startup. PrivateKeyFile holds the resolved absolute path when the
 	// key was declared with a file.
 	SSHKeys []SSHKeySpec
-	// SSHCertificates are the resolved certificate authorities the
-	// project's .strangsible.yml references by name through ssh.certificate.
-	SSHCertificates []SSHCertificateSpec
-	// SSHHostKeys are the resolved host-key verification files the
-	// project's .strangsible.yml references by name through ssh.host_keys.
-	SSHHostKeys []SSHHostKeySpec
+	// UserCAs are the resolved user certificate authorities the project's
+	// .strangsible.yml references by name through ssh.certificate.
+	UserCAs []SSHCertificateSpec
+	// HostCAs are the resolved host-key verification sources the project's
+	// .strangsible.yml references by name through ssh.host_key.
+	HostCAs []SSHHostKeySpec
 	// Roles are the project-scoped group-to-role mappings from project.yml,
 	// applied on top of the server's auth.roles settings when resolving a
 	// user's role for this project.
@@ -127,15 +127,15 @@ type OptionsSpec struct {
 
 // SSHSpec is the YAML shape of the SSH transport options. A semi-trusted
 // repository names credentials and host-key sources only through labels
-// declared in the project's project.yml (ssh_keys, ssh_certificates and
-// ssh_host_keys); it never names a file path. Unknown labels fail the load.
+// declared in the project's project.yml ssh block (static_keys, user_cas
+// and host_cas); it never names a file path. Unknown labels fail on load.
 type SSHSpec struct {
 	// Enabled is accepted for backward compatibility but has no effect:
 	// every playbook runs through the strangsible_ssh connection.
 	Enabled *bool  `yaml:"enabled,omitempty"`
 	User    string `yaml:"user,omitempty"`
 	Port    *int   `yaml:"port,omitempty"`
-	// PrivateKey is the name of an ssh_keys entry in project.yml. It
+	// PrivateKey is the name of an ssh.static_keys entry in project.yml. It
 	// selects the static signer (and certificate subject) for the run.
 	PrivateKey string `yaml:"private_key,omitempty"`
 	UseAgent   *bool  `yaml:"use_agent,omitempty"`
@@ -143,10 +143,11 @@ type SSHSpec struct {
 	// HostKeyPolicy controls how unknown host keys are treated. The
 	// known_hosts and ca policies require ssh.host_key.
 	HostKeyPolicy HostKeyPolicy `yaml:"host_key_policy,omitempty"`
-	// HostKey is the name of an ssh_host_keys entry in project.yml; the
-	// known_hosts and ca policies read their verification material from it.
+	// HostKey is the name of an ssh.host_cas entry in project.yml; the
+	// known_hosts and ca policies read their verification material from
+	// it.
 	HostKey string `yaml:"host_key,omitempty"`
-	// Certificate is the name of an ssh_certificates entry in project.yml,
+	// Certificate is the name of an ssh.user_cas entry in project.yml,
 	// enabling short-lived user certificates.
 	Certificate string `yaml:"certificate,omitempty"`
 }
@@ -390,17 +391,17 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		return ProjectConfig{}, err
 	}
 	t := ProjectConfig{
-		Name:            spec.Name,
-		Path:            path,
-		Git:             spec.Git,
-		Retention:       spec.Retention,
-		HostCleanup:     spec.HostCleanup,
-		Schedule:        targetSchedule,
-		Vars:            spec.Vars,
-		SSHKeys:         spec.SSHKeys,
-		SSHCertificates: spec.SSHCertificates,
-		SSHHostKeys:     spec.SSHHostKeys,
-		Roles:           spec.Roles,
+		Name:        spec.Name,
+		Path:        path,
+		Git:         spec.Git,
+		Retention:   spec.Retention,
+		HostCleanup: spec.HostCleanup,
+		Schedule:    targetSchedule,
+		Vars:        spec.Vars,
+		SSHKeys:     spec.SSH.StaticKeys,
+		UserCAs:     spec.SSH.UserCAs,
+		HostCAs:     spec.SSH.HostCAs,
+		Roles:       spec.Roles,
 	}
 	switch {
 	case file.WorkingDir == "":
@@ -617,7 +618,7 @@ const DefaultConnection = "strangsible_ssh"
 // only through labels declared in the project's project.yml (ps); an unknown
 // label is a load error. Host-key trust decisions live in the database,
 // scoped per project, so only the known_hosts and ca policies need file
-// paths, and those come from the referenced ssh_host_keys entry.
+// paths, and those come from the referenced ssh.host_cas entry.
 func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,
@@ -660,18 +661,18 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	}
 
 	if s.PrivateKey != "" {
-		key, ok := lookupSSHKey(ps.SSHKeys, s.PrivateKey)
+		key, ok := lookupSSHKey(ps.SSH.StaticKeys, s.PrivateKey)
 		if !ok {
-			return o, fmt.Errorf("ssh.private_key %q is not declared in project.yml ssh_keys", s.PrivateKey)
+			return o, fmt.Errorf("ssh.private_key %q is not declared in project.yml ssh.static_keys", s.PrivateKey)
 		}
 		o.SSH.PrivateKeyFile = key.PrivateKeyFile
 		o.SSH.PrivateKeyPassphrase = key.Passphrase
 	}
 
 	if s.HostKey != "" {
-		hk, ok := lookupSSHHostKey(ps.SSHHostKeys, s.HostKey)
+		hk, ok := lookupSSHHostKey(ps.SSH.HostCAs, s.HostKey)
 		if !ok {
-			return o, fmt.Errorf("ssh.host_key %q is not declared in project.yml ssh_host_keys", s.HostKey)
+			return o, fmt.Errorf("ssh.host_key %q is not declared in project.yml ssh.host_cas", s.HostKey)
 		}
 		o.SSH.KnownHostsFile = hk.KnownHostsFile
 		o.SSH.CAFiles = append([]string(nil), hk.CAFiles...)
@@ -679,11 +680,11 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	switch o.SSH.HostKeyPolicy {
 	case PolicyKnownHosts:
 		if o.SSH.KnownHostsFile == "" {
-			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh_host_keys entry with a known_hosts_file", PolicyKnownHosts)
+			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh.host_cas entry with a known_hosts_file", PolicyKnownHosts)
 		}
 	case PolicyCA:
 		if len(o.SSH.CAFiles) == 0 {
-			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh_host_keys entry with ca_files", PolicyCA)
+			return o, fmt.Errorf("ssh.host_key_policy %s requires ssh.host_key referencing an ssh.host_cas entry with ca_files", PolicyCA)
 		}
 	default:
 		if s.HostKey != "" {
@@ -693,9 +694,9 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	}
 
 	if s.Certificate != "" {
-		certSpec, ok := lookupSSHCertificate(ps.SSHCertificates, s.Certificate)
+		certSpec, ok := lookupSSHCertificate(ps.SSH.UserCAs, s.Certificate)
 		if !ok {
-			return o, fmt.Errorf("ssh.certificate %q is not declared in project.yml ssh_certificates", s.Certificate)
+			return o, fmt.Errorf("ssh.certificate %q is not declared in project.yml ssh.user_cas", s.Certificate)
 		}
 		cert, err := resolveCertificate(certSpec)
 		if err != nil {
@@ -716,7 +717,7 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	return o, nil
 }
 
-// lookupSSHKey returns the ssh_keys entry with the given name.
+// lookupSSHKey returns the static ssh key entry with the given name.
 func lookupSSHKey(keys []SSHKeySpec, name string) (SSHKeySpec, bool) {
 	for _, key := range keys {
 		if key.Name == name {
@@ -726,7 +727,7 @@ func lookupSSHKey(keys []SSHKeySpec, name string) (SSHKeySpec, bool) {
 	return SSHKeySpec{}, false
 }
 
-// lookupSSHCertificate returns the ssh_certificates entry with the given name.
+// lookupSSHCertificate returns the ssh.user_cas entry with the given name.
 func lookupSSHCertificate(certs []SSHCertificateSpec, name string) (SSHCertificateSpec, bool) {
 	for _, cert := range certs {
 		if cert.Name == name {
@@ -736,7 +737,7 @@ func lookupSSHCertificate(certs []SSHCertificateSpec, name string) (SSHCertifica
 	return SSHCertificateSpec{}, false
 }
 
-// lookupSSHHostKey returns the ssh_host_keys entry with the given name.
+// lookupSSHHostKey returns the ssh.host_cas entry with the given name.
 func lookupSSHHostKey(hostKeys []SSHHostKeySpec, name string) (SSHHostKeySpec, bool) {
 	for _, hk := range hostKeys {
 		if hk.Name == name {

@@ -27,10 +27,11 @@ Declare the CA public keys in `project.yml` and reference them by label:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_host_keys:
-      - name: lab
-        ca_files:
-          - /run/secrets/ssh_host_ca.pub # host CA public key, authorized_keys format
+    ssh:
+      host_cas:
+        - name: lab
+          ca_files:
+            - /run/secrets/ssh_host_ca.pub # host CA public key, authorized_keys format
 ```
 
 ```yaml
@@ -109,13 +110,13 @@ optional `fingerprint` must match the pending key. Changed keys are rejected.
 The `host_key_policy` option decides what happens when a host's key is
 unknown or changes:
 
-| Policy          | Behavior                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| `api` (default) | Unknown keys become pending and block the connection; changed keys are rejected.                  |
-| `known_hosts`   | Strict check against the `known_hosts_file` of the referenced `ssh_host_keys` entry (`host_key`). |
-| `ca`            | Trust host certificates signed by the `ca_files` of the referenced entry (`host_key`).            |
-| `auto`          | Trust the first key, reject later changes.                                                        |
-| `insecure`      | Accept anything; development only.                                                                |
+| Policy          | Behavior                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `api` (default) | Unknown keys become pending and block the connection; changed keys are rejected.                 |
+| `known_hosts`   | Strict check against the `known_hosts_file` of the referenced `ssh.host_cas` entry (`host_key`). |
+| `ca`            | Trust host certificates signed by the `ca_files` of the referenced entry (`host_key`).           |
+| `auto`          | Trust the first key, reject later changes.                                                       |
+| `insecure`      | Accept anything; development only.                                                               |
 
 Trust decisions live in the database, per project, and are shared by all its
 playbooks. The `known_hosts` and `ca` policies require `host_key`; the other

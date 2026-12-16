@@ -10,9 +10,9 @@ guides. See the [SSH overview](./106-howto-ssh.md) for the transport and shared
 options; the others cover [host keys](./106-howto-ssh-host-keys.md) and
 [static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
-A `ssh_certificates` entry in `project.yml`, referenced by name through
-`options.ssh.certificate`, issues a short-lived user certificate signed by that
-CA:
+A `ssh.user_cas` entry in `project.yml`, referenced by name through
+`options.ssh.certificate`, issues a short-lived user certificates signed by
+that CA:
 
 - No static `ssh.private_key` / subject key is configured. Strangsible generates
   an ephemeral subject keypair in memory for each certificate refresh; the
@@ -33,14 +33,15 @@ With your own CA key, declare the mechanism in `project.yml`:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_certificates:
-      - name: lab
-        backend: internal
-        ttl: 10m
-        principals: [kakwa] # login account(s) on the targets
-        key_id_prefix: strangsible
-        internal:
-          ca_key_file: /etc/strangsible/ssh/user_ca
+    ssh:
+      user_cas:
+        - name: lab
+          backend: internal
+          ttl: 10m
+          principals: [kakwa] # login account(s) on the targets
+          key_id_prefix: strangsible
+          internal:
+            ca_key_file: /etc/strangsible/ssh/user_ca
 ```
 
 and reference it by label from `.strangsible.yml`:
@@ -48,12 +49,13 @@ and reference it by label from `.strangsible.yml`:
 ```yaml
 options:
   ssh:
-    certificate: lab # the ssh_certificates name
+    certificate: lab # the ssh.user_cas name
 ```
 
-When several projects share the same CA, declare it once at the inventory root:
-`ssh.certificates` in `project.yml` is merged into every project's
-`ssh_certificates`, so no project repeats the block (see the
+When several projects share the same CA, declare it once at the inventory
+root: `ssh.user_cas` in `project.yml` is merged into every project's
+`ssh.user_cas`, so no project repeats the block (a project can opt out with
+`ssh.modes.user_cas: override`; see the
 [project.yml reference](./203-reference-project-yml.md)).
 
 The CA key must be unencrypted PEM and readable by the worker; keep it outside
@@ -73,19 +75,20 @@ Or have Vault/OpenBao sign for you:
 projects:
   - name: site
     path: /opt/strangsible/site
-    ssh_certificates:
-      - name: lab
-        backend: vault
-        ttl: 15m
-        vault:
-          addr: https://vault.example.com
-          namespace: team-a # optional
-          mount: ssh # default ssh
-          role: strangsible
-          auth_mount: approle # default approle
-          role_id_file: /run/secrets/vault_role_id
-          secret_id_file: /run/secrets/vault_secret_id
-          ca_cert_file: /etc/ssl/vault-ca.pem
+    ssh:
+      user_cas:
+        - name: lab
+          backend: vault
+          ttl: 15m
+          vault:
+            addr: https://vault.example.com
+            namespace: team-a # optional
+            mount: ssh # default ssh
+            role: strangsible
+            auth_mount: approle # default approle
+            role_id_file: /run/secrets/vault_role_id
+            secret_id_file: /run/secrets/vault_secret_id
+            ca_cert_file: /etc/ssl/vault-ca.pem
 ```
 
 Inline `role_id`/`secret_id` work, but files are preferable. Strangsible

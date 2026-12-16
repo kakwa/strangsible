@@ -46,20 +46,55 @@ type ProjectInventory struct {
 	SSH ProjectSSHConfig `yaml:"ssh,omitempty"`
 }
 
-// ProjectSSHConfig holds project.yml root-level SSH settings shared by every
-// project in the inventory, so they are declared once instead of repeated in
-// every project's git block.
+// MergeMode controls how a project's list combines with the inventory's
+// shared list. "merge" (default) adds shared entries the project does not
+// name; "override" uses only the project's own entries.
+type MergeMode string
+
+const (
+	MergeModeMerge    MergeMode = "merge"
+	MergeModeOverride MergeMode = "override"
+)
+
+func (m MergeMode) Valid() bool {
+	return m == "" || m == MergeModeMerge || m == MergeModeOverride
+}
+
+func (m MergeMode) OrDefault() MergeMode {
+	if m == "" {
+		return MergeModeMerge
+	}
+	return m
+}
+
+// SSHModes controls how each per-project SSH list combines with the root
+// (shared) ssh list. Missing/empty means merge.
+type SSHModes struct {
+	KnownHostKeys MergeMode `yaml:"known_host_keys,omitempty"`
+	StaticKeys    MergeMode `yaml:"static_keys,omitempty"`
+	UserCAs       MergeMode `yaml:"user_cas,omitempty"`
+	HostCAs       MergeMode `yaml:"host_cas,omitempty"`
+}
+
+// ProjectSSHConfig holds SSH material. At root level it defines shared
+// entries merged into projects by default. Inside a project it defines
+// project entries and per-list combination modes.
 type ProjectSSHConfig struct {
-	// WellknownHostKeys are host keys of well-known git servers (GitHub,
-	// GitLab, ...) trusted up front. They are merged into every project's
-	// git.host_keys at load time, so projects do not repeat the same block.
-	WellknownHostKeys []GitHostKeySpec `yaml:"wellknown_host_keys,omitempty"`
-	// Certificates are short-lived certificate authorities shared by every
-	// project in the inventory. They are merged into every project's
-	// ssh_certificates at load time, so projects sharing one CA do not
-	// repeat the same block; a project declaring the same name keeps its
-	// own entry.
-	Certificates []SSHCertificateSpec `yaml:"certificates,omitempty"`
+	// Modes controls per-list combination with the root shared ssh block.
+	// Only meaningful inside a project; ignored at root.
+	Modes SSHModes `yaml:"modes,omitempty"`
+	// KnownHostKeys are git server host keys trusted up front. At root they
+	// are merged into every git-backed project's git.host_keys.
+	KnownHostKeys []GitHostKeySpec `yaml:"known_host_keys,omitempty"`
+	// StaticKeys are private keys loaded into the database at startup and
+	// offered to workers dialing this project's hosts.
+	StaticKeys []SSHKeySpec `yaml:"static_keys,omitempty"`
+	// UserCAs are short-lived user certificate signing mechanisms, referenced
+	// by name from .strangsible.yml (`ssh.certificate`).
+	UserCAs []SSHCertificateSpec `yaml:"user_cas,omitempty"`
+	// HostCAs are host-key verification sources (host CAs / known_hosts
+	// files), referenced by name from .strangsible.yml (`ssh.host_key`).
+	HostCAs []SSHHostKeySpec `yaml:"host_cas,omitempty"`
 }
 
 // UnmarshalYAML accepts the current `projects:` list plus the legacy
@@ -116,18 +151,8 @@ type ProjectSpec struct {
 	// (working_dir, playbook, inventory and schedule) in addition to the
 	// built-in Name and Branch variables.
 	Vars map[string]string `yaml:"vars,omitempty"`
-	// SSHKeys are private keys loaded into the database at startup and
-	// offered to workers dialing hosts of this project.
-	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
-	// SSHCertificates are the short-lived certificate authorities the
-	// project's .strangsible.yml may reference by name through
-	// `ssh.certificate`. The signing material paths resolve against
-	// project.yml, like ssh_keys.
-	SSHCertificates []SSHCertificateSpec `yaml:"ssh_certificates,omitempty"`
-	// SSHHostKeys are the host-key verification sources the project's
-	// .strangsible.yml may reference by name through `ssh.host_key`. The
-	// paths resolve against project.yml.
-	SSHHostKeys []SSHHostKeySpec `yaml:"ssh_host_keys,omitempty"`
+	// SSH holds this project's SSH keys/CAs and per-list merge modes.
+	SSH ProjectSSHConfig `yaml:"ssh,omitempty"`
 	// Roles maps directory (LDAP/OAuth2) group names to the role they grant
 	// in this project, on top of server.yml's auth.roles mapping. Project
 	// mappings only raise the role for this project; they never lower it.
@@ -202,7 +227,7 @@ type SSHCertVaultSpec struct {
 // paths resolve against project.yml's directory at load time.
 type SSHHostKeySpec struct {
 	// Name identifies the host-key source in the project; it is referenced
-	// by `ssh.host_keys` in .strangsible.yml.
+	// by `ssh.host_key` in .strangsible.yml.
 	Name string `yaml:"name"`
 	// KnownHostsFile is the known_hosts file of the known_hosts policy.
 	KnownHostsFile string `yaml:"known_hosts_file,omitempty"`
@@ -222,7 +247,7 @@ type GitConfig struct {
 	Branch string `yaml:"branch,omitempty"`
 	// Token is an optional credential embedded in https clone/fetch URLs.
 	Token string `yaml:"token,omitempty"`
-	// SSHKey names a key of the project's ssh_keys pool that authenticates
+	// SSHKey names a key of the project's static ssh keys that authenticates
 	// SSH clone/fetch. The key material is read from the database on every
 	// sync, so keys added or rotated through the API take effect without a
 	// restart, and nothing is written to disk.
@@ -239,7 +264,7 @@ type GitConfig struct {
 	// paths resolve against project.yml.
 	CAFiles []string `yaml:"ca_files,omitempty"`
 	// HostKeys are host keys of the git server trusted up front: they are
-	// stored as approved records at startup, like ssh_keys. Well-known keys
+	// stored as approved records at startup, like static keys. Well-known
 	// for GitHub, GitLab and Codeberg are listed in the docs.
 	HostKeys []GitHostKeySpec `yaml:"host_keys,omitempty"`
 	// SyncInterval is how often the server pulls the repository in the
@@ -286,13 +311,13 @@ func (g GitConfig) EffectiveRef() string {
 	return g.Branch
 }
 
-// validateWellknownHostKeys checks the inventory's well-known host keys:
+// validateKnownHostKeys checks the inventory's known git host keys:
 // every entry needs a host and a public key parseable in authorized_keys
 // form. They are merged into the projects' git host keys later, so structural
 // mistakes fail before any project is resolved.
-func validateWellknownHostKeys(sshConfig *ProjectSSHConfig) error {
-	for i, key := range sshConfig.WellknownHostKeys {
-		where := fmt.Sprintf("project: ssh.wellknown_host_keys[%d]", i)
+func validateKnownHostKeys(sshConfig *ProjectSSHConfig) error {
+	for i, key := range sshConfig.KnownHostKeys {
+		where := fmt.Sprintf("project: ssh.known_host_keys[%d]", i)
 		if key.Host == "" {
 			return errors.New(where + " needs a host")
 		}
@@ -303,21 +328,20 @@ func validateWellknownHostKeys(sshConfig *ProjectSSHConfig) error {
 	return nil
 }
 
-// mergeWellknownHostKeys appends the inventory's well-known host keys to a
-// project's git host keys, skipping entries already present (same host and
-// key). A project declaring the same host with a different key keeps both
-// entries, so validateGit reports the conflicting duplicate host.
-func mergeWellknownHostKeys(keys, wellknown []GitHostKeySpec) []GitHostKeySpec {
-	if len(wellknown) == 0 {
+// mergeKnownHostKeysList appends known host keys to a project's git host
+// keys, skipping exact duplicates (same host and key). A conflicting same-host
+// different-key entry is kept so validateGit reports it.
+func mergeKnownHostKeysList(keys, extra []GitHostKeySpec) []GitHostKeySpec {
+	if len(extra) == 0 {
 		return keys
 	}
-	out := make([]GitHostKeySpec, len(keys), len(keys)+len(wellknown))
+	out := make([]GitHostKeySpec, len(keys), len(keys)+len(extra))
 	copy(out, keys)
 	seen := make(map[string]struct{}, len(out))
 	for _, key := range out {
 		seen[key.Host+"\x00"+key.PublicKey] = struct{}{}
 	}
-	for _, key := range wellknown {
+	for _, key := range extra {
 		id := key.Host + "\x00" + key.PublicKey
 		if _, dup := seen[id]; dup {
 			continue
@@ -328,13 +352,16 @@ func mergeWellknownHostKeys(keys, wellknown []GitHostKeySpec) []GitHostKeySpec {
 	return out
 }
 
-// mergeSSHCertificates appends the inventory's shared certificate
-// authorities to a project's ssh_certificates list, skipping entries whose
-// name the project already declares: a project-specific entry wins over the
-// shared one with the same name.
-func mergeSSHCertificates(certs, shared []SSHCertificateSpec) []SSHCertificateSpec {
-	if len(shared) == 0 {
-		return certs
+// mergeUserCAs combines a project's user_cas with the inventory's shared
+// ones. In merge mode (default) shared entries whose name the project does not
+// declare are appended; a project-specific entry wins. In override mode the
+// project's own entries are used as-is.
+func mergeUserCAs(certs, shared []SSHCertificateSpec, mode MergeMode) ([]SSHCertificateSpec, error) {
+	if !mode.Valid() {
+		return nil, fmt.Errorf("unknown ssh.modes.user_cas %q (want %q or %q)", mode, MergeModeMerge, MergeModeOverride)
+	}
+	if mode.OrDefault() == MergeModeOverride || len(shared) == 0 {
+		return certs, nil
 	}
 	out := make([]SSHCertificateSpec, len(certs), len(certs)+len(shared))
 	copy(out, certs)
@@ -349,7 +376,85 @@ func mergeSSHCertificates(certs, shared []SSHCertificateSpec) []SSHCertificateSp
 		seen[cert.Name] = struct{}{}
 		out = append(out, cert)
 	}
-	return out
+	return out, nil
+}
+
+// mergeHostCAs combines a project's host_cas with the inventory's shared ones.
+// In merge mode (default) shared entries whose name the project does not
+// declare are appended; a project-specific entry wins. In override mode the
+// project's own entries are used as-is.
+func mergeHostCAs(keys, shared []SSHHostKeySpec, mode MergeMode) ([]SSHHostKeySpec, error) {
+	if !mode.Valid() {
+		return nil, fmt.Errorf("unknown ssh.modes.host_cas %q (want %q or %q)", mode, MergeModeMerge, MergeModeOverride)
+	}
+	if mode.OrDefault() == MergeModeOverride || len(shared) == 0 {
+		return keys, nil
+	}
+	out := make([]SSHHostKeySpec, len(keys), len(keys)+len(shared))
+	copy(out, keys)
+	seen := make(map[string]struct{}, len(out))
+	for _, k := range out {
+		seen[k.Name] = struct{}{}
+	}
+	for _, k := range shared {
+		if _, dup := seen[k.Name]; dup {
+			continue
+		}
+		seen[k.Name] = struct{}{}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// mergeStaticKeys combines a project's static_keys with the inventory's shared
+// ones. Semantics mirror user/host CAs.
+func mergeStaticKeys(keys, shared []SSHKeySpec, mode MergeMode) ([]SSHKeySpec, error) {
+	if !mode.Valid() {
+		return nil, fmt.Errorf("unknown ssh.modes.static_keys %q (want %q or %q)", mode, MergeModeMerge, MergeModeOverride)
+	}
+	if mode.OrDefault() == MergeModeOverride || len(shared) == 0 {
+		return keys, nil
+	}
+	out := make([]SSHKeySpec, len(keys), len(keys)+len(shared))
+	copy(out, keys)
+	seen := make(map[string]struct{}, len(out))
+	for _, k := range out {
+		seen[k.Name] = struct{}{}
+	}
+	for _, k := range shared {
+		if _, dup := seen[k.Name]; dup {
+			continue
+		}
+		seen[k.Name] = struct{}{}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// mergeKnownHostKeys combines a project's known_host_keys with the root shared
+// ones. Semantics mirror the other lists (project wins on same host+key).
+func mergeKnownHostKeys(keys, shared []GitHostKeySpec, mode MergeMode) ([]GitHostKeySpec, error) {
+	if !mode.Valid() {
+		return nil, fmt.Errorf("unknown ssh.modes.known_host_keys %q (want %q or %q)", mode, MergeModeMerge, MergeModeOverride)
+	}
+	if mode.OrDefault() == MergeModeOverride || len(shared) == 0 {
+		return keys, nil
+	}
+	out := make([]GitHostKeySpec, len(keys), len(keys)+len(shared))
+	copy(out, keys)
+	seen := make(map[string]struct{}, len(out))
+	for _, k := range out {
+		seen[k.Host+"\x00"+k.PublicKey] = struct{}{}
+	}
+	for _, k := range shared {
+		id := k.Host + "\x00" + k.PublicKey
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, k)
+	}
+	return out, nil
 }
 
 func readProject(path string) (ProjectInventory, error) {
@@ -366,7 +471,7 @@ func readProject(path string) (ProjectInventory, error) {
 // normalizeProjectSpecs checks the fields every loader needs. Path and policy
 // validation are done only by Load.
 func normalizeProjectSpecs(project *ProjectInventory) error {
-	if err := validateWellknownHostKeys(&project.SSH); err != nil {
+	if err := validateKnownHostKeys(&project.SSH); err != nil {
 		return err
 	}
 	seen := map[string]struct{}{}
@@ -416,16 +521,16 @@ func validateProjectVars(spec *ProjectSpec) error {
 	return nil
 }
 
-// resolveSSHKeys reads the key material of one project's ssh_keys list
+// resolveStaticKeys reads the key material of a project's ssh.static_keys list
 // and validates that every entry parses as an SSH private key. Relative
 // private_key_file paths resolve against project.yml's directory, the same
 // way project paths do; the resolved absolute path is kept so a playbook
 // can reference the key by name and still read it at dial time.
-func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
+func resolveStaticKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
 	out := make([]SSHKeySpec, 0, len(specs))
 	seen := map[string]struct{}{}
 	for i, spec := range specs {
-		where := fmt.Sprintf("%s: ssh_keys[%d]", label, i)
+		where := fmt.Sprintf("%s: ssh.static_keys[%d]", label, i)
 		if spec.Name == "" {
 			return nil, errors.New(where + " needs a name")
 		}
@@ -461,19 +566,19 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 			_, err = ssh.ParsePrivateKey([]byte(spec.PrivateKey))
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: ssh_keys[%d] (%q): %w", label, i, spec.Name, err)
+			return nil, fmt.Errorf("%s: ssh.static_keys[%d] (%q): %w", label, i, spec.Name, err)
 		}
 	}
 	return out, nil
 }
 
-// resolveSSHCertificates validates one ssh_certificates list (a project's or
-// the inventory's shared ssh.certificates) and resolves its signing material
+// resolveUserCAs validates one ssh.user_cas list (a project's or
+// the inventory's shared ssh.user_cas) and resolves its signing material
 // paths against project.yml's directory. The project's .strangsible.yml
 // references these entries by name only; everything a semi-trusted repository
 // could point at arbitrary paths with lives here. field names the YAML list in
 // error messages.
-func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label, field string) ([]SSHCertificateSpec, error) {
+func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSHCertificateSpec, error) {
 	out := make([]SSHCertificateSpec, 0, len(specs))
 	seen := map[string]struct{}{}
 	for i, spec := range specs {
@@ -562,13 +667,18 @@ func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label, field string
 	return out, nil
 }
 
-// resolveSSHHostKeys validates one project's ssh_host_keys list and resolves
-// its verification file paths against project.yml's directory.
-func resolveSSHHostKeys(specs []SSHHostKeySpec, dir, label string) ([]SSHHostKeySpec, error) {
+// resolveHostCAsField validates one ssh.host_cas list (a project's
+// inventory's shared ssh.host_cas) and resolves its verification file paths
+// against project.yml's directory.
+func resolveHostCAs(specs []SSHHostKeySpec, dir, label string) ([]SSHHostKeySpec, error) {
+	return resolveHostCAsField(specs, dir, label, "host_cas")
+}
+
+func resolveHostCAsField(specs []SSHHostKeySpec, dir, label, field string) ([]SSHHostKeySpec, error) {
 	out := make([]SSHHostKeySpec, 0, len(specs))
 	seen := map[string]struct{}{}
 	for i, spec := range specs {
-		where := fmt.Sprintf("%s: ssh_host_keys[%d]", label, i)
+		where := fmt.Sprintf("%s: %s[%d]", label, field, i)
 		if spec.Name == "" {
 			return nil, errors.New(where + " needs a name")
 		}
@@ -653,7 +763,7 @@ func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string
 	}
 	if git.SSHKey != "" {
 		found := false
-		for _, key := range spec.SSHKeys {
+		for _, key := range spec.SSH.StaticKeys {
 			if key.Name == git.SSHKey {
 				found = true
 				break
@@ -663,7 +773,7 @@ func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string
 			// The key may exist only in the database (added via the API or
 			// imported); syncs resolve the key by name from the DB, so this
 			// is a warning rather than a fatal error.
-			*warnings = append(*warnings, fmt.Sprintf("%s: git: ssh_key %q is not one of the project's ssh_keys; it may still resolve from the database", label, git.SSHKey))
+			*warnings = append(*warnings, fmt.Sprintf("%s: git: ssh_key %q is not one of the project's ssh.static_keys; it may still resolve from the database", label, git.SSHKey))
 		}
 	}
 	seen := map[string]struct{}{}
@@ -703,14 +813,21 @@ func Load(serverPath, projectPath string) (Config, error) {
 	// (not the working directory), so a project.yml can be placed next to
 	// the projects it lists.
 	projectDir := filepath.Dir(projectPath)
-	// The inventory's shared certificate authorities apply to every project,
-	// so projects sharing one CA do not repeat the same block. Their signing
-	// material paths resolve against project.yml, like every other
-	// certificate path.
-	sharedCerts, err := resolveSSHCertificates(project.SSH.Certificates, projectDir, "project: ssh", "certificates")
+	// Shared root ssh material (resolved against project.yml). Per project the
+	// lists are merged by default; ssh.modes.<list>: override opts out.
+	sharedStaticKeys, err := resolveStaticKeys(project.SSH.StaticKeys, projectDir, "project: ssh")
 	if err != nil {
 		return Config{}, err
 	}
+	sharedUserCAs, err := resolveUserCAs(project.SSH.UserCAs, projectDir, "project: ssh", "user_cas")
+	if err != nil {
+		return Config{}, err
+	}
+	sharedHostCAs, err := resolveHostCAsField(project.SSH.HostCAs, projectDir, "project: ssh", "host_cas")
+	if err != nil {
+		return Config{}, err
+	}
+	sharedKnownHosts := project.SSH.KnownHostKeys
 	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
 	var warnings []string
 	for i := range project.Projects {
@@ -734,46 +851,59 @@ func Load(serverPath, projectPath string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", label, err)
 		}
 		spec.Path = path
-		keys, err := resolveSSHKeys(spec.SSHKeys, projectDir, label)
+		staticKeys, err := resolveStaticKeys(spec.SSH.StaticKeys, projectDir, label)
 		if err != nil {
 			return Config{}, err
 		}
-		spec.SSHKeys = keys
-		certs, err := resolveSSHCertificates(spec.SSHCertificates, projectDir, label, "ssh_certificates")
+		staticKeys, err = mergeStaticKeys(staticKeys, sharedStaticKeys, spec.SSH.Modes.StaticKeys)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", label, err)
+		}
+		userCAs, err := resolveUserCAs(spec.SSH.UserCAs, projectDir, label, "user_cas")
 		if err != nil {
 			return Config{}, err
 		}
-		certs = mergeSSHCertificates(certs, sharedCerts)
-		spec.SSHCertificates = certs
-		hostKeys, err := resolveSSHHostKeys(spec.SSHHostKeys, projectDir, label)
+		userCAs, err = mergeUserCAs(userCAs, sharedUserCAs, spec.SSH.Modes.UserCAs)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", label, err)
+		}
+		hostCAs, err := resolveHostCAsField(spec.SSH.HostCAs, projectDir, label, "host_cas")
 		if err != nil {
 			return Config{}, err
 		}
-		spec.SSHHostKeys = hostKeys
+		hostCAs, err = mergeHostCAs(hostCAs, sharedHostCAs, spec.SSH.Modes.HostCAs)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", label, err)
+		}
+		knownHostKeys, err := mergeKnownHostKeys(spec.SSH.KnownHostKeys, sharedKnownHosts, spec.SSH.Modes.KnownHostKeys)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", label, err)
+		}
+		spec.SSH.StaticKeys = staticKeys
+		spec.SSH.UserCAs = userCAs
+		spec.SSH.HostCAs = hostCAs
+		spec.SSH.KnownHostKeys = knownHostKeys
+
 		if spec.Git.IsSet() {
-			// The inventory's well-known host keys apply to every git-backed
-			// project, so projects do not repeat the same host_keys block.
-			spec.Git.HostKeys = mergeWellknownHostKeys(spec.Git.HostKeys, project.SSH.WellknownHostKeys)
+			spec.Git.HostKeys = mergeKnownHostKeysList(spec.Git.HostKeys, knownHostKeys)
 			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
 			}
-		}
-		if spec.Git.IsSet() {
 			// A git-backed project's .strangsible.yml lives inside the repository
 			// and may not exist before the first clone; the project
 			// manager loads it once the checkout is in place.
 			cfg.Projects = append(cfg.Projects, ProjectConfig{
-				Name:            spec.Name,
-				Path:            path,
-				Git:             spec.Git,
-				Retention:       spec.Retention,
-				HostCleanup:     spec.HostCleanup,
-				WorkingDir:      path,
-				Vars:            spec.Vars,
-				SSHKeys:         keys,
-				SSHCertificates: certs,
-				SSHHostKeys:     hostKeys,
-				Roles:           spec.Roles,
+				Name:        spec.Name,
+				Path:        path,
+				Git:         spec.Git,
+				Retention:   spec.Retention,
+				HostCleanup: spec.HostCleanup,
+				WorkingDir:  path,
+				Vars:        spec.Vars,
+				SSHKeys:     staticKeys,
+				UserCAs:     userCAs,
+				HostCAs:     hostCAs,
+				Roles:       spec.Roles,
 			})
 			continue
 		}
