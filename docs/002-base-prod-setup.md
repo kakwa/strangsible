@@ -248,37 +248,37 @@ Strangsible generates an ephemeral subject keypair in memory for each
 certificate refresh, asks the CA to sign it, and reissues it before expiry, so
 no long-lived subject key is stored on disk or on the targets.
 
-### Issue the certificates from each project
+### Issue the certificates for every project
 
-The mechanism declarations are admin-controlled and go in each project's
-`project.yml`; the `.strangsible.yml` files from the Ansible repositories only
-reference them by label (see
+The mechanism declarations are admin-controlled and go in `project.yml`; the
+`.strangsible.yml` files from the Ansible repositories only reference them by
+label (see
 [Set up SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md)).
-Add the certificate mechanism to each project entry (the git sync key stays a
-normal static `ssh_keys` entry):
+Every project dials the same targets with the same principals, so declare the CA
+once at the inventory root: `ssh.certificates` is merged into every project's
+`ssh_certificates` at load time, so no project entry repeats the block (the git
+sync keys stay normal static `ssh_keys` entries):
 
 ```yaml
-# project.yml, one project entry
-projects:
-  - name: homelab
-    path: /var/lib/strangsible/homelab
-    # ... git: block as above ...
-    ssh_keys:
-      - name: homelab # GitHub sync key (above)
-        private_key_file: /etc/strangsible/ssh/homelab.key
-    ssh_certificates:
-      - name: main_ca
-        backend: internal # sign locally with the CA key, no Vault needed
-        ttl: 10m # default; between 1m and 24h
-        principals:
-          - kakwa # login account on the targets
-        key_id_prefix: strangsible
-        internal:
-          ca_key_file: /etc/strangsible/ssh/user_ca
+# project.yml, root level
+ssh:
+  certificates:
+    - name: main_ca
+      backend: internal # sign locally with the CA key, no Vault needed
+      ttl: 10m # default; between 1m and 24h
+      principals:
+        - kakwa # login account on the targets
+      key_id_prefix: strangsible
+      internal:
+        ca_key_file: /etc/strangsible/ssh/user_ca
 ```
 
-and reference the label once at the project level in `.strangsible.yml`, so every
-playbook inherits it:
+A project that needs a different CA declares its own `ssh_certificates` entry
+(next to its `ssh_keys`, same shape); its entry wins over a shared one with the
+same name.
+
+Then reference the label once at the project level in each `.strangsible.yml`, so
+every playbook inherits it:
 
 ```yaml
 # .strangsible.yml, at the root of each project repository
@@ -350,9 +350,10 @@ ssh-copy-id -i /etc/strangsible/ssh/ansible.key.pub kakwa@sun.kakwalab.ovh
 ```
 
 The project's `project.yml` declares the static `netbsd` key as an `ssh_keys`
-entry (see the example above) but no `ssh_certificates` entry, and its
-`.strangsible.yml` uses the `kakwa` account, enables privilege escalation for the
-playbook and authenticates with the static key by label:
+entry (see the example above); the shared `main_ca` declaration above is also
+merged into this project, but nothing references it, so the `.strangsible.yml`
+uses the `kakwa` account, enables privilege escalation for the playbook and
+authenticates with the static key by label:
 
 ```yaml
 playbooks:

@@ -1972,3 +1972,159 @@ projects:
 		Expect(err.Error()).To(ContainSubstring("parse public key"))
 	})
 })
+
+var _ = Describe("TestLoadSharedSSHCertificates", func() {
+	writeProject := func(projectYAML, strangsible string) (string, string) {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectYAML, strangsible)
+		Expect(err).NotTo(HaveOccurred())
+		return serverPath, projectPath
+	}
+
+	It("merges the shared certificates into every project", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  certificates:
+    - name: main_ca
+      backend: internal
+      principals: [kakwa]
+      internal:
+        ca_key_file: ca/user_ca
+projects:
+  - name: homelab
+    path: __TARGET__
+    git:
+      url: git@github.com:me/homelab.git
+      branch: main
+  - name: local
+    path: __TARGET__
+`, strangsibleMinimal)
+		writeTouch(filepath.Dir(projectPath), "ca/user_ca")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		caKeyFile := filepath.Join(filepath.Dir(projectPath), "ca", "user_ca")
+		for _, name := range []string{"homelab", "local"} {
+			project, ok := cfg.Project(name)
+			Expect(ok).To(BeTrue(), name)
+			Expect(project.SSHCertificates).To(HaveLen(1))
+			cert := project.SSHCertificates[0]
+			Expect(cert.Name).To(Equal("main_ca"))
+			Expect(cert.Backend).To(Equal(CertificateInternal))
+			Expect(cert.TTL).To(Equal("10m")) // default applied
+			Expect(cert.KeyIDPrefix).To(Equal("strangsible"))
+			Expect(cert.Principals).To(ConsistOf("kakwa"))
+			Expect(cert.Internal.CAKeyFile).To(Equal(caKeyFile))
+		}
+	})
+
+	It("appends shared entries the project does not declare", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  certificates:
+    - name: shared_ca
+      backend: internal
+      internal:
+        ca_key_file: ca/shared_ca
+projects:
+  - name: site
+    path: __TARGET__
+    ssh_certificates:
+      - name: project_ca
+        backend: internal
+        internal:
+          ca_key_file: ca/project_ca
+`, strangsibleMinimal)
+		writeTouch(filepath.Dir(projectPath), "ca/shared_ca")
+		writeTouch(filepath.Dir(projectPath), "ca/project_ca")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("site")
+		Expect(ok).To(BeTrue())
+		// The project keeps its own entry first; the shared one is appended.
+		Expect(project.SSHCertificates).To(HaveLen(2))
+		Expect(project.SSHCertificates[0].Name).To(Equal("project_ca"))
+		Expect(project.SSHCertificates[1].Name).To(Equal("shared_ca"))
+	})
+
+	It("lets a project entry win over a shared entry with the same name", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  certificates:
+    - name: lab
+      backend: internal
+      internal:
+        ca_key_file: ca/shared_ca
+projects:
+  - name: site
+    path: __TARGET__
+    ssh_certificates:
+      - name: lab
+        backend: internal
+        ttl: 15m
+        internal:
+          ca_key_file: ca/project_ca
+`, strangsibleMinimal)
+		writeTouch(filepath.Dir(projectPath), "ca/shared_ca")
+		writeTouch(filepath.Dir(projectPath), "ca/project_ca")
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("site")
+		Expect(ok).To(BeTrue())
+		Expect(project.SSHCertificates).To(HaveLen(1))
+		Expect(project.SSHCertificates[0].TTL).To(Equal("15m"))
+		Expect(project.SSHCertificates[0].Internal.CAKeyFile).To(
+			Equal(filepath.Join(filepath.Dir(projectPath), "ca", "project_ca")))
+	})
+
+	It("rejects duplicate names in ssh.certificates", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  certificates:
+    - name: dup
+      backend: internal
+      internal:
+        ca_key_file: ca/ca
+    - name: dup
+      backend: internal
+      internal:
+        ca_key_file: ca/ca
+projects:
+  - name: site
+    path: __TARGET__
+`, strangsibleMinimal)
+		writeTouch(filepath.Dir(projectPath), "ca/ca")
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("duplicate certificate name"))
+	})
+
+	It("rejects a shared entry whose ca key file is missing", func() {
+		serverPath, projectPath := writeProject(`
+ssh:
+  certificates:
+    - name: lab
+      backend: internal
+      internal:
+        ca_key_file: ca/missing
+projects:
+  - name: site
+    path: __TARGET__
+`, strangsibleMinimal)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("project: ssh: certificates[0]"))
+		Expect(err.Error()).To(ContainSubstring("ca_key_file"))
+	})
+
+	It("leaves projects untouched when no shared certificate is declared", func() {
+		serverPath, projectPath := writeProject(`
+projects:
+  - name: site
+    path: __TARGET__
+`, strangsibleMinimal)
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		project, ok := cfg.Project("site")
+		Expect(ok).To(BeTrue())
+		Expect(project.SSHCertificates).To(BeEmpty())
+	})
+})

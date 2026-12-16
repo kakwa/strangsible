@@ -54,6 +54,12 @@ type ProjectSSHConfig struct {
 	// GitLab, ...) trusted up front. They are merged into every project's
 	// git.host_keys at load time, so projects do not repeat the same block.
 	WellknownHostKeys []GitHostKeySpec `yaml:"wellknown_host_keys,omitempty"`
+	// Certificates are short-lived certificate authorities shared by every
+	// project in the inventory. They are merged into every project's
+	// ssh_certificates at load time, so projects sharing one CA do not
+	// repeat the same block; a project declaring the same name keeps its
+	// own entry.
+	Certificates []SSHCertificateSpec `yaml:"certificates,omitempty"`
 }
 
 // UnmarshalYAML accepts the current `projects:` list plus the legacy
@@ -322,6 +328,30 @@ func mergeWellknownHostKeys(keys, wellknown []GitHostKeySpec) []GitHostKeySpec {
 	return out
 }
 
+// mergeSSHCertificates appends the inventory's shared certificate
+// authorities to a project's ssh_certificates list, skipping entries whose
+// name the project already declares: a project-specific entry wins over the
+// shared one with the same name.
+func mergeSSHCertificates(certs, shared []SSHCertificateSpec) []SSHCertificateSpec {
+	if len(shared) == 0 {
+		return certs
+	}
+	out := make([]SSHCertificateSpec, len(certs), len(certs)+len(shared))
+	copy(out, certs)
+	seen := make(map[string]struct{}, len(out))
+	for _, cert := range out {
+		seen[cert.Name] = struct{}{}
+	}
+	for _, cert := range shared {
+		if _, dup := seen[cert.Name]; dup {
+			continue
+		}
+		seen[cert.Name] = struct{}{}
+		out = append(out, cert)
+	}
+	return out
+}
+
 func readProject(path string) (ProjectInventory, error) {
 	var project ProjectInventory
 	if err := readYAML(path, &project); err != nil {
@@ -437,15 +467,17 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 	return out, nil
 }
 
-// resolveSSHCertificates validates one project's ssh_certificates list and
-// resolves its signing material paths against project.yml's directory. The
-// project's .strangsible.yml references these entries by name only; everything a
-// semi-trusted repository could point at arbitrary paths with lives here.
-func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label string) ([]SSHCertificateSpec, error) {
+// resolveSSHCertificates validates one ssh_certificates list (a project's or
+// the inventory's shared ssh.certificates) and resolves its signing material
+// paths against project.yml's directory. The project's .strangsible.yml
+// references these entries by name only; everything a semi-trusted repository
+// could point at arbitrary paths with lives here. field names the YAML list in
+// error messages.
+func resolveSSHCertificates(specs []SSHCertificateSpec, dir, label, field string) ([]SSHCertificateSpec, error) {
 	out := make([]SSHCertificateSpec, 0, len(specs))
 	seen := map[string]struct{}{}
 	for i, spec := range specs {
-		where := fmt.Sprintf("%s: ssh_certificates[%d]", label, i)
+		where := fmt.Sprintf("%s: %s[%d]", label, field, i)
 		if spec.Name == "" {
 			return nil, errors.New(where + " needs a name")
 		}
@@ -671,6 +703,14 @@ func Load(serverPath, projectPath string) (Config, error) {
 	// (not the working directory), so a project.yml can be placed next to
 	// the projects it lists.
 	projectDir := filepath.Dir(projectPath)
+	// The inventory's shared certificate authorities apply to every project,
+	// so projects sharing one CA do not repeat the same block. Their signing
+	// material paths resolve against project.yml, like every other
+	// certificate path.
+	sharedCerts, err := resolveSSHCertificates(project.SSH.Certificates, projectDir, "project: ssh", "certificates")
+	if err != nil {
+		return Config{}, err
+	}
 	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
 	var warnings []string
 	for i := range project.Projects {
@@ -699,10 +739,11 @@ func Load(serverPath, projectPath string) (Config, error) {
 			return Config{}, err
 		}
 		spec.SSHKeys = keys
-		certs, err := resolveSSHCertificates(spec.SSHCertificates, projectDir, label)
+		certs, err := resolveSSHCertificates(spec.SSHCertificates, projectDir, label, "ssh_certificates")
 		if err != nil {
 			return Config{}, err
 		}
+		certs = mergeSSHCertificates(certs, sharedCerts)
 		spec.SSHCertificates = certs
 		hostKeys, err := resolveSSHHostKeys(spec.SSHHostKeys, projectDir, label)
 		if err != nil {

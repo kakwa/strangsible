@@ -114,6 +114,10 @@ projects:
 
 Notes:
 
+- Certificate authorities can also be declared once for the whole inventory:
+  `ssh.certificates` in `project.yml` is merged into every project's
+  `ssh_certificates`, so projects sharing one CA do not repeat the same block
+  (a project declaring the same name keeps its own entry).
 - `enabled` is accepted but ignored: every playbook always runs through the
   `strangsible_ssh` connection.
 - Use either a static key (`private_key`/`use_agent`/`password`) or a

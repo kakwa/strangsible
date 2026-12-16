@@ -51,6 +51,11 @@ options:
     certificate: lab # the ssh_certificates name
 ```
 
+When several projects share the same CA, declare it once at the inventory root:
+`ssh.certificates` in `project.yml` is merged into every project's
+`ssh_certificates`, so no project repeats the block (see the
+[project.yml reference](./203-reference-project-yml.md)).
+
 The CA key must be unencrypted PEM and readable by the worker; keep it outside
 the project. Generate the user CA once, out of band; the private key stays
 with strangsible, the public key goes to the hosts:

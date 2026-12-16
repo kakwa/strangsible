@@ -23,9 +23,20 @@
 # Optional root-level SSH settings shared by every project in the inventory.
 # `ssh.wellknown_host_keys` lists host keys of well-known git servers trusted
 # up front; they are merged into every git-backed project's `git.host_keys`,
-# so projects do not repeat the same block. See
-# docs/203-reference-project-yml.md.
+# so projects do not repeat the same block. `ssh.certificates` lists
+# short-lived certificate authorities shared by every project; they are merged
+# into every project's `ssh_certificates` (a project declaring the same name
+# keeps its own entry). See docs/203-reference-project-yml.md.
 # ssh:
+#   certificates: # same shape as a project's ssh_certificates entries;
+#     # referenced by name from each project's .strangsible.yml
+#     # (`ssh.certificate`).
+#     - name: lab
+#       backend: internal # internal | vault
+#       ttl: 10m
+#       principals: [deploy]
+#       internal:
+#         ca_key_file: /etc/strangsible/ssh/user_ca
 #   wellknown_host_keys: # ed25519 keys; verify fingerprints against the
 #     # provider's docs before pinning (as of December 2026)
 #     - host: github.com
