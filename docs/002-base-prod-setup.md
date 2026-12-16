@@ -17,7 +17,7 @@ This page will walk you through a more real-world basic setup:
 This page should not be treated as a setup to reproduce:
 these Ansible playbooks are specific to the author's home infrastructure.
 
-But this page could server as inspiration for documenting your own deployment.
+But this page could serve as inspiration for documenting your own deployment.
 
 > [!NOTE]
 > Run the commands as `root` unless stated otherwise.
@@ -58,7 +58,7 @@ apt install strangsible-server
 
 ## 3. Install and create the PostgreSQL database
 
-Strangsible stores runs, users, tokens, secrets and the job queue in PostgreSQL.
+Strangsible stores runs, users, tokens, secrets, and the job queue in PostgreSQL.
 Install the server, then create a dedicated role and database.
 
 ```sh
@@ -81,64 +81,64 @@ CREATE DATABASE strangsible OWNER strangsible;
 
 Generate the encryption key first.
 
-Strangsible uses it to encrypt secrets and SSH
-private keys at rest and refuses to start without it:
+Strangsible uses it to encrypt secrets and SSH private keys at rest and refuses
+to start without it:
 
 ```sh
 openssl rand -base64 32
 ```
 
 > [!NOTE]
-> replace `AAAAAAAA...` key and `BBBBBBBB...` with your secrets.
+> Replace the `AAAAAAAA...` key and `BBBBBBBB...` password with your own secrets.
 
-Edit `/etc/strangsible/server.yml` to get the following config:
+Edit `/etc/strangsible/server.yml` to match the following config:
 
 ```yaml
 # Listen
 # could be restricted to `[::1]:8080`/`127.0.0.1:8080`
-# specially if frontend by ngxin
+# especially if fronted by nginx
 listen_addr: ':8080'
 
 # General logs
 log_level: info
 
-# Job Sever logging
+# Job server logging
 river_logs:
   level: warn
 
-# SQL qery logging
+# SQL query logging
 database_logs:
   level: warn
 
-# Default Schedule (increase to something like 30m in production)
+# Default schedule (increase to something like 30m in production)
 schedule: '@every 1m'
 
 # DB connection string
 database:
   dsn: postgres://strangsible:BBBBBBBBBBBB@127.0.0.1:5432/strangsible
 
-# At Rest encryption key
+# At-rest encryption key
 encryption:
   key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
-# Number of worker per project
+# Number of workers per project
 workers: 2
 
-# Workdir
+# Working directory
 workdir: /var/lib/strangsible/workdir
 
-# Enable local Authentication
+# Enable local authentication
 auth:
   local:
     enabled: true
 #   roles:
 #     default: admin # No RBAC
-# Basic LDAP Auth
+# Basic LDAP auth
 #   ldap:
 #     enabled: true
 #     url: ldap://ldap.example.com
 #     base_dn: ou=people,dc=example,dc=com
-# Basic oauth2 Auth
+# Basic OAuth2 auth
 #   oauth2:
 #     enabled: true
 #     client_id: ...
@@ -166,7 +166,8 @@ sandbox:
 Write `/etc/strangsible/project.yml` with the Ansible projects.
 
 Each cloned repository must contain its own `.strangsible.yml` declaring the
-playbooks to run; see [Set up an Ansible project](./102-howto-project-setup.md).
+playbooks to run (see [step 8](#8-set-up-the-project-strangsibleyml-files) and
+[Set up an Ansible project](./102-howto-project-setup.md)).
 
 ```yaml
 ssh:
@@ -182,9 +183,9 @@ ssh:
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
     - host: git.sr.ht
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
-  # Shared user CA used for short-lived ssh certifcates.
+  # Shared user CA used for short-lived SSH certificates.
   # This CA is usable in all project .strangsible.yml files.
-  # Don't use shared CAs for projects & servers managed by different teams.
+  # Don't use shared CAs for projects and servers managed by different teams.
   certificates:
     - name: main_ca
       backend: internal
@@ -212,26 +213,26 @@ projects:
       - name: netbsd
         private_key_file: /etc/strangsible/ssh/netbsd.key
     git:
-      url: git@github.com:kakwa/ansible-borg.git
+      url: git@github.com:kakwa/ansible-netbsd.git
       branch: main
       sync_interval: 5m
       ssh_key: netbsd
       submodules_sync: true
 ```
 
-## 7. Set up short-lived SSH certificates
+## 6. Set up short-lived SSH certificates
 
-Generate the CA used by Strangsible to generate short lived deploy keys:
+Generate the CA used by Strangsible to generate short-lived deploy keys:
 
 ```sh
 ssh-keygen -N '' -C strangsible-user-ca -f /etc/strangsible/ssh/user_ca
 ```
 
-See [SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md)
+See [SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
 
-## 6. Create the SSH deploy keys
+## 7. Create the SSH deploy keys
 
-Generate one deploy key per project, and register them in Github:
+Generate one deploy key per project, and register them in GitHub:
 
 ```sh
 mkdir -p /etc/strangsible/ssh/
@@ -240,18 +241,56 @@ ssh-keygen -N '' -f /etc/strangsible/ssh/homelab.key
 ```
 
 In each of the example repositories, open **Settings → Deploy keys → Add deploy key**,
-or open directly this page: [github.com/YOURORG/YOURPROJECT/settings/keys](https://github.com/YOURORG/YOURPROJECT/settings/keys) (replace `YOURORG` and `YOURPROJECT1).
+or open this page directly: [github.com/YOURORG/YOURPROJECT/settings/keys](https://github.com/YOURORG/YOURPROJECT/settings/keys) (replace `YOURORG` and `YOURPROJECT`).
 
-Paste the matching public key leaving write access disabled.
+Paste the matching public key, leaving write access disabled.
 
 | Repository                                                                              | Show the public key                        |
 | --------------------------------------------------------------------------------------- | ------------------------------------------ |
-| [kakwa/ansible-borg/settings/keys](https://github.com/kakwa/ansible-borg/settings/keys) | `cat /etc/strangsible/ssh/netbsd.key.pub`  |
+| [kakwa/ansible-netbsd/settings/keys](https://github.com/kakwa/ansible-netbsd/settings/keys) | `cat /etc/strangsible/ssh/netbsd.key.pub`  |
 | [kakwa/home.tf/settings/keys](https://github.com/kakwa/home.tf/settings/keys)           | `cat /etc/strangsible/ssh/homelab.key.pub` |
 
-## TODO .strangsible.yml file setup in git projects
+## 8. Set up the project `.strangsible.yml` files
 
-TODO
+Each cloned repository must contain its own `.strangsible.yml` at the project
+root (the `path` from `project.yml`) declaring the playbooks to run.
+
+`kakwa/home.tf` (`.strangsible.yml`):
+
+```yaml
+# Playbooks to run, in order (paths relative to this directory).
+playbooks:
+  - name: hypervisors
+    playbook: ./ansible/hypervisor.yml # playbook to run
+    inventory: ./ansible/inventory/hypervisor.yml # inventory to target
+    options:
+      user: kakwa # SSH user
+      become: true # privilege escalation
+  - name: base_infra
+    playbook: ./ansible/infra.yml
+    inventory: ./ansible/inventory/infra.yml
+    options:
+      user: kakwa
+      become: true
+  - name: ai_inference
+    playbook: ./ansible/ai.yml
+    inventory: ./ansible/inventory/ai.yml
+    options:
+      user: kakwa
+      become: true
+```
+
+`kakwa/ansible-netbsd` (`.strangsible.yml`):
+
+```yaml
+playbooks:
+  - name: sun-v100
+    playbook: netbsd-kakwa.yml # playbook to run
+    inventory: 'sun.kakwalab.ovh,' # inline inventory (single host)
+    options:
+      user: kakwa # SSH user
+      become: true # privilege escalation
+```
 
 ### Trust the user CA
 
