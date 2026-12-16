@@ -391,10 +391,10 @@ Declare the CA in `project.yml` and reference it from `.strangsible.yml`:
 
 ```yaml
 # project.yml (inside a project entry)
-    ssh_host_keys:
-      - name: main_ca
-        ca_files:
-          - /etc/strangsible/ssh/host_ca.pub
+ssh_host_keys:
+  - name: main_ca
+    ca_files:
+      - /etc/strangsible/ssh/host_ca.pub
 ```
 
 ```yaml
