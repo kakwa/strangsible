@@ -101,7 +101,7 @@ river_logs:
 database_logs:
   level: warn
 
-schedule: '@every 15m'
+schedule: '@every 1m'
 
 database:
   dsn: postgres://strangsible:BBBBBBBBBBBB@127.0.0.1:5432/strangsible
@@ -110,7 +110,7 @@ encryption:
   key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 workers: 2
-workdir: /var/lib/strangsible/
+workdir: /var/lib/strangsible/workdir
 
 auth:
   local:
@@ -127,32 +127,51 @@ registers an Ansible project, clones its git repository into `path`, pulls it
 every minute and authenticates with the named SSH key. All four checkouts live
 under `/var/lib/strangsible/`.
 
+The root-level `ssh.wellknown_host_keys` pins the ed25519 host keys of the
+major git providers once; they are merged into every git-backed project's
+`git.host_keys` at load time, so the project entries don't repeat them.
+Verify the fingerprints against each provider's official documentation before
+pinning.
+
 The `ssh_keys` entries are **deploy keys for GitHub sync only**: GitHub
 authenticates with a static public key and does not accept SSH user
 certificates, so the repository clones keep a long-lived key. The connections
 from the playbooks to the managed hosts use short-lived SSH certificates
-instead (section 8); those are declared here in `project.yml` and referenced
-by label from each project's `.strangsible.yml`.
+instead (section 8); those are declared there in `project.yml` and
+referenced by label from each project's `.strangsible.yml`.
 
 Each cloned repository must contain its own `.strangsible.yml` declaring the
 playbooks to run; see [Set up an Ansible project](./102-howto-project-setup.md).
 
 ```yaml
+# Well-known git server host keys trusted up front (ed25519); merged into
+# every git-backed project's git.host_keys at load time. Fingerprints as of
+# December 2026; verify against each provider's official documentation.
+ssh:
+  wellknown_host_keys:
+    - host: github.com
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+    - host: gitlab.com
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
+    - host: codeberg.org
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
+    - host: bitbucket.org
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
+    - host: git.sr.ht
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
+
 projects:
   - name: homelab
     path: /var/lib/strangsible/homelab
+    ssh_keys:
+      - name: homelab
+        private_key_file: /etc/strangsible/ssh/homelab.key
     git:
       url: git@github.com:kakwa/home.tf.git
       branch: main
       sync_interval: 1m
       ssh_key: homelab
       submodules_sync: true
-      host_keys:
-        - host: github.com
-          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-    ssh_keys:
-      - name: homelab
-        private_key_file: /etc/strangsible/ssh/homelab.key
   - name: backup
     path: /var/lib/strangsible/backup
     ssh_keys:
@@ -162,11 +181,8 @@ projects:
       url: git@github.com:kakwa/ansible-borg.git
       branch: main
       sync_interval: 1m
-      submodules_sync: true
       ssh_key: backup
-      host_keys:
-        - host: github.com
-          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+      submodules_sync: true
   - name: netbsd
     path: /var/lib/strangsible/netbsd
     ssh_keys:
@@ -176,11 +192,8 @@ projects:
       url: git@github.com:kakwa/ansible-netbsd.git
       branch: main
       sync_interval: 1m
-      submodules_sync: true
       ssh_key: netbsd
-      host_keys:
-        - host: github.com
-          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+      submodules_sync: true
   - name: mediacenter
     path: /var/lib/strangsible/mediacenter
     ssh_keys:
@@ -190,11 +203,8 @@ projects:
       url: git@github.com:kakwa/ansible-mediacenter.git
       branch: main
       sync_interval: 1m
-      submodules_sync: true
       ssh_key: mediacenter
-      host_keys:
-        - host: github.com
-          public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+      submodules_sync: true
 ```
 
 ## 6. Create the SSH deploy keys
@@ -204,10 +214,10 @@ update the repositories, so leave them without a passphrase.
 
 ```sh
 mkdir -p /etc/strangsible/ssh/
-ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/backup.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/netbsd.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/homelab.key
-ssh-keygen -t ed25519 -N '' -f /etc/strangsible/ssh/mediacenter.key
+ssh-keygen -N '' -f /etc/strangsible/ssh/backup.key
+ssh-keygen -N '' -f /etc/strangsible/ssh/netbsd.key
+ssh-keygen -N '' -f /etc/strangsible/ssh/homelab.key
+ssh-keygen -N '' -f /etc/strangsible/ssh/mediacenter.key
 ```
 
 ## 7. Register the deploy keys on GitHub
@@ -226,16 +236,16 @@ key**, paste the matching public key and leave write access disabled.
 
 The example uses short-lived SSH user certificates, signed locally by a CA,
 instead of authorizing a long-lived key on each host for the playbook
-connections. Generate the CA and the subject key on the Strangsible host:
+connections. Generate the CA on the Strangsible host (the private key never
+leaves it):
 
 ```sh
-ssh-keygen -t ed25519 -N '' -C strangsible-user-ca -f /etc/strangsible/ssh/user_ca
-ssh-keygen -t ed25519 -N '' -C strangsible-ansible -f /etc/strangsible/ssh/ansible.key
+ssh-keygen -N '' -C strangsible-user-ca -f /etc/strangsible/ssh/user_ca
 ```
 
-The CA private key never leaves the Strangsible host: Strangsible signs a
-certificate for the subject key on first dial and reissues it before expiry,
-so no long-lived key is stored on the targets.
+Strangsible generates an ephemeral subject keypair in memory for each
+certificate refresh, asks the CA to sign it, and reissues it before expiry, so
+no long-lived subject key is stored on disk or on the targets.
 
 ### Issue the certificates from each project
 
@@ -243,7 +253,8 @@ The mechanism declarations are admin-controlled and go in each project's
 `project.yml`; the `.strangsible.yml` files from the Ansible repositories only
 reference them by label (see
 [Set up SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md)).
-Add the subject key and the certificate mechanism to each project entry:
+Add the certificate mechanism to each project entry (the git sync key stays a
+normal static `ssh_keys` entry):
 
 ```yaml
 # project.yml, one project entry
@@ -254,10 +265,8 @@ projects:
     ssh_keys:
       - name: homelab # GitHub sync key (above)
         private_key_file: /etc/strangsible/ssh/homelab.key
-      - name: ansible # certificate subject key
-        private_key_file: /etc/strangsible/ssh/ansible.key
     ssh_certificates:
-      - name: lab
+      - name: main_ca
         backend: internal # sign locally with the CA key, no Vault needed
         ttl: 10m # default; between 1m and 24h
         principals:
@@ -267,17 +276,16 @@ projects:
           ca_key_file: /etc/strangsible/ssh/user_ca
 ```
 
-and reference the labels once at the project level in `.strangsible.yml`, so every
-playbook inherits them:
+and reference the label once at the project level in `.strangsible.yml`, so every
+playbook inherits it:
 
 ```yaml
 # .strangsible.yml, at the root of each project repository
 options:
   ssh:
-    # Subject key: Strangsible sends a short-lived certificate signed with the
-    # CA above instead of the raw key.
-    private_key: ansible
-    certificate: lab
+    # Strangsible generates an ephemeral key and authenticates with a
+    # short-lived certificate signed by the CA above.
+    certificate: main_ca
 ```
 
 Notes:
@@ -285,8 +293,8 @@ Notes:
 - The endpoint user is always added as a principal, so `principals` only needs
   the extra accounts the playbooks dial.
 - Use either a static key (`private_key`/`use_agent`/`password`) or a
-  `certificate` label, not both; with `certificate` set, the `private_key`
-  above is the subject key the certificate is issued for.
+  `certificate` label, not both. With `certificate` set, Strangsible generates
+  an ephemeral subject key per certificate refresh (no static subject key).
 - File paths in `.strangsible.yml` are rejected outright, so a compromised
   repository cannot point Strangsible at server-side files; unknown labels fail
   the config load.
