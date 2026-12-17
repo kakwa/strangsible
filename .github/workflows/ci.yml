@@ -108,12 +108,6 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
-      - name: Update and upgrade OS packages
-        # The runner VM is ephemeral and created from a frequently rebuilt
-        # image, but this keeps the host's packages current regardless of how
-        # stale the image happens to be by the time the job runs.
-        run: sudo apt-get update && sudo apt-get upgrade -y
-
       - name: Install Python development headers and pkg-config
         # The cgo build of the CPython bindings (go.nhat.io/cpy, used by the
         # Ansible playbook wrapper) needs the development headers;
