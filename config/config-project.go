@@ -667,13 +667,6 @@ func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSH
 	return out, nil
 }
 
-// resolveHostCAsField validates one ssh.host_cas list (a project's
-// inventory's shared ssh.host_cas) and resolves its verification file paths
-// against project.yml's directory.
-func resolveHostCAs(specs []SSHHostKeySpec, dir, label string) ([]SSHHostKeySpec, error) {
-	return resolveHostCAsField(specs, dir, label, "host_cas")
-}
-
 func resolveHostCAsField(specs []SSHHostKeySpec, dir, label, field string) ([]SSHHostKeySpec, error) {
 	out := make([]SSHHostKeySpec, 0, len(specs))
 	seen := map[string]struct{}{}
