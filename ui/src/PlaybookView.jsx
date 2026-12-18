@@ -3,7 +3,6 @@ import {
   IconAlertCircle,
   IconPlayerPlay,
   IconRefresh,
-  IconServer2,
 } from '@tabler/icons-react'
 import {
   ActionIcon,
@@ -18,15 +17,15 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { Link } from 'react-router-dom'
 import { asArray, playbookPath, readJSON, triggerRun } from './api'
 import { fmtDuration, fmtTime } from './format'
 import { StatusBadge, runState } from './StatusBadge'
+import { TextLink } from './TextLink'
 
-// PlaybookDetail lists the recent runs of a single playbook, mirroring the
+// PlaybookView lists the recent runs of a single playbook, mirroring the
 // per-host run history: the header card names the playbook and links back to
-// its filtered hosts page, and the runs card refreshes or triggers new runs.
-export function PlaybookDetail({ project, playbook, runHref }) {
+// the playbooks list, and the runs card refreshes or triggers new runs.
+export function PlaybookView({ project, playbook, runHref, onBack }) {
   const [runs, setRuns] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -111,9 +110,7 @@ export function PlaybookDetail({ project, playbook, runHref }) {
   const rows = (runs || []).map((r) => (
     <Table.Tr key={r.id}>
       <Table.Td>
-        <Link to={runHref(r.id, { playbook })}>
-          <Text fw="bold">#{r.id}</Text>
-        </Link>
+        <TextLink to={runHref(r.id, { playbook })}>#{r.id}</TextLink>
       </Table.Td>
       <Table.Td>
         <Text size="sm">{fmtTime(r.started_at)}</Text>
@@ -145,7 +142,7 @@ export function PlaybookDetail({ project, playbook, runHref }) {
   const queuedRow = triggered ? (
     <Table.Tr key={triggered.id}>
       <Table.Td>
-        <Text fw="bold">queued…</Text>
+        <Text size="sm">queued…</Text>
       </Table.Td>
       <Table.Td colSpan={7} ta="center">
         <Text size="sm" c="dimmed">
@@ -168,30 +165,18 @@ export function PlaybookDetail({ project, playbook, runHref }) {
               </Badge>
             </Title>
             <Text size="sm" c="dimmed">
-              Last runs of the{' '}
-              <Text span component={Link} to={hostsHref} fw="bold" c="blue">
-                {playbook}
-              </Text>{' '}
+              Last runs of the <TextLink to={hostsHref}>{playbook}</TextLink>{' '}
               playbook
             </Text>
           </div>
-          <Group>
-            <Button
-              onClick={trigger}
-              loading={running}
-              leftSection={<IconPlayerPlay size={16} />}
-            >
-              Run
-            </Button>
-            <Button
-              component={Link}
-              to={hostsHref}
-              variant="light"
-              leftSection={<IconServer2 size={16} />}
-            >
-              Hosts
-            </Button>
-          </Group>
+          <Text
+            size="sm"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer' }}
+          >
+            ← back to playbooks
+          </Text>
         </Group>
       </Card>
 
@@ -209,9 +194,9 @@ export function PlaybookDetail({ project, playbook, runHref }) {
       ) : null}
 
       <Card withBorder padding="lg" style={{ flex: 1, minHeight: 0 }}>
-        <Group justify="space-between" mb="md">
-          <Title order={4}>Runs</Title>
-          <Group gap="xs">
+        <Group justify="space-between" mb="md" wrap="wrap">
+          <Group gap="xs" align="center" wrap="wrap">
+            <Title order={4}>Runs</Title>
             <ActionIcon
               variant="subtle"
               onClick={onRefresh}
@@ -220,6 +205,17 @@ export function PlaybookDetail({ project, playbook, runHref }) {
               <IconRefresh size={16} />
             </ActionIcon>
           </Group>
+          <Button
+            aria-label={`Run ${playbook}`}
+            size="sm"
+            variant="light"
+            color="blue"
+            leftSection={<IconPlayerPlay size={14} />}
+            loading={running}
+            onClick={trigger}
+          >
+            Run Playbook
+          </Button>
         </Group>
         {loading ? (
           <Group justify="center" py="xl">

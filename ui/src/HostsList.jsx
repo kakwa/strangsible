@@ -12,14 +12,15 @@ import {
   NativeSelect,
   Table,
   Text,
+  Title,
 } from '@mantine/core'
-import { Link } from 'react-router-dom'
 import { playbookHostPath, triggerRun } from './api'
+import { TextLink } from './TextLink'
 import { StatusBadge } from './StatusBadge'
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
 import { fmtAgo } from './format'
 
-export function HostsTable({
+export function HostsList({
   hosts,
   playbooks,
   playbook,
@@ -37,6 +38,7 @@ export function HostsTable({
   loadingMore,
   listError,
   onRefresh,
+  reloading,
 }) {
   const [search, setSearch] = useState(match)
   const [busy, setBusy] = useState('')
@@ -85,7 +87,7 @@ export function HostsTable({
     }
   }
 
-  // Keep the active playbook in the link: the host detail page opens scoped
+  // Keep the active playbook in the link: the host view opens scoped
   // to it, matching the row-click navigation.
   const hostHref = (name) => {
     const next = new URLSearchParams()
@@ -97,8 +99,22 @@ export function HostsTable({
 
   return (
     <Card withBorder style={{ overflow: 'visible' }}>
-      <Group justify="space-between" mb="md" wrap="wrap">
-        <Group gap="xs" align="center" wrap="wrap">
+      <Group justify="space-between" mb="sm" wrap="wrap">
+        <Group gap="xs" align="center">
+          <Title order={4}>Hosts</Title>
+          {onRefresh && (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              aria-label="Refresh hosts"
+              title="Refresh"
+              onClick={onRefresh}
+            >
+              <IconRefresh size={16} />
+            </ActionIcon>
+          )}
+        </Group>
+        <Group gap="sm" align="center" wrap="wrap">
           <Text
             component="label"
             htmlFor="hosts-playbook-select"
@@ -130,30 +146,19 @@ export function HostsTable({
               style={{ minWidth: 180 }}
             />
           )}
-          {onRefresh && (
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              aria-label="Refresh hosts"
-              title="Refresh"
-              onClick={onRefresh}
-            >
-              <IconRefresh size={16} />
-            </ActionIcon>
-          )}
+          <Input
+            aria-label="Search hosts by name"
+            placeholder="Search hosts by name"
+            leftSection={<IconSearch size={14} />}
+            value={search}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              setSearch(value)
+              onMatchChange(value)
+            }}
+            style={{ width: 220 }}
+          />
         </Group>
-        <Input
-          aria-label="Search hosts by name"
-          placeholder="Search hosts by name"
-          leftSection={<IconSearch size={14} />}
-          value={search}
-          onChange={(event) => {
-            const value = event.currentTarget.value
-            setSearch(value)
-            onMatchChange(value)
-          }}
-          style={{ width: 220 }}
-        />
       </Group>
       {listError && (
         <Alert color="red" mb="sm" title="Could not load hosts">
@@ -191,15 +196,12 @@ export function HostsTable({
               style={{ cursor: 'pointer' }}
             >
               <Table.Td>
-                <Text
-                  component={Link}
+                <TextLink
                   to={hostHref(h.name)}
-                  fw="bold"
-                  c="blue"
                   onClick={(event) => event.stopPropagation()}
                 >
                   {h.name}
-                </Text>
+                </TextLink>
               </Table.Td>
               <Table.Td>{h.ip || '—'}</Table.Td>
               <Table.Td>
@@ -248,11 +250,13 @@ export function HostsTable({
               <Table.Td colSpan={7}>
                 {loading
                   ? 'Loading hosts…'
-                  : options.length === 0
-                    ? 'No playbooks configured for this project'
-                    : search.trim()
-                      ? `No hosts matching “${search.trim()}”`
-                      : `No hosts have runs in ${playbook || 'this playbook'} yet`}
+                  : reloading
+                    ? 'Strangsible is reloading…'
+                    : options.length === 0
+                      ? 'No playbooks configured for this project'
+                      : search.trim()
+                        ? `No hosts matching “${search.trim()}”`
+                        : `No hosts have runs in ${playbook || 'this playbook'} yet`}
               </Table.Td>
             </Table.Tr>
           )}

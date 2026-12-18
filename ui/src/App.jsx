@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { IconLayoutSidebar } from '@tabler/icons-react'
@@ -42,15 +43,16 @@ import {
 import { usePagedList } from './usePagedList'
 import { ColorSchemeToggle } from './ColorSchemeToggle'
 import { Dashboard } from './Dashboard'
-import { HostsTable } from './HostsTable'
-import { HostDetailRoute } from './HostDetail'
+import { HostsList } from './HostsList'
+import { HostViewRoute } from './HostView'
 import { NotificationTray } from './NotificationTray'
-import { PlaybookDetail } from './PlaybookDetail'
-import { PlaybooksView } from './PlaybooksView'
-import { RunDetailRoute } from './RunDetail'
-import { HostKeysView, SSHKeysView } from './SSHView'
-import { SecretsView } from './SecretsView'
-import { TokensView } from './TokensView'
+import { PlaybookView } from './PlaybookView'
+import { PlaybooksList } from './PlaybooksList'
+import { RunViewRoute } from './RunView'
+import { HostKeysList } from './HostKeysList'
+import { SSHKeysList } from './SSHKeysList'
+import { SecretsList } from './SecretsList'
+import { TokensList } from './TokensList'
 
 // Elements is a large bundle; load it only when the API reference is opened.
 const ApiScreen = lazy(() => import('./ApiScreen.jsx'))
@@ -93,14 +95,19 @@ function sectionFromPath(pathname) {
   return { section: 'Dashboard', selectedHost: null }
 }
 
-// PlaybookDetailRoute reads the playbook name from the URL so the page can be
-// deep-linked and bookmarked like the other detail screens.
-function PlaybookDetailRoute({ runHref }) {
+// PlaybookViewRoute reads the playbook name from the URL so the page can be
+// deep-linked and bookmarked like the other single-item screens.
+function PlaybookViewRoute({ runHref, onBack }) {
   const { playbook } = useParams()
   const params = useSearchParams()[0]
   const project = params.get('project') || ''
   return (
-    <PlaybookDetail project={project} playbook={playbook} runHref={runHref} />
+    <PlaybookView
+      project={project}
+      playbook={playbook}
+      runHref={runHref}
+      onBack={onBack}
+    />
   )
 }
 
@@ -391,6 +398,34 @@ function AppInner({ me, onLogout }) {
     setDataReloadKey((n) => n + 1)
   }, [refreshProjects])
 
+  // /health reports "reloading" while the initial project sync is in flight:
+  // poll only while it does, and re-fetch once it flips back to "ok".
+  const [reloading, setReloading] = useState(false)
+  const wasReloading = useRef(false)
+  useEffect(() => {
+    let active = true
+    let timer = null
+    const check = async () => {
+      try {
+        const res = await fetch(`${V1}/health`)
+        const body = res.ok ? await readJSON(res) : null
+        if (!active) return
+        const syncing = body?.status === 'reloading'
+        setReloading(syncing)
+        if (!syncing && wasReloading.current) refreshData()
+        wasReloading.current = syncing
+        if (syncing) timer = setTimeout(check, 2000)
+      } catch {
+        if (active && wasReloading.current) timer = setTimeout(check, 2000)
+      }
+    }
+    check()
+    return () => {
+      active = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [refreshData])
+
   const goSection = (label) => {
     closeMobile()
     // Name and group filters belong to one list page; do not carry them to
@@ -479,6 +514,12 @@ function AppInner({ me, onLogout }) {
               {error}
             </Alert>
           )}
+          {reloading && (
+            <Alert color="blue" title="Strangsible is reloading">
+              The server is syncing its project data; the lists fill in
+              automatically once the sync finishes.
+            </Alert>
+          )}
           {noAccess ? (
             <Alert color="yellow" title="No access">
               You are signed in as <strong>{me?.username || 'unknown'}</strong>,
@@ -499,11 +540,12 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/hosts"
                 element={
-                  <HostsTable
+                  <HostsList
                     hosts={hosts}
                     playbooks={playbooks}
                     playbook={params.get('playbook') || ''}
                     project={selectedProject}
+                    reloading={reloading}
                     onPlaybookChange={setPlaybook}
                     onHost={openHost}
                     group={group}
@@ -523,12 +565,13 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/hosts/:host"
                 element={
-                  <HostDetailRoute
+                  <HostViewRoute
                     hosts={hosts}
                     project={selectedProject}
                     playbooks={playbooks}
                     runHref={runHref}
                     loading={hostsPage.loading || !scopeLoaded}
+                    reloading={reloading}
                     onBack={() => navigate(withScope('/hosts'))}
                   />
                 }
@@ -536,12 +579,13 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/playbooks"
                 element={
-                  <PlaybooksView
+                  <PlaybooksList
                     project={selectedProject}
                     playbooks={playbooks}
                     hostHrefForPlaybook={hostHrefForPlaybook}
                     runHref={runHref}
                     onNavigate={closeMobile}
+                    reloading={reloading}
                     match={match}
                     onMatchChange={setMatch}
                     loadMore={playbooksPage.loadMore}
@@ -555,12 +599,17 @@ function AppInner({ me, onLogout }) {
               />
               <Route
                 path="/playbooks/:playbook"
-                element={<PlaybookDetailRoute runHref={runHref} />}
+                element={
+                  <PlaybookViewRoute
+                    runHref={runHref}
+                    onBack={() => navigate(withScope('/playbooks'))}
+                  />
+                }
               />
               <Route
                 path="/runs/:run"
                 element={
-                  <RunDetailRoute
+                  <RunViewRoute
                     project={selectedProject}
                     playbooks={playbooks}
                     loading={playbooksPage.loading || !scopeLoaded}
@@ -591,7 +640,7 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/ssh/keys"
                 element={
-                  <SSHKeysView
+                  <SSHKeysList
                     key={selectedProject}
                     project={selectedProject}
                   />
@@ -600,7 +649,7 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/ssh/host-keys"
                 element={
-                  <HostKeysView
+                  <HostKeysList
                     key={selectedProject}
                     project={selectedProject}
                   />
@@ -609,13 +658,13 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/secrets"
                 element={
-                  <SecretsView
+                  <SecretsList
                     key={selectedProject}
                     project={selectedProject}
                   />
                 }
               />
-              <Route path="/tokens" element={<TokensView />} />
+              <Route path="/tokens" element={<TokensList />} />
 
               <Route
                 path="/api-spec"

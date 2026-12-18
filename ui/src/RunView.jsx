@@ -37,11 +37,11 @@ function runErrorSummary(error) {
   return firstLine.replace(/;\s*last output:\s*$/i, '')
 }
 
-// RunDetail shows one scoped run: aggregate metadata and every per-task result
+// RunView shows one scoped run: aggregate metadata and every per-task result
 // embedded in the run detail response. Tasks are filterable by status and
 // expand in place to show their captured diff/error. The same screen handles
 // playbook and host links; the host variant uses the host-scoped URLs.
-export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
+export function RunView({ runID, project, playbook, host, loading, onBack }) {
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
   const [error, setError] = useState(null)
@@ -202,22 +202,33 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
 
       {run.error && (
         <>
-          <Alert color="red" title="Run error">
-            <Group justify="space-between" align="center" gap="sm" wrap="wrap">
-              <Text size="sm" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                {runErrorSummary(run.error)}
-              </Text>
-              <Button
-                size="compact-xs"
-                variant="light"
-                color="red"
-                aria-haspopup="dialog"
-                aria-expanded={rawLogsOpen}
-                onClick={() => setRawLogsOpen(true)}
-              >
-                Raw logs
-              </Button>
-            </Group>
+          <Alert
+            color="red"
+            role="button"
+            tabIndex={0}
+            aria-label="Run error — open raw logs"
+            aria-haspopup="dialog"
+            aria-expanded={rawLogsOpen}
+            onClick={() => setRawLogsOpen(true)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                setRawLogsOpen(true)
+              }
+            }}
+            style={{ cursor: 'pointer' }}
+          >
+            <Text
+              size="sm"
+              style={{
+                minWidth: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              Run error: {runErrorSummary(run.error)}
+            </Text>
           </Alert>
           <Modal
             opened={rawLogsOpen}
@@ -409,14 +420,14 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
   )
 }
 
-export function RunDetailRoute({ project, playbooks, loading, onBack }) {
+export function RunViewRoute({ project, playbooks, loading, onBack }) {
   const { run } = useParams()
   const [params] = useSearchParams()
   const host = params.get('host') || ''
   const playbook =
     params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
   return (
-    <RunDetail
+    <RunView
       runID={run}
       project={project}
       playbook={playbook}

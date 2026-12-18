@@ -18,6 +18,7 @@ import {
   Text,
   Title,
   UnstyledButton,
+  useMantineColorScheme,
 } from '@mantine/core'
 import { Link } from 'react-router-dom'
 import { playbookFilePath, playbookPath, readJSON, triggerRun } from './api'
@@ -25,8 +26,9 @@ import { CodeView } from './CodeView'
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
 import { fmtAgo, fmtTime } from './format'
 import { hostStatusColor } from './StatusBadge'
+import { TextLink } from './TextLink'
 
-export function PlaybooksView({
+export function PlaybooksList({
   project,
   playbooks,
   loading,
@@ -40,6 +42,7 @@ export function PlaybooksView({
   loadingMore,
   listError,
   onRefresh,
+  reloading,
 }) {
   const [selection, setSelection] = useState(null)
   const [file, setFile] = useState(null)
@@ -49,13 +52,12 @@ export function PlaybooksView({
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [search, setSearch] = useState(match)
+  const { colorScheme } = useMantineColorScheme()
+  const dark = colorScheme === 'dark'
 
   useEffect(() => {
     setSearch(match)
   }, [match])
-
-  const openFile = (playbook, kind, label) =>
-    setSelection({ playbook, kind, label })
 
   useEffect(() => {
     setSelection(null)
@@ -112,18 +114,29 @@ export function PlaybooksView({
     }
   }, [project, selection?.playbook, selection?.kind])
 
-  const fileLink = (playbook, kind, label) => (
-    <UnstyledButton onClick={() => openFile(playbook, kind, label)}>
-      <Text
-        size="sm"
-        ff="monospace"
-        c="blue"
-        style={{ textDecoration: 'underline' }}
+  // An inline host inventory is passed straight to Ansible with -i; it has no
+  // file on disk to display, so leave it as plain text in the table.
+  const isDirectHostInventory = (value) => /,\s*$/.test((value || '').trim())
+
+  const fileLink = (playbook, kind, label) => {
+    const active = selection?.playbook === playbook && selection?.kind === kind
+    return (
+      <UnstyledButton
+        onClick={() => setSelection(active ? null : { playbook, kind, label })}
+        aria-expanded={active}
+        style={{ cursor: active ? 'zoom-out' : 'zoom-in' }}
       >
-        {label}
-      </Text>
-    </UnstyledButton>
-  )
+        <Text
+          size="sm"
+          ff="monospace"
+          c="blue"
+          style={{ textDecoration: 'underline', cursor: 'inherit' }}
+        >
+          {label}
+        </Text>
+      </UnstyledButton>
+    )
+  }
 
   return (
     <Card withBorder style={{ overflow: 'visible' }}>
@@ -187,16 +200,13 @@ export function PlaybooksView({
             return (
               <Table.Tr key={pb.name}>
                 <Table.Td>
-                  <Text
-                    component={Link}
+                  <TextLink
                     to={`/playbooks/${encodeURIComponent(pb.name)}${project ? `?project=${encodeURIComponent(project)}` : ''}`}
                     onClick={onNavigate}
-                    fw="semibold"
-                    c="blue"
                     title="View the last runs of this playbook"
                   >
                     {pb.name}
-                  </Text>
+                  </TextLink>
                 </Table.Td>
                 <Table.Td>
                   {pb.playbook
@@ -204,9 +214,17 @@ export function PlaybooksView({
                     : '—'}
                 </Table.Td>
                 <Table.Td>
-                  {pb.inventory
-                    ? fileLink(pb.name, 'inventory', pb.inventory)
-                    : '—'}
+                  {pb.inventory ? (
+                    isDirectHostInventory(pb.inventory) ? (
+                      <Text size="sm" ff="monospace">
+                        {pb.inventory}
+                      </Text>
+                    ) : (
+                      fileLink(pb.name, 'inventory', pb.inventory)
+                    )
+                  ) : (
+                    '—'
+                  )}
                 </Table.Td>
                 <Table.Td>
                   {pb.last_run_at ? (
@@ -238,16 +256,13 @@ export function PlaybooksView({
                   {pb.last_run_at ? (
                     <Group gap="xs" wrap="nowrap">
                       {pb.last_run_id && (
-                        <Text
-                          component={Link}
+                        <TextLink
                           to={runHref(pb.last_run_id, { playbook: pb.name })}
                           onClick={onNavigate}
-                          size="xs"
-                          c="blue"
                           title="View task details"
                         >
                           #{pb.last_run_id}
-                        </Text>
+                        </TextLink>
                       )}
                       <Text
                         size="xs"
@@ -280,7 +295,18 @@ export function PlaybooksView({
                       onClick={onNavigate}
                       aria-label={`Hosts of ${pb.name}`}
                       size="xs"
-                      variant="subtle"
+                      variant="filled"
+                      style={{
+                        '--button-bg': dark
+                          ? 'var(--mantine-color-cyan-2)'
+                          : 'var(--mantine-color-cyan-7)',
+                        '--button-color': dark
+                          ? 'var(--mantine-color-cyan-9)'
+                          : 'var(--mantine-color-white)',
+                        '--button-hover': dark
+                          ? 'var(--mantine-color-cyan-3)'
+                          : 'var(--mantine-color-cyan-8)',
+                      }}
                       leftSection={<IconServer2 size={13} />}
                     >
                       Hosts
@@ -295,9 +321,11 @@ export function PlaybooksView({
               <Table.Td colSpan={6}>
                 {loading
                   ? 'Loading playbooks…'
-                  : search.trim()
-                    ? `No playbooks matching “${search.trim()}”`
-                    : 'No playbooks configured for this project'}
+                  : reloading
+                    ? 'Strangsible is reloading…'
+                    : search.trim()
+                      ? `No playbooks matching “${search.trim()}”`
+                      : 'No playbooks configured for this project'}
               </Table.Td>
             </Table.Tr>
           )}

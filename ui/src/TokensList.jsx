@@ -16,9 +16,9 @@ import { createToken, fetchTokens, removeToken } from './auth'
 import { asArray } from './api'
 import { fmtAgo, fmtTime } from './format'
 
-// TokensView manages the caller's global API tokens: one token works against
+// TokensList manages the caller's global API tokens: one token works against
 // every project.
-export function TokensView() {
+export function TokensList() {
   const [tokens, setTokens] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')

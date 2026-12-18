@@ -58,10 +58,9 @@ describe('Playbooks', () => {
     cy.get('main')
       .contains('a', '#42')
       .should('have.attr', 'href', '/runs/42?project=alpha&playbook=web')
-    // The Hosts button links back to the playbook-filtered hosts list.
-    cy.get('main')
-      .contains('a', 'Hosts')
-      .should('have.attr', 'href', '/hosts?project=alpha&playbook=web')
+    // The back link returns to the playbooks list.
+    cy.get('main').contains('p', '← back to playbooks').should('be.visible')
+    cy.get('main').contains('button', 'Run Playbook').should('be.visible')
   })
 
   it('links the hosts button to the filtered hosts page', () => {

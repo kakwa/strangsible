@@ -14,19 +14,20 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { asArray, playbookHostPath, readJSON, triggerRun } from './api'
 import { CodeView } from './CodeView'
 import { fmtAgo, fmtTime, parseFacts } from './format'
 import { StatusBadge } from './StatusBadge'
+import { TextLink } from './TextLink'
 
-// HostDetail reads runs from the playbook-scoped host URL. The playbook is an
+// HostView reads runs from the playbook-scoped host URL. The playbook is an
 // explicit selector because runs are no longer available through a global
 // host endpoint. A host may be absent from the first playbook's inventory, so
 // when the initial playbook has no runs we probe the other playbooks once and
 // switch to the first one that has runs for this host. Per-task results live on
-// the run detail screen linked from each row.
-export function HostDetail({
+// the run view linked from each row.
+export function HostView({
   host,
   record,
   project,
@@ -267,15 +268,12 @@ export function HostDetail({
                 {runs.map((r) => (
                   <Table.Tr key={r.run_id}>
                     <Table.Td>
-                      <Text
-                        component={Link}
+                      <TextLink
                         to={runHref(r.run_id, { playbook, host })}
-                        c="blue"
-                        fw="semibold"
                         title="View tasks for this run"
                       >
                         #{r.run_id}
-                      </Text>
+                      </TextLink>
                     </Table.Td>
                     <Table.Td>{fmtTime(r.started_at)}</Table.Td>
                     <Table.Td>
@@ -340,18 +338,19 @@ export function HostDetail({
   )
 }
 
-export function HostDetailRoute({
+export function HostViewRoute({
   hosts,
   project,
   playbooks,
   runHref,
   loading,
+  reloading,
   onBack,
 }) {
   const { host } = useParams()
   const [params] = useSearchParams()
   const initialPlaybook = params.get('playbook') || ''
-  if (loading) {
+  if (loading || reloading) {
     return (
       <Center py="xl">
         <Loader />
@@ -367,7 +366,7 @@ export function HostDetailRoute({
     )
   }
   return (
-    <HostDetail
+    <HostView
       host={host}
       record={record}
       project={project}

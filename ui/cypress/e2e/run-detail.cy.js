@@ -88,13 +88,13 @@ describe('Run detail', () => {
     cy.wait('@run41')
 
     // The alert carries the diagnosis only; the appended Ansible output is
-    // kept out of the page and opened on demand.
+    // kept out of the page and opened by clicking the whole alert.
     cy.get('main')
       .contains('.mantine-Alert-root', 'Run error')
       .should('contain.text', 'ssh connection failure')
       .and('not.contain.text', 'PLAY RECAP')
 
-    cy.get('main').contains('button', 'Raw logs').click()
+    cy.get('main').contains('.mantine-Alert-root', 'Run error').click()
     cy.get('[role="dialog"]')
       .should('be.visible')
       .and('contain.text', 'Run error — raw logs')
