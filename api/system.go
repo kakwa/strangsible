@@ -72,10 +72,14 @@ func (s *Server) resolveLocalRole(name string, roles []string) auth.Role {
 // @Summary Liveness probe
 // @Tags    system
 // @Produce json
-// @Success 200 {object} statusResponse "Server is up"
+// @Success 200 {object} statusResponse "Server is up; status is \"reloading\" while the initial project sync is in flight"
 // @Router  /api/v1/health [get]
 func (s *Server) Health(c *echo.Context) error {
-	return c.JSON(http.StatusOK, statusResponse{Status: "ok"})
+	status := "ok"
+	if s.syncing != nil && s.syncing() {
+		status = "reloading"
+	}
+	return c.JSON(http.StatusOK, statusResponse{Status: status})
 }
 
 // Login godoc

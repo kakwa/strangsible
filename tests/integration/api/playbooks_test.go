@@ -23,11 +23,13 @@ func newPlaybookFileServer(t GinkgoTInterface, dir string) *api.Server {
 	t.Helper()
 	projects := []cfg.ProjectConfig{{
 		Name: "home",
+		Path: dir,
 		Playbooks: []cfg.PlaybookConfig{{
-			Name:       "site",
-			Playbook:   "site.yml",
-			Inventory:  "inventory.ini",
-			WorkingDir: dir,
+			Name:        "site",
+			Playbook:    "site.yml",
+			Inventory:   "inventory.ini",
+			WorkingDir:  dir,
+			ProjectPath: dir,
 		}},
 	}}
 	st := testutil.OpenDB(t, "playbook-files")
@@ -152,5 +154,69 @@ var _ = Describe("Playbook File Endpoint", func() {
 	It("answers 404 when the file is missing", func() {
 		Expect(os.Remove(filepath.Join(dir, "site.yml"))).To(Succeed())
 		Expect(doGet(GinkgoT(), s, base+"playbook").Code).To(Equal(http.StatusNotFound))
+	})
+})
+
+// Containment is checked again when the file is opened, so a bad config or a
+// symlink swapped in after config load cannot escape the checkout. These specs
+// do not need a database, unlike the suite above.
+var _ = Describe("Playbook File Containment", func() {
+	var dir string
+	const base = "/api/v1/projects/home/playbooks/site/files/inventory"
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "site.yml"), []byte("- name: site\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "inventory.ini"), []byte("[web]\nweb-01\n"), 0o600)).To(Succeed())
+	})
+
+	serverFor := func(inventory string) *api.Server {
+		projects := []cfg.ProjectConfig{{
+			Name: "home",
+			Path: dir,
+			Playbooks: []cfg.PlaybookConfig{{
+				Name: "site", Playbook: "site.yml", Inventory: inventory,
+				WorkingDir: dir, ProjectPath: dir,
+			}},
+		}}
+		apr := ansible_playbook_wrapper.NewAnsible(projects, stubExecutor{}, nil, zap.NewNop())
+		return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr}, nil, zap.NewNop())
+	}
+
+	It("refuses an inventory path outside the checkout", func() {
+		Expect(os.WriteFile(filepath.Join(filepath.Dir(dir), "outside.ini"), []byte("OUTSIDE\n"), 0o600)).To(Succeed())
+		DeferCleanup(func() { _ = os.Remove(filepath.Join(filepath.Dir(dir), "outside.ini")) })
+
+		rec := doGet(GinkgoT(), serverFor("../outside.ini"), base)
+		Expect(rec.Code).NotTo(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring("OUTSIDE"))
+	})
+
+	It("refuses an absolute inventory path outside the checkout", func() {
+		outside := filepath.Join(filepath.Dir(dir), "absolute.ini")
+		Expect(os.WriteFile(outside, []byte("OUTSIDE\n"), 0o600)).To(Succeed())
+		DeferCleanup(func() { _ = os.Remove(outside) })
+
+		rec := doGet(GinkgoT(), serverFor(outside), base)
+		Expect(rec.Code).NotTo(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring("OUTSIDE"))
+	})
+
+	It("refuses a symlinked inventory that escapes the checkout", func() {
+		outside := filepath.Join(filepath.Dir(dir), "outside-linked.ini")
+		Expect(os.WriteFile(outside, []byte("OUTSIDE\n"), 0o600)).To(Succeed())
+		DeferCleanup(func() { _ = os.Remove(outside) })
+		Expect(os.Symlink(outside, filepath.Join(dir, "linked.ini"))).To(Succeed())
+
+		rec := doGet(GinkgoT(), serverFor("linked.ini"), base)
+		Expect(rec.Code).NotTo(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).NotTo(ContainSubstring("OUTSIDE"))
+	})
+
+	It("still serves a symlink that stays inside the checkout", func() {
+		Expect(os.Symlink("inventory.ini", filepath.Join(dir, "linked-inside.ini"))).To(Succeed())
+		rec := doGet(GinkgoT(), serverFor("linked-inside.ini"), base)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).To(ContainSubstring("[web]"))
 	})
 })

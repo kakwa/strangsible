@@ -403,13 +403,16 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		HostCAs:     spec.SSH.HostCAs,
 		Roles:       spec.Roles,
 	}
-	switch {
-	case file.WorkingDir == "":
+	switch file.WorkingDir {
+	case "":
 		t.WorkingDir = path
-	case filepath.IsAbs(file.WorkingDir):
-		t.WorkingDir = file.WorkingDir
 	default:
-		t.WorkingDir = filepath.Join(path, file.WorkingDir)
+		wd, err := CheckedProjectPath(path, path, file.WorkingDir,
+			fmt.Sprintf("project %q: working_dir", spec.Name))
+		if err != nil {
+			return ProjectConfig{}, err
+		}
+		t.WorkingDir = wd
 	}
 
 	seen := map[string]struct{}{}
@@ -440,6 +443,16 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		}
 		if ps.Inventory == "" {
 			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs an inventory", spec.Name, ps.Name)
+		}
+		// Files declared by .strangsible.yml come from the git checkout, so
+		// they must not be able to point at anything outside it.
+		if _, err := CheckedProjectPath(path, t.WorkingDir, ps.Playbook,
+			fmt.Sprintf("project %q: playbook %q: playbook", spec.Name, ps.Name)); err != nil {
+			return ProjectConfig{}, err
+		}
+		if _, err := CheckedProjectPath(path, t.WorkingDir, ps.Inventory,
+			fmt.Sprintf("project %q: playbook %q: inventory", spec.Name, ps.Name)); err != nil {
+			return ProjectConfig{}, err
 		}
 
 		pbSchedule, err := resolveSchedule(ps.Schedule, td,

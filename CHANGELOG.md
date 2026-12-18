@@ -21,3 +21,7 @@
 - Add docker compose test stack, deterministic seed dataset generator and a hermetic Cypress end-to-end test suite.
 - Add documentation site covering server setup, authentication, SSH, secrets, playbooks and troubleshooting.
 - Set license to GPLv3.
+
+### Changed
+- Start the HTTP(S) listener without waiting for the initial git project sync: syncs now run in the background while the server serves, and the database rows, applier and SSH managers pick up the fresh checkouts when the sync finishes.
+- `GET /api/v1/health` answers `{"status":"reloading"}` while the initial project sync is in flight, and the web UI shows a reloading state instead of the empty hosts/playbooks lists until the sync completes and the data is re-fetched.

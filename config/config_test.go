@@ -54,6 +54,9 @@ func writeTree(server, project, strangsible string) (string, string, error) {
 		return "", "", err
 	}
 	if strangsible != "" {
+		// Absolute paths in fixtures must point inside the checkout, which
+		// is only known here.
+		strangsible = strings.ReplaceAll(strangsible, "__TARGET__", targetDir)
 		if err := writeFile(filepath.Join(targetDir, ".strangsible.yml"), strangsible); err != nil {
 			return "", "", err
 		}
@@ -106,7 +109,7 @@ playbooks:
         host_key_policy: auto
   - name: dns
     playbook: dns.yml
-    inventory: /abs/inventory
+    inventory: __TARGET__/abs-inventory
 `
 )
 
@@ -190,7 +193,7 @@ database:
 		Expect(site.PlaybookPath()).To(Equal(filepath.Join(wd, "site.yml")))
 		Expect(site.InventoryPath()).To(Equal(filepath.Join(wd, "inventory")))
 		Expect(dns.PlaybookPath()).To(Equal(filepath.Join(wd, "dns.yml")))
-		Expect(dns.InventoryPath()).To(Equal("/abs/inventory"))
+		Expect(dns.InventoryPath()).To(Equal(filepath.Join(targetDir, "abs-inventory")))
 
 		wantArgs := []string{
 			"--diff", "-i", "inventory",
@@ -202,7 +205,7 @@ database:
 			"site.yml",
 		}
 		Expect(site.Args()).To(Equal(wantArgs))
-		Expect(dns.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "--connection", "strangsible_ssh", "-u", "admin", "dns.yml"}))
+		Expect(dns.Args()).To(Equal([]string{"--diff", "-i", filepath.Join(targetDir, "abs-inventory"), "--connection", "strangsible_ssh", "-u", "admin", "dns.yml"}))
 
 		wantCheck := append([]string{"--diff", "-i", "inventory", "--check"}, wantArgs[3:]...)
 		Expect(site.Args(true)).To(Equal(wantCheck))
@@ -420,8 +423,8 @@ var _ = Describe("TestLoadDefaults", func() {
 		serverPath, projectPath, err := writeTree("# empty\n", projectOne, `
 playbooks:
   - name: site
-    playbook: /abs/site.yml
-    inventory: /abs/inventory
+    playbook: __TARGET__/site.yml
+    inventory: __TARGET__/inventory
 `)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -451,9 +454,11 @@ playbooks:
 		Expect(pb.Options.SSH.KnownHostsFile).To(BeEmpty())
 		Expect(pb.Options.Become).To(BeFalse())
 		Expect(pb.Options.User).To(BeEmpty())
-		Expect(pb.PlaybookPath()).To(Equal("/abs/site.yml"))
-		Expect(pb.InventoryPath()).To(Equal("/abs/inventory"))
-		Expect(pb.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "--connection", "strangsible_ssh", "/abs/site.yml"}))
+		absPlaybook := filepath.Join(filepath.Dir(projectPath), "proj", "site.yml")
+		absInventory := filepath.Join(filepath.Dir(projectPath), "proj", "inventory")
+		Expect(pb.PlaybookPath()).To(Equal(absPlaybook))
+		Expect(pb.InventoryPath()).To(Equal(absInventory))
+		Expect(pb.Args()).To(Equal([]string{"--diff", "-i", absInventory, "--connection", "strangsible_ssh", absPlaybook}))
 	})
 
 	It("keeps an explicitly configured problem_docs_url", func() {
@@ -2176,5 +2181,178 @@ projects:
 		project, ok := cfg.Project("site")
 		Expect(ok).To(BeTrue())
 		Expect(project.UserCAs).To(BeEmpty())
+	})
+})
+
+var _ = Describe("TestProjectPathContainment", func() {
+	load := func(dir, body string) (ProjectConfig, error) {
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), body)).To(Succeed())
+		return LoadProject(ProjectSpec{Name: "one", Path: dir}, dir, nil)
+	}
+
+	It("rejects an absolute working_dir outside the checkout", func() {
+		dir := GinkgoT().TempDir()
+		_, err := load(dir, `
+working_dir: /etc
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("working_dir"))
+		Expect(err.Error()).To(ContainSubstring("escapes project checkout"))
+	})
+
+	It("rejects absolute playbook and inventory paths outside the checkout", func() {
+		dir := GinkgoT().TempDir()
+		for _, field := range []string{"playbook", "inventory"} {
+			body := fmt.Sprintf(`
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)
+			if field == "playbook" {
+				body = strings.Replace(body, "playbook: site.yml", "playbook: /etc/passwd", 1)
+			} else {
+				body = strings.Replace(body, "inventory: inventory", "inventory: /etc/passwd", 1)
+			}
+			_, err := load(dir, body)
+			Expect(err).To(HaveOccurred(), field)
+			Expect(err.Error()).To(ContainSubstring(field))
+			Expect(err.Error()).To(ContainSubstring("escapes project checkout"))
+		}
+	})
+
+	It("rejects '..' in working_dir, playbook and inventory", func() {
+		dir := GinkgoT().TempDir()
+		for _, tc := range []struct{ field, body, want string }{
+			{"working_dir", "working_dir: ../outside", "working_dir"},
+			{"playbook", "playbook: sub/../../outside.yml", "playbook"},
+			{"inventory", "inventory: ../outside.ini", "inventory"},
+		} {
+			body := `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`
+			if tc.field == "working_dir" {
+				body = tc.body + body
+			} else {
+				body = strings.Replace(body, tc.field+": "+map[string]string{
+					"playbook": "site.yml", "inventory": "inventory",
+				}[tc.field], tc.body, 1)
+			}
+			_, err := load(dir, body)
+			Expect(err).To(HaveOccurred(), tc.field)
+			Expect(err.Error()).To(ContainSubstring(tc.want))
+			Expect(err.Error()).To(ContainSubstring("must not contain '..'"))
+		}
+	})
+
+	It("rejects a symlinked playbook that escapes the checkout", func() {
+		dir := GinkgoT().TempDir()
+		outside := filepath.Join(filepath.Dir(dir), "outside-"+filepath.Base(dir)+".yml")
+		Expect(os.WriteFile(outside, []byte("secret\n"), 0o600)).To(Succeed())
+		DeferCleanup(func() { _ = os.Remove(outside) })
+		Expect(os.Symlink(outside, filepath.Join(dir, "site.yml"))).To(Succeed())
+
+		_, err := load(dir, `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("symlink"))
+	})
+
+	It("rejects a symlinked working_dir that escapes the checkout", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.Mkdir(filepath.Join(dir, "real"), 0o700)).To(Succeed())
+		Expect(os.Symlink("/etc", filepath.Join(dir, "work"))).To(Succeed())
+
+		_, err := load(dir, `
+working_dir: work
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("working_dir"))
+		Expect(err.Error()).To(ContainSubstring("symlink"))
+	})
+
+	It("rejects a symlinked parent that escapes through a relative inventory", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.Symlink("/etc", filepath.Join(dir, "linked"))).To(Succeed())
+
+		_, err := load(dir, `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: linked/passwd
+`)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("inventory"))
+		Expect(err.Error()).To(ContainSubstring("symlink"))
+	})
+
+	It("accepts absolute paths and symlinks that stay inside the checkout", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.Mkdir(filepath.Join(dir, "work"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "work", "real-inventory"), []byte("[all]\n"), 0o600)).To(Succeed())
+		Expect(os.Symlink("real-inventory", filepath.Join(dir, "work", "inventory"))).To(Succeed())
+
+		tr, err := load(dir, fmt.Sprintf(`
+working_dir: %s
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`, filepath.Join(dir, "work")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.WorkingDir).To(Equal(filepath.Join(dir, "work")))
+		Expect(tr.Playbooks[0].Inventory).To(Equal("inventory"))
+	})
+
+	It("accepts missing files inside the checkout", func() {
+		dir := GinkgoT().TempDir()
+		tr, err := load(dir, `
+working_dir: work/main
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventories/main.ini
+`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.WorkingDir).To(Equal(filepath.Join(dir, "work", "main")))
+	})
+
+	It("rejects an absolute symlink target, even inside the checkout", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "real-inventory"), []byte("[all]\n"), 0o600)).To(Succeed())
+		Expect(os.Symlink(filepath.Join(dir, "real-inventory"), filepath.Join(dir, "inventory"))).To(Succeed())
+
+		_, err := load(dir, `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("inventory"))
+		Expect(err.Error()).To(ContainSubstring("absolute symlink"))
+	})
+
+	It("rejects NUL bytes in declared paths", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), strangsibleMinimal)).To(Succeed())
+		_, err := CheckedProjectPath(dir, dir, "site\x00.yml", "playbook")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("NUL"))
 	})
 })

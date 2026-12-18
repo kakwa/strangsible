@@ -11,7 +11,7 @@ import (
 )
 
 // pullTimeout bounds one periodic git pull so a stalled remote cannot hold
-// its loop (and the manager lock the sync takes) forever.
+// its loop forever.
 const pullTimeout = 5 * time.Minute
 
 // GitSync keeps git-backed projects' checkouts current between the startup

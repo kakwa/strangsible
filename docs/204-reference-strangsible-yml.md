@@ -35,6 +35,13 @@ tick; there is no startup run.
 | `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
 | `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
+`working_dir`, `playbook` and `inventory` must stay inside the project
+checkout. Absolute paths are allowed only when they resolve inside it; `..`
+components and symlinks pointing outside are rejected when the configuration
+is loaded, and the file-reading API checks containment again when it opens a
+file. Paths that do not exist yet (for example a branch-specific inventory)
+are fine as long as their existing parents stay inside the checkout.
+
 ## `options`
 
 Project and job options merge field by field; a nested block replaces only
@@ -128,9 +135,11 @@ options:
 
 playbooks:
   - name: base # unique job identifier ([A-Za-z0-9._-])
-    # Playbook file, relative to working_dir (absolute allowed). Templated.
+    # Playbook file, relative to working_dir (absolute paths inside the
+    # checkout allowed). Templated.
     playbook: site.yml
-    # Inventory file or directory, relative to working_dir. Templated, e.g.
+    # Inventory file or directory, relative to working_dir. Must stay inside
+    # the checkout. Templated, e.g.
     # inventory: inventories/{{ .Branch }}.ini
     inventory: inventory/hosts.yml
     # Job schedule, overriding the project schedule. Templated.

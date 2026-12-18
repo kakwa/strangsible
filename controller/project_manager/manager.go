@@ -34,6 +34,7 @@ type Manager struct {
 	projects map[string]cfg.ProjectConfig
 	repos    map[string]*git.Repo
 	refs     map[string]string // effective tracked ref per git project
+	locks    map[string]*sync.Mutex
 	logger   *zap.SugaredLogger
 }
 
@@ -47,10 +48,12 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore) *M
 		projects: map[string]cfg.ProjectConfig{},
 		repos:    map[string]*git.Repo{},
 		refs:     map[string]string{},
+		locks:    map[string]*sync.Mutex{},
 		logger:   logging.Sugar(logger),
 	}
 	for _, t := range projects {
 		m.projects[t.Name] = t
+		m.locks[t.Name] = &sync.Mutex{}
 		if t.Git.IsSet() {
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
@@ -105,12 +108,16 @@ type GitStatus struct {
 // GitStatus returns the checkout state of a git-backed project.
 func (m *Manager) GitStatus(name string) (GitStatus, bool) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	repo, ok := m.repos[name]
+	var st GitStatus
+	if ok {
+		st = GitStatus{URL: repo.URL(), Ref: m.refs[name]}
+	}
+	m.mu.RUnlock()
 	if !ok {
 		return GitStatus{}, false
 	}
-	st := GitStatus{URL: repo.URL(), Ref: m.refs[name], Cloned: repo.IsCloned()}
+	st.Cloned = repo.IsCloned()
 	if st.Cloned {
 		_, rev, err := repo.Status(context.Background())
 		if err == nil {
@@ -156,18 +163,25 @@ func (m *Manager) gitNames() []string {
 // {{ .Branch }} plus the project's vars). It returns the new HEAD revision
 // and whether the revision changed.
 func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	m.mu.RLock()
 	repo, ok := m.repos[name]
+	_, known := m.projects[name]
+	m.mu.RUnlock()
 	if !ok {
-		if _, known := m.projects[name]; known {
+		if known {
 			return "", false, fmt.Errorf("%w: %q", ErrNotGit, name)
 		}
 		return "", false, fmt.Errorf("%w: %q", ErrUnknownTarget, name)
 	}
+
+	lock := m.syncLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+
 	if branch != "" {
+		m.mu.Lock()
 		m.refs[name] = branch
+		m.mu.Unlock()
 		repo.SetRef(branch)
 	}
 
@@ -180,13 +194,37 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	// file does not roll the checkout back: the old playbook list is kept
 	// and the error is reported, so a bad push is visible but cannot freeze
 	// the project on an empty playbook list.
-	t, err := m.loadTargetLocked(name, m.refs[name])
+	t, err := m.loadTarget(name, m.refOf(name))
 	if err != nil {
 		m.logger.Errorw("reload .strangsible.yml after sync failed", "project", name, "error", err)
 		return rev, changed, err
 	}
+	m.mu.Lock()
 	m.projects[name] = t
+	m.mu.Unlock()
 	return rev, changed, nil
+}
+
+func (m *Manager) syncLock(name string) *sync.Mutex {
+	m.mu.RLock()
+	lock, ok := m.locks[name]
+	m.mu.RUnlock()
+	if ok {
+		return lock
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if lock, ok = m.locks[name]; !ok {
+		lock = &sync.Mutex{}
+		m.locks[name] = lock
+	}
+	return lock
+}
+
+func (m *Manager) refOf(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.refs[name]
 }
 
 // Reload re-reads the .strangsible.yml of every git-backed project from its
@@ -195,11 +233,12 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 // from. A project whose file fails to load keeps its previous (possibly
 // empty) playbook list; the first error is returned.
 func (m *Manager) Reload() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	var firstErr error
 	for _, name := range m.gitNames() {
-		t, err := m.loadTargetLocked(name, m.refs[name])
+		lock := m.syncLock(name)
+		lock.Lock()
+		t, err := m.loadTarget(name, m.refOf(name))
+		lock.Unlock()
 		if err != nil {
 			m.logger.Errorw("reload .strangsible.yml failed", "project", name, "error", err)
 			if firstErr == nil {
@@ -207,16 +246,19 @@ func (m *Manager) Reload() error {
 			}
 			continue
 		}
+		m.mu.Lock()
 		m.projects[name] = t
+		m.mu.Unlock()
 	}
 	return firstErr
 }
 
-// loadTargetLocked reads the project's .strangsible.yml from its checkout
+// loadTarget reads the project's .strangsible.yml from its checkout
 // directory, applying templating ({{ .Branch }} plus the project's vars).
-// The caller must hold m.mu.
-func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) {
+func (m *Manager) loadTarget(name, ref string) (cfg.ProjectConfig, error) {
+	m.mu.RLock()
 	previous := m.projects[name]
+	m.mu.RUnlock()
 	spec := cfg.ProjectSpec{
 		Name:        previous.Name,
 		Path:        previous.Path,

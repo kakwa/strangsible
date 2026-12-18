@@ -139,10 +139,19 @@ func run(cmd *cobra.Command, args []string) error {
 		d        *store.DB
 		mgr      *jobmanager.Manager
 		jobQueue *jobqueue.Client
+		initialSyncDone chan struct{}
+		syncCtx         context.Context
+		cancelSync      context.CancelFunc
 	)
 	// fail stops everything started so far, in reverse order, before
 	// returning err.
 	fail := func(format string, err error) error {
+		if cancelSync != nil {
+			cancelSync()
+		}
+		if initialSyncDone != nil {
+			<-initialSyncDone
+		}
 		if jobQueue != nil {
 			jobQueue.Close()
 		}
@@ -188,21 +197,6 @@ func run(cmd *cobra.Command, args []string) error {
 		return fail("failed to load projects into database: %w", err)
 	}
 
-	if projectMgr.HasGit() {
-		if err := projectMgr.InitialSync(ctx); err != nil {
-			apiLG.Errorw("project sync failed at startup", "error", err)
-		}
-		// The checkouts may have refreshed each project's .strangsible.yml;
-		// replace the rows again so playbooks match the live
-		// configuration.
-		dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-		err = d.SyncProjects(dctx, projectMgr.Projects())
-		cancel()
-		if err != nil {
-			return fail("failed to refresh projects in database: %w", err)
-		}
-	}
-
 	// Spawn the worker child processes that actually run the playbooks.
 	binPath, err := os.Executable()
 	if err != nil {
@@ -229,9 +223,8 @@ func run(cmd *cobra.Command, args []string) error {
 	}()
 
 	// The master keeps its own SSH multi for the host-key approval API. It
-	// needs the store because trust decisions now live in the database, so it
-	// is built after the database and project sync. The master never dials,
-	// hence no signer provider.
+	// needs the store because trust decisions now live in the database. The
+	// master never dials, hence no signer provider.
 	multi, err := ssh.BuildMulti(projectMgr.Projects(), nil, d)
 	if err != nil {
 		return fail("failed to initialize SSH transport: %w", err)
@@ -244,6 +237,35 @@ func run(cmd *cobra.Command, args []string) error {
 	var sessions auth.SessionStore = d.Sessions()
 
 	apr := ansible_playbook_wrapper.NewAnsible(projectMgr.Projects(), mgr, st, lg)
+
+	initialSyncDone = make(chan struct{})
+	syncCtx, cancelSync = context.WithCancel(ctx)
+	defer cancelSync()
+	if projectMgr.HasGit() {
+		go func() {
+			defer close(initialSyncDone)
+			if err := projectMgr.InitialSync(syncCtx); err != nil {
+				apiLG.Errorw("project sync failed at startup", "error", err)
+			}
+			if syncCtx.Err() != nil {
+				return
+			}
+			dctx, cancel := context.WithTimeout(syncCtx, 15*time.Second)
+			defer cancel()
+			if err := d.SyncProjects(dctx, projectMgr.Projects()); err != nil {
+				apiLG.Errorw("failed to refresh projects in database", "error", err)
+			}
+			apr.UpdateProjects(projectMgr.Projects())
+			next, err := ssh.BuildMulti(projectMgr.Projects(), nil, d)
+			if err != nil {
+				apiLG.Errorw("failed to rebuild SSH managers after project sync", "error", err)
+				return
+			}
+			multi.Replace(next)
+		}()
+	} else {
+		close(initialSyncDone)
+	}
 
 	// Playbook runs flow through a postgres-backed River queue and a River
 	// client in this process dispatches them to the worker pool. The
@@ -332,6 +354,14 @@ func run(cmd *cobra.Command, args []string) error {
 		authn.OAuth2 = o
 	}
 	srv := api.New(&conf.Server, ctl, authn, lg)
+	srv.SetSyncState(func() bool {
+		select {
+		case <-initialSyncDone:
+			return false
+		default:
+			return true
+		}
+	})
 
 	done := make(chan struct{})
 	go func() {
@@ -377,10 +407,10 @@ func run(cmd *cobra.Command, args []string) error {
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		apiLG.Errorw("server failed", "error", err)
-		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, mgr, st, jobQueue, lg)
+		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
 		return err
 	}
-	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, mgr, st, jobQueue, lg)
+	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangsible stopped")
 	return nil
 }
@@ -647,13 +677,14 @@ func runWorker(cmd *cobra.Command, args []string) error {
 // runs to finish and be recorded), then terminates the workers and closes
 // the store in that order: in-progress runs may still be writing to the
 // store while they finish, and they run inside the worker processes.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone, gitSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone
 	<-cleanupDone
 	<-rotationDone
 	<-gitSyncDone
+	<-initialSyncDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))
 	cancel()

@@ -29,8 +29,15 @@ type Server struct {
 	e          *echo.Echo
 	sessions   auth.SessionStore
 	authOn     bool
+	syncing    func() bool
 	logger     *zap.SugaredLogger
 	authLogger *zap.SugaredLogger
+}
+
+// SetSyncState registers a probe the health endpoint consults: while it
+// reports true the server answers "reloading" instead of "ok".
+func (s *Server) SetSyncState(probe func() bool) {
+	s.syncing = probe
 }
 
 // Instantiate a server object with its deps

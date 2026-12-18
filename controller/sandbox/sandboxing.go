@@ -328,23 +328,28 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 	return b.manifest
 }
 
-// addSSHPaths grants read access to the credential material used by a
-// playbook's SSH manager. Host-key trust decisions live in the database and
-// need no filesystem rules.
 func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) {
-	for _, pb := range t.Playbooks {
-		// Credential and certificate material can live outside the
-		// project; workers need read access to sign with it.
-		b.addRO(pb.Options.SSH.PrivateKeyFile)
-		if cert := pb.Options.SSH.Certificate; cert != nil {
+	for _, key := range t.SSHKeys {
+		b.addRO(key.PrivateKeyFile)
+	}
+	for _, ca := range t.UserCAs {
+		if ca.Internal != nil {
+			b.addRO(ca.Internal.CAKeyFile)
+		}
+		if ca.Vault != nil {
 			for _, p := range []string{
-				cert.Internal.CAKeyFile,
-				cert.Vault.CACertFile,
-				cert.Vault.RoleIDFile,
-				cert.Vault.SecretIDFile,
+				ca.Vault.CACertFile,
+				ca.Vault.RoleIDFile,
+				ca.Vault.SecretIDFile,
 			} {
 				b.addRO(p)
 			}
+		}
+	}
+	for _, hk := range t.HostCAs {
+		b.addRO(hk.KnownHostsFile)
+		for _, p := range hk.CAFiles {
+			b.addRO(p)
 		}
 	}
 }

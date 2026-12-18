@@ -200,32 +200,45 @@ var _ = Describe("Build", func() {
 		secrets := filepath.Join(root, "secrets")
 		Expect(os.MkdirAll(secrets, 0o700)).ToNot(HaveOccurred())
 		paths := map[string]string{
-			"key":      filepath.Join(secrets, "id_ed25519"),
-			"ca":       filepath.Join(secrets, "ssh_ca_key"),
-			"role":     filepath.Join(secrets, "role_id"),
-			"secret":   filepath.Join(secrets, "secret_id"),
-			"vault-ca": filepath.Join(secrets, "vault-ca.pem"),
+			"key":         filepath.Join(secrets, "id_ed25519"),
+			"ca":          filepath.Join(secrets, "ssh_ca_key"),
+			"role":        filepath.Join(secrets, "role_id"),
+			"secret":      filepath.Join(secrets, "secret_id"),
+			"vault-ca":    filepath.Join(secrets, "vault-ca.pem"),
+			"known_hosts": filepath.Join(secrets, "known_hosts"),
+			"host_ca":     filepath.Join(secrets, "host_ca.pem"),
 		}
 		for _, p := range paths {
 			Expect(os.WriteFile(p, []byte("secret"), 0o600)).ToNot(HaveOccurred())
 		}
 		project := cfg.ProjectConfig{
 			Name: "home", Path: filepath.Join(root, "project"), WorkingDir: filepath.Join(root, "project"),
-			Playbooks: []cfg.PlaybookConfig{{
-				Name: "site",
-				Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{
-					Enabled:        true,
-					PrivateKeyFile: paths["key"],
-					Certificate: &cfg.CertificateConfig{
-						Backend:  cfg.CertificateVault,
-						Internal: cfg.InternalCAConfig{CAKeyFile: paths["ca"]},
-						Vault: cfg.VaultCertificateConfig{
-							CACertFile:   paths["vault-ca"],
-							RoleIDFile:   paths["role"],
-							SecretIDFile: paths["secret"],
-						},
+			SSHKeys: []cfg.SSHKeySpec{{
+				Name:           "deploy",
+				PrivateKeyFile: paths["key"],
+			}},
+			UserCAs: []cfg.SSHCertificateSpec{
+				{
+					Name:     "internal",
+					Backend:  cfg.CertificateInternal,
+					Internal: &cfg.SSHCertInternalSpec{CAKeyFile: paths["ca"]},
+				},
+				{
+					Name:    "vault",
+					Backend: cfg.CertificateVault,
+					Vault: &cfg.SSHCertVaultSpec{
+						Addr:         "https://vault.example",
+						Role:         "ssh",
+						RoleIDFile:   paths["role"],
+						SecretIDFile: paths["secret"],
+						CACertFile:   paths["vault-ca"],
 					},
-				}},
+				},
+			},
+			HostCAs: []cfg.SSHHostKeySpec{{
+				Name:           "corp",
+				KnownHostsFile: paths["known_hosts"],
+				CAFiles:        []string{paths["host_ca"]},
 			}},
 		}
 		manifests, err := Build(cfg.SandboxConfig{}, []cfg.ProjectConfig{project},

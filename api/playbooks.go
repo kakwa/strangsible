@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,35 @@ import (
 // Playbook files are small configuration sources. Cap reads so a misconfigured
 // path pointing at a huge file cannot stall the API.
 const maxPlaybookFileBytes = 1 << 20
+
+// projectFileRelativePath converts a configured playbook/inventory path into a
+// path relative to the checkout root so it can be opened through os.Root.
+// Config validation already rejected escaping paths; this only needs to
+// preserve the same resolution (absolute as-is, otherwise relative to the
+// playbook's working directory).
+func projectFileRelativePath(root, workingDir, configured string) (string, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	base := workingDir
+	if base == "" {
+		base = rootAbs
+	}
+	baseAbs, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	path := configured
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(baseAbs, path)
+	}
+	rel, err := filepath.Rel(rootAbs, path)
+	if err != nil {
+		return "", err
+	}
+	return rel, nil
+}
 
 // playbookListResponse is the list envelope of playbookInfo; the concrete
 // response types named in the OpenAPI annotations exist because swag does not
@@ -189,8 +219,19 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 		return errNoFileConfigured(fmt.Sprintf("no %s configured for playbook %q", kind, name))
 	}
 
-	//nolint:gosec // G304: the playbook file path is operator configuration
-	f, err := os.Open(resolvedPath)
+	// Re-check containment at open time: a git sync (or any filesystem change)
+	// may have replaced a directory with a symlink since config validation.
+	// os.Root refuses paths that escape the checkout through ".." or symlinks.
+	root, err := os.OpenRoot(t.Path)
+	if err != nil {
+		return errInternal(err)
+	}
+	defer func() { _ = root.Close() }()
+	relPath, err := projectFileRelativePath(t.Path, pb.WorkingDir, configuredPath)
+	if err != nil {
+		return errInvalidRequest(err.Error())
+	}
+	f, err := root.Open(relPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return errNoFileConfigured(err.Error())
