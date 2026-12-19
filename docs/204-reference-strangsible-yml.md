@@ -11,29 +11,37 @@ rejected (strict decoding).
 
 ## Top-level parameters
 
-| Parameter     | Default                          | Example       | Description                                                                                         |
-| ------------- | -------------------------------- | ------------- | --------------------------------------------------------------------------------------------------- |
-| `playbooks`   | —                                | see below     | (Required) Non-empty list of named jobs.                                                            |
-| `schedule`    | server `schedule` (`@every 15m`) | `'0 3 * * 1'` | Project default schedule; templated.                                                                |
-| `working_dir` | project path                     | `ansible/`    | Directory jobs run from (Ansible resolves `ansible.cfg`, roles and relative paths here); templated. |
-| `options`     | —                                | see below     | Defaults merged field by field into every job.                                                      |
+| Parameter         | Default                          | Example       | Description                                                                                         |
+| ----------------- | -------------------------------- | ------------- | --------------------------------------------------------------------------------------------------- |
+| `playbooks`       | —                                | see below     | (Required) Non-empty list of named jobs.                                                            |
+| `schedule`        | server `schedule` (`@every 15m`) | `'0 3 * * 1'` | Project default schedule; templated.                                                                |
+| `schedule_jitter` | server `schedule_jitter` (`5m`)  | `10m`         | Project default jitter window; `0s` disables; templated.                                            |
+| `working_dir`     | project path                     | `ansible/`    | Directory jobs run from (Ansible resolves `ansible.cfg`, roles and relative paths here); templated. |
+| `options`         | —                                | see below     | Defaults merged field by field into every job.                                                      |
 
 Schedules use [robfig/cron v3](https://github.com/robfig/cron) syntax
 (`0 3 * * 1`, `@daily`, `@every 30m`) and run in the server's local time.
 Precedence is **job → project → server**. Jobs wait for their first cron
 tick; there is no startup run.
 
+Jobs sharing a schedule would otherwise all fire at the same instant.
+`schedule_jitter` (default `5m`, `0s` disables) gives each job a stable
+offset within the window, capped to a quarter of the schedule period so a
+shift can never look like missed runs. Like `schedule`, it follows job →
+project → server precedence.
+
 ## `playbooks[]`
 
-| Parameter        | Default            | Example               | Description                                                                                                                                                                          |
-| ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`           | —                  | `hypervisors`         | (Required) Job identifier in the API, UI and run history; `[A-Za-z0-9._-]`, unique per project.                                                                                      |
-| `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                                   |
-| `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
-| `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
-| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangsible_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).       |
-| `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
-| `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
+| Parameter         | Default                   | Example               | Description                                                                                                                                                                          |
+| ----------------- | ------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`            | —                         | `hypervisors`         | (Required) Job identifier in the API, UI and run history; `[A-Za-z0-9._-]`, unique per project.                                                                                      |
+| `playbook`        | —                         | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                                   |
+| `inventory`       | —                         | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
+| `schedule`        | project `schedule`        | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
+| `schedule_jitter` | project `schedule_jitter` | `10m`                 | Job jitter window; `0s` disables; templated.                                                                                                                                         |
+| `secrets`         | `[]`                      | `[db_creds]`          | Named secrets injected at run time as `{{ strangsible_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).       |
+| `external_facts`  | `false`                   | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
+| `options`         | —                         | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
 `working_dir`, `playbook` and `inventory` must stay inside the project
 checkout. Absolute paths are allowed only when they resolve inside it; `..`
@@ -61,7 +69,7 @@ the fields it names.
 
 ## Templating
 
-`working_dir`, `playbook`, `inventory` and `schedule` are Go templates:
+`working_dir`, `playbook`, `inventory`, `schedule` and `schedule_jitter` are Go templates:
 
 | Variable        | Value                                              |
 | --------------- | -------------------------------------------------- |
@@ -95,6 +103,11 @@ working_dir: ansible/
 # jobs override it with playbooks[].schedule, and an unset schedule falls
 # back to server.yml's (default @every 15m). Templated.
 # schedule: '0 3 * * 1'
+
+# Project default jitter window: jobs sharing a schedule spread across it
+# instead of firing together; 0s disables. Capped to a quarter of the
+# schedule period. Templated.
+# schedule_jitter: 5m
 
 # Defaults merged field by field into every job; playbooks[].options overrides
 # them per job.
@@ -144,6 +157,8 @@ playbooks:
     inventory: inventory/hosts.yml
     # Job schedule, overriding the project schedule. Templated.
     # schedule: '@daily'
+    # Job jitter window, overriding the project one; 0s disables. Templated.
+    # schedule_jitter: 10m
     # Named secrets injected at run time as {{ strangsible_secrets.<name> }};
     # a missing secret fails the run before any task starts.
     # secrets:

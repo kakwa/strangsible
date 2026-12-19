@@ -3,7 +3,9 @@
 //
 // Schedules use robfig/cron v3's standard format. A job with an explicit
 // schedule fires on that schedule; a job without one uses server.yml's
-// fallback schedule. Jobs with neither are manual-only. The live project list is
+// fallback schedule. Jobs with neither are manual-only. Runs sharing a
+// schedule are spread across a jitter window so identically scheduled jobs
+// do not all fire at the same instant. The live project list is
 // reconciled periodically, so a git sync can add, remove or reschedule jobs
 // without a restart.
 package jobqueue
@@ -12,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"sync"
 	"time"
@@ -22,11 +25,13 @@ import (
 )
 
 // Job is one scheduled (project, playbook) pair. An empty Schedule means the
-// server-level fallback schedule applies.
+// server-level fallback schedule applies. Jitter is the window over which
+// runs sharing the same schedule are spread; zero disables jittering.
 type Job struct {
 	Project  string
 	Playbook string
 	Schedule string
+	Jitter   time.Duration
 }
 
 // JobProvider returns the live list of jobs. It is called on every reconcile
@@ -50,6 +55,7 @@ type Scheduler struct {
 
 type entry struct {
 	spec   string
+	jitter time.Duration
 	cancel context.CancelFunc
 }
 
@@ -114,7 +120,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 	defer s.mu.Unlock()
 	for key, e := range s.entries {
 		job, stillWanted := desired[key]
-		if !stillWanted || job.Schedule != e.spec {
+		if !stillWanted || job.Schedule != e.spec || job.Jitter != e.jitter {
 			e.cancel()
 			delete(s.entries, key)
 		}
@@ -135,8 +141,9 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 		if sch == nil {
 			continue // no schedule and no fallback: manual runs only
 		}
+		sch = withJitter(sch, key, job.Jitter)
 		jobCtx, cancel := context.WithCancel(ctx)
-		s.entries[key] = &entry{spec: job.Schedule, cancel: cancel}
+		s.entries[key] = &entry{spec: job.Schedule, jitter: job.Jitter, cancel: cancel}
 		go s.runJob(jobCtx, job, sch)
 	}
 }
@@ -158,6 +165,77 @@ func (s *Scheduler) resolve(spec string) (cron.Schedule, error) {
 		return nil, fmt.Errorf("schedule %q has no upcoming occurrence", spec)
 	}
 	return parsed, nil
+}
+
+// jitterMaxFraction caps the jitter window relative to the schedule period:
+// a shift can never move a run further than a fraction of its own cadence,
+// so a long window on a short schedule cannot look like missed runs.
+const jitterMaxFraction = 4
+
+// withJitter wraps inner so its occurrences fire spread across a window of
+// at most jitter, capped to 1/jitterMaxFraction of the schedule period. The
+// per-job offset comes from an FNV hash of the job key, so it is stable
+// across restarts: jobs sharing a schedule keep their offsets while jobs
+// with different keys spread across the window. A non-positive jitter
+// returns inner unchanged.
+func withJitter(inner cron.Schedule, key string, jitter time.Duration) cron.Schedule {
+	if jitter <= 0 {
+		return inner
+	}
+	if period := schedulePeriod(inner); period > 0 && jitter > period/jitterMaxFraction {
+		jitter = period / jitterMaxFraction
+	}
+	if jitter <= 0 {
+		return inner
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key))
+	offset := time.Duration(h.Sum64() % uint64(jitter))
+	return &jitterSchedule{inner: inner, offset: offset}
+}
+
+// schedulePeriod estimates the gap between two consecutive occurrences of
+// sch. It returns 0 for a schedule that never fires again.
+func schedulePeriod(sch cron.Schedule) time.Duration {
+	first := sch.Next(time.Time{})
+	if first.IsZero() {
+		return 0
+	}
+	second := sch.Next(first)
+	if second.IsZero() {
+		return 0
+	}
+	return second.Sub(first)
+}
+
+// jitterSchedule shifts the occurrences of inner by a fixed offset, so jobs
+// sharing a schedule fire spread across the jitter window instead of at the
+// same instant. The offset is stable for the lifetime of one job entry.
+type jitterSchedule struct {
+	inner cron.Schedule
+	// offset shifts the first occurrence of a relative schedule.
+	offset time.Duration
+	// shifted reports whether the first occurrence of a relative schedule
+	// has already been returned.
+	shifted bool
+}
+
+func (j *jitterSchedule) Next(t time.Time) time.Time {
+	if _, relative := j.inner.(cron.ConstantDelaySchedule); relative {
+		// A relative schedule (@every) counts from the first query, so
+		// every job with the same @every expression would otherwise fire
+		// together. Shift only the first occurrence; inner keeps the period
+		// afterwards, so the runs never drift.
+		if !j.shifted {
+			j.shifted = true
+			return j.inner.Next(t).Add(j.offset)
+		}
+		return j.inner.Next(t)
+	}
+	// An absolute schedule (cron) fires at wall-clock times: shift every
+	// occurrence. Subtracting the offset from the query time and adding it
+	// back keeps the sequence strictly increasing and period-preserving.
+	return j.inner.Next(t.Add(-j.offset)).Add(j.offset)
 }
 
 func (s *Scheduler) runJob(ctx context.Context, job Job, sch cron.Schedule) {

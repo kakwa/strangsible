@@ -136,9 +136,9 @@ func run(cmd *cobra.Command, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	var (
-		d        *store.DB
-		mgr      *jobmanager.Manager
-		jobQueue *jobqueue.Client
+		d               *store.DB
+		mgr             *jobmanager.Manager
+		jobQueue        *jobqueue.Client
 		initialSyncDone chan struct{}
 		syncCtx         context.Context
 		cancelSync      context.CancelFunc
@@ -277,7 +277,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}
-	jobProvider, runScheduled := scheduleCallbacks(projectMgr, st, jobQueue, lg)
+	jobProvider, runScheduled := scheduleCallbacks(projectMgr, st, jobQueue, conf.Server.ScheduleJitter, lg)
 	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
 	var syncer project_manager.Syncer
 	if projectMgr.HasGit() {
@@ -441,12 +441,19 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 // scheduleCallbacks returns the job provider and callback for the scheduler.
 // The provider reads the live project list on every reconcile: git-backed
 // projects gain (or change) their playbooks and schedules only after a sync.
-func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
+// serverJitter is server.yml's schedule_jitter window, the last level of the
+// playbook → project → server jitter inheritance.
+func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
 	provider := func() []jobqueue.Job {
 		var jobs []jobqueue.Job
 		for _, t := range projectMgr.Projects() {
 			for _, pb := range t.Playbooks {
-				jobs = append(jobs, jobqueue.Job{Project: t.Name, Playbook: pb.Name, Schedule: pb.Schedule})
+				jobs = append(jobs, jobqueue.Job{
+					Project:  t.Name,
+					Playbook: pb.Name,
+					Schedule: pb.Schedule,
+					Jitter:   jobJitter(pb.ScheduleJitter, t.ScheduleJitter, serverJitter),
+				})
 			}
 		}
 		return jobs
@@ -481,6 +488,19 @@ func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQ
 		return nil
 	}
 	return provider, runScheduled
+}
+
+// jobJitter resolves the effective jitter window of one job: the playbook's
+// own window, else the project's, else the server default. A nil pointer
+// means "inherit" at that level; the server default is never nil once the
+// configuration has been validated.
+func jobJitter(playbook, project, server *time.Duration) time.Duration {
+	for _, j := range []*time.Duration{playbook, project, server} {
+		if j != nil {
+			return *j
+		}
+	}
+	return 0
 }
 
 // runWorker serves the worker JSON-RPC API inside a worker child process.

@@ -48,6 +48,11 @@ type ServerConfig struct {
 	// Schedule is the fallback schedule for jobs that do not set one in
 	// .strangsible.yml, in robfig/cron v3 format. Defaults to @every 15m.
 	Schedule string `yaml:"schedule,omitempty"`
+	// ScheduleJitter is the window over which runs sharing the same schedule
+	// are spread: each job gets a stable offset within the window derived
+	// from its name, so identically scheduled playbooks do not all fire at
+	// the same instant. Set it to 0s to disable. Defaults to 5m.
+	ScheduleJitter *time.Duration `yaml:"schedule_jitter,omitempty"`
 	// Database configures the run-history database.
 	Database DatabaseConfig `yaml:"database,omitempty"`
 	// Workers is how many worker child processes the master spawns to
@@ -459,6 +464,12 @@ func (s *ServerConfig) validate() error {
 	}
 	if err := parseSchedule(s.Schedule); err != nil {
 		return fmt.Errorf("server: schedule: %w", err)
+	}
+	if s.ScheduleJitter == nil {
+		jitter := 5 * time.Minute
+		s.ScheduleJitter = &jitter
+	} else if *s.ScheduleJitter < 0 {
+		return errors.New("server: schedule_jitter must not be negative")
 	}
 	if strings.TrimSpace(s.ProblemDocsURL) == "" {
 		s.ProblemDocsURL = "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md"

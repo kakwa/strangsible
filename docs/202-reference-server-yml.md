@@ -32,6 +32,7 @@ The `project.yml` and `.strangsible.yml` files are described in the
 | `river_logs.level`               | `warn`                               | `error`                        | River client/migrator logs.                                                                             |
 | `database_logs.level`            | `warn`                               | `debug`                        | GORM SQL logs; `debug` logs every query.                                                                |
 | `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                  | Fallback cron schedule.                                                                                 |
+| `schedule_jitter`                | `5m`                                 | `10m`                          | Window jobs sharing a schedule spread across; `0s` disables; capped to a quarter of the period.         |
 | `workers`                        | `1`                                  | `2`                            | Worker processes spawned per project.                                                                   |
 | `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangsible`         | Base Strangsible working direct. Relative paths resolve against the directory of `server.yml`.          |
 | `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com` | Base URL in the API's problem documentation.                                                            |
@@ -172,6 +173,7 @@ river_logs:
 database_logs:
   level: warn # GORM SQL logs; debug logs every query
 schedule: '@every 15m' # fallback cron schedule
+schedule_jitter: 5m # spread jobs sharing a schedule across this window; 0s disables
 workers: 2 # worker processes per project
 workdir: workdir # worker sockets, scratch and runtime files; relative paths resolve against this file
 problem_docs_url: https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md # base of the problem-document type URLs

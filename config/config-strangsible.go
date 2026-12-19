@@ -37,8 +37,11 @@ type ProjectConfig struct {
 	WorkingDir string
 
 	// Schedule is the project-level default for jobs that do not set their
-	// own. Empty means jobs inherit server.yml's schedule.
-	Schedule string
+	// own. Empty means jobs inherit server.yml's schedule. ScheduleJitter
+	// is the project-level window inherited by jobs that do not set their
+	// own; nil means they inherit the server's schedule_jitter.
+	Schedule       string
+	ScheduleJitter *time.Duration
 	// Playbooks are the resolved, ordered jobs of this project.
 	Playbooks []PlaybookConfig
 	// Vars are the template variables declared for the project in
@@ -74,10 +77,11 @@ func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
 // struct rejects the old flat format (a list of file names plus a project-wide
 // inventory) as well as misspelled keys.
 type projectFile struct {
-	WorkingDir string         `yaml:"working_dir,omitempty"`
-	Options    OptionsSpec    `yaml:"options,omitempty"`
-	Schedule   string         `yaml:"schedule,omitempty"`
-	Playbooks  []PlaybookSpec `yaml:"playbooks"`
+	WorkingDir     string         `yaml:"working_dir,omitempty"`
+	Options        OptionsSpec    `yaml:"options,omitempty"`
+	Schedule       string         `yaml:"schedule,omitempty"`
+	ScheduleJitter string         `yaml:"schedule_jitter,omitempty"`
+	Playbooks      []PlaybookSpec `yaml:"playbooks"`
 }
 
 // PlaybookSpec is one entry of the `playbooks` list in .strangsible.yml.
@@ -93,6 +97,10 @@ type PlaybookSpec struct {
 	// Schedule is a robfig/cron v3 expression for this job. It overrides
 	// the project-level schedule.
 	Schedule string `yaml:"schedule,omitempty"`
+	// ScheduleJitter is the window over which runs sharing this job's
+	// schedule are spread. It overrides the project-level window; 0s
+	// disables jittering for this job.
+	ScheduleJitter string `yaml:"schedule_jitter,omitempty"`
 	// Secrets lists the named secret documents this job needs. Each name
 	// references a secret stored for the project (managed over the API/UI);
 	// the value is injected into the run under the strangsible_secrets variable
@@ -184,8 +192,12 @@ type PlaybookConfig struct {
 	// WorkingDir is the absolute directory the job runs from.
 	WorkingDir string
 	// Schedule is the resolved robfig/cron v3 expression for this job.
-	// Empty means it inherits server.yml's schedule.
-	Schedule string
+	// Empty means it inherits server.yml's schedule. ScheduleJitter is the
+	// resolved window runs sharing this job's schedule are spread over.
+	// Nil means it inherits the project's (and ultimately the server's)
+	// window; 0s disables jittering.
+	Schedule       string
+	ScheduleJitter *time.Duration
 	// Secrets are the named secret documents this job declares. The worker
 	// resolves their values from the store at run time and injects them under
 	// the strangsible_secrets variable.
@@ -357,8 +369,8 @@ type SSHConfig struct {
 }
 
 // LoadProject reads and validates the .strangsible.yml in path and returns the
-// resolved project. The working_dir, playbook, inventory and schedule fields
-// are Go templates. The available variables are the project's vars from
+// resolved project. The working_dir, playbook, inventory, schedule and
+// schedule_jitter fields are Go templates. The available variables are the project's vars from
 // project.yml (spec.Vars), the built-in Name (the project name) and Branch
 // (the tracked ref, passed in vars when the project is reloaded after a sync
 // of its git checkout), e.g. `inventory: inventories/{{ .Branch }}.ini`.
@@ -390,18 +402,23 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 	if err != nil {
 		return ProjectConfig{}, err
 	}
+	targetJitter, err := resolveJitter(file.ScheduleJitter, td, fmt.Sprintf("project %q", spec.Name))
+	if err != nil {
+		return ProjectConfig{}, err
+	}
 	t := ProjectConfig{
-		Name:        spec.Name,
-		Path:        path,
-		Git:         spec.Git,
-		Retention:   spec.Retention,
-		HostCleanup: spec.HostCleanup,
-		Schedule:    targetSchedule,
-		Vars:        spec.Vars,
-		SSHKeys:     spec.SSH.StaticKeys,
-		UserCAs:     spec.SSH.UserCAs,
-		HostCAs:     spec.SSH.HostCAs,
-		Roles:       spec.Roles,
+		Name:           spec.Name,
+		Path:           path,
+		Git:            spec.Git,
+		Retention:      spec.Retention,
+		HostCleanup:    spec.HostCleanup,
+		Schedule:       targetSchedule,
+		ScheduleJitter: targetJitter,
+		Vars:           spec.Vars,
+		SSHKeys:        spec.SSH.StaticKeys,
+		UserCAs:        spec.SSH.UserCAs,
+		HostCAs:        spec.SSH.HostCAs,
+		Roles:          spec.Roles,
 	}
 	switch file.WorkingDir {
 	case "":
@@ -463,21 +480,30 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		if pbSchedule == "" {
 			pbSchedule = targetSchedule
 		}
+		pbJitter, err := resolveJitter(ps.ScheduleJitter, td,
+			fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name))
+		if err != nil {
+			return ProjectConfig{}, err
+		}
+		if pbJitter == nil {
+			pbJitter = targetJitter
+		}
 		options, err := resolveOptions(overlay(file.Options, ps.Options), spec)
 		if err != nil {
 			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
 		}
 		t.Playbooks = append(t.Playbooks, PlaybookConfig{
-			Name:          ps.Name,
-			ProjectName:   spec.Name,
-			ProjectPath:   path,
-			Playbook:      ps.Playbook,
-			Inventory:     ps.Inventory,
-			Schedule:      pbSchedule,
-			WorkingDir:    t.WorkingDir,
-			Secrets:       ps.Secrets,
-			ExternalFacts: ps.ExternalFacts,
-			Options:       options,
+			Name:           ps.Name,
+			ProjectName:    spec.Name,
+			ProjectPath:    path,
+			Playbook:       ps.Playbook,
+			Inventory:      ps.Inventory,
+			Schedule:       pbSchedule,
+			ScheduleJitter: pbJitter,
+			WorkingDir:     t.WorkingDir,
+			Secrets:        ps.Secrets,
+			ExternalFacts:  ps.ExternalFacts,
+			Options:        options,
 		})
 	}
 	return t, nil
@@ -539,6 +565,28 @@ func resolveSchedule(scheduleSpec string, td templateData, where string) (string
 		return "", fmt.Errorf("%s: %w", where, err)
 	}
 	return raw, nil
+}
+
+// resolveJitter validates a project or playbook level schedule_jitter window.
+// Like schedule it may be templated, so a branch can select a different
+// window. An empty value means unset (inherit the next level down); 0s
+// disables jittering; a negative duration is rejected.
+func resolveJitter(jitterSpec string, td templateData, where string) (*time.Duration, error) {
+	raw, err := td.render(jitterSpec)
+	if err != nil {
+		return nil, fmt.Errorf("%s: schedule_jitter: %w", where, err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: schedule_jitter: %w", where, err)
+	}
+	if d < 0 {
+		return nil, fmt.Errorf("%s: schedule_jitter must not be negative (got %q)", where, raw)
+	}
+	return &d, nil
 }
 
 // validPlaybookName rejects path separators and other characters that would

@@ -435,6 +435,8 @@ playbooks:
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
+		Expect(cfg.Server.ScheduleJitter).NotTo(BeNil())
+		Expect(*cfg.Server.ScheduleJitter).To(Equal(5 * time.Minute))
 		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md"))
 		// Retention and host cleanup stay off when their blocks are absent.
 		Expect(cfg.Server.Retention).To(Equal(RetentionConfig{}))
@@ -563,6 +565,119 @@ playbooks:
 			Expect(pb.Schedule).To(Equal(want[pb.Name]))
 		}
 	})
+})
+
+var _ = Describe("TestLoadScheduleJitter", func() {
+	It("resolves project-level and per-playbook windows with inheritance", func() {
+		serverPath, projectPath, err := writeTree("schedule_jitter: 10m\n", projectOne, `
+schedule_jitter: 2m
+playbooks:
+  - name: inherits
+    playbook: site.yml
+    inventory: inventory
+  - name: overrides
+    playbook: site.yml
+    inventory: inventory
+    schedule_jitter: 30s
+  - name: disabled
+    playbook: site.yml
+    inventory: inventory
+    schedule_jitter: 0s
+`)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*cfg.Server.ScheduleJitter).To(Equal(10 * time.Minute))
+
+		tr := cfg.Projects[0]
+		Expect(tr.ScheduleJitter).NotTo(BeNil())
+		Expect(*tr.ScheduleJitter).To(Equal(2 * time.Minute))
+
+		want := map[string]time.Duration{
+			"inherits":  2 * time.Minute,  // project-level window
+			"overrides": 30 * time.Second, // playbook-level override
+			"disabled":  0,                // 0s disables jittering
+		}
+		for _, pb := range tr.Playbooks {
+			Expect(pb.ScheduleJitter).NotTo(BeNil(), pb.Name)
+			Expect(*pb.ScheduleJitter).To(Equal(want[pb.Name]), pb.Name)
+		}
+	})
+
+	It("keeps the window unset when no level sets one", func() {
+		serverPath, projectPath, err := writeTree("schedule_jitter: 7m\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*cfg.Server.ScheduleJitter).To(Equal(7 * time.Minute))
+		// Nil means "inherit": the job provider falls back to the project's
+		// window and ultimately the server's schedule_jitter.
+		Expect(cfg.Projects[0].ScheduleJitter).To(BeNil())
+		Expect(cfg.Projects[0].Playbooks[0].ScheduleJitter).To(BeNil())
+	})
+
+	It("templates the window like the schedule", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir, Vars: map[string]string{"Window": "90s"}}
+
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+schedule_jitter: "{{ .Window }}"
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)).To(Succeed())
+		tr, err := LoadProject(spec, dir, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.ScheduleJitter).NotTo(BeNil())
+		Expect(*tr.ScheduleJitter).To(Equal(90 * time.Second))
+		Expect(*tr.Playbooks[0].ScheduleJitter).To(Equal(90 * time.Second))
+	})
+
+	cases := []struct {
+		name        string
+		server      string
+		strangsible string
+		want        string
+	}{
+		{
+			name:        "negative server window",
+			server:      "schedule_jitter: -5m\n",
+			strangsible: strangsibleMinimal,
+			want:        "server: schedule_jitter must not be negative",
+		},
+		{
+			name:        "negative project window",
+			strangsible: "schedule_jitter: -5m\nplaybooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n",
+			want:        "schedule_jitter must not be negative",
+		},
+		{
+			name:        "invalid project window",
+			strangsible: "schedule_jitter: soon\nplaybooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n",
+			want:        "schedule_jitter",
+		},
+		{
+			name:        "negative playbook window",
+			strangsible: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    schedule_jitter: -1s\n",
+			want:        "schedule_jitter must not be negative",
+		},
+		{
+			name:        "invalid playbook window",
+			strangsible: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    schedule_jitter: soon\n",
+			want:        "schedule_jitter",
+		},
+	}
+	for _, tc := range cases {
+		It(tc.name, func() {
+			serverPath, projectPath, err := writeTree(tc.server, projectOne, tc.strangsible)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = Load(serverPath, projectPath)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(tc.want))
+		})
+	}
 })
 
 var _ = Describe("TestLoadScheduleErrors", func() {

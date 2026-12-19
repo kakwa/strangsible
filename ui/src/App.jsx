@@ -374,13 +374,6 @@ function AppInner({ me, onLogout }) {
   // Navigation keeps the current scope so switching sections does not lose
   // the selected project.
   const withScope = (path) => `${path}${location.search || ''}`
-  const hostHrefForPlaybook = (name) => {
-    const next = new URLSearchParams()
-    if (selectedProject) next.set('project', selectedProject)
-    if (name) next.set('playbook', name)
-    const query = next.toString()
-    return `/hosts${query ? `?${query}` : ''}`
-  }
   const runHref = (run, { playbook: pb = '', host: h = '' } = {}) => {
     const next = new URLSearchParams()
     if (selectedProject) next.set('project', selectedProject)
@@ -582,7 +575,6 @@ function AppInner({ me, onLogout }) {
                   <PlaybooksList
                     project={selectedProject}
                     playbooks={playbooks}
-                    hostHrefForPlaybook={hostHrefForPlaybook}
                     runHref={runHref}
                     onNavigate={closeMobile}
                     reloading={reloading}

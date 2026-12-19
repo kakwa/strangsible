@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -83,5 +84,44 @@ var _ = Describe("Scheduler.reconcile", func() {
 		// With no fallback either, an empty schedule is manual-only.
 		setSchedule("")
 		Expect(spec()).To(BeEmpty(), "schedule after clearing")
+	})
+
+	It("restarts a job when its jitter changes", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		counter := newCallCounter()
+		var mu sync.Mutex
+		jitter := 5 * time.Minute
+		s := New("", func() []Job {
+			mu.Lock()
+			defer mu.Unlock()
+			return []Job{{Project: "jittering", Playbook: "pb", Schedule: "@every 1s", Jitter: jitter}}
+		}, counter.run, zap.NewNop())
+
+		setJitter := func(next time.Duration) {
+			mu.Lock()
+			jitter = next
+			mu.Unlock()
+			s.reconcile(ctx)
+		}
+		entryJitter := func() (time.Duration, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			e, ok := s.entries["jittering/pb"]
+			if !ok {
+				return 0, false
+			}
+			return e.jitter, true
+		}
+
+		s.reconcile(ctx)
+		got, ok := entryJitter()
+		Expect(ok).To(BeTrue(), "the job is scheduled")
+		Expect(got).To(Equal(5*time.Minute), "initial jitter")
+		setJitter(0)
+		got, ok = entryJitter()
+		Expect(ok).To(BeTrue(), "the job is still scheduled")
+		Expect(got).To(Equal(time.Duration(0)), "a jitter change restarts the entry")
+		waitFor(GinkgoT(), "the re-jittered job to run", func() bool { return counter.count("jittering/pb") >= 1 })
 	})
 })

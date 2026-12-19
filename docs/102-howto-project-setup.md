@@ -49,15 +49,24 @@ directory (or `working_dir`, when set).
 Playbooks run on a cron schedule. A playbook without its own schedule uses the
 server default (`schedule` in `server.yml`).
 
+Jobs that share a schedule would all fire at the same instant.
+`schedule_jitter` spreads them across a window: each job gets a stable
+offset within it, capped to a quarter of the schedule period so a shift can
+never look like missed runs. The default is `5m` (server level); `0s`
+disables jittering. Like `schedule`, it follows job → project → server
+precedence and is templated.
+
 ```yaml
 # .strangsible.yml
 schedule: '@every 30m' # default for playbooks in this project
+schedule_jitter: 5m # spread jobs sharing a schedule across this window
 
 playbooks:
   - name: base
     playbook: site.yml
     inventory: inventory/hosts.yml
     schedule: '0 */6 * * *' # overrides the project default
+    schedule_jitter: 0s # fire this job exactly on the schedule
     options:
       user: deploy
       become: true

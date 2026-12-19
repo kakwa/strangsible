@@ -1,10 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  IconPlayerPlay,
-  IconRefresh,
-  IconSearch,
-  IconServer2,
-} from '@tabler/icons-react'
+import { IconPlayerPlay, IconRefresh, IconSearch } from '@tabler/icons-react'
 import {
   ActionIcon,
   Alert,
@@ -18,9 +13,7 @@ import {
   Text,
   Title,
   UnstyledButton,
-  useMantineColorScheme,
 } from '@mantine/core'
-import { Link } from 'react-router-dom'
 import { playbookFilePath, playbookPath, readJSON, triggerRun } from './api'
 import { CodeView } from './CodeView'
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
@@ -32,7 +25,6 @@ export function PlaybooksList({
   project,
   playbooks,
   loading,
-  hostHrefForPlaybook,
   runHref,
   onNavigate,
   match,
@@ -52,8 +44,6 @@ export function PlaybooksList({
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [search, setSearch] = useState(match)
-  const { colorScheme } = useMantineColorScheme()
-  const dark = colorScheme === 'dark'
 
   useEffect(() => {
     setSearch(match)
@@ -288,28 +278,6 @@ export function PlaybooksList({
                       onClick={() => runPlaybook(pb.name)}
                     >
                       Run
-                    </Button>
-                    <Button
-                      component={Link}
-                      to={hostHrefForPlaybook(pb.name)}
-                      onClick={onNavigate}
-                      aria-label={`Hosts of ${pb.name}`}
-                      size="xs"
-                      variant="filled"
-                      style={{
-                        '--button-bg': dark
-                          ? 'var(--mantine-color-cyan-2)'
-                          : 'var(--mantine-color-cyan-7)',
-                        '--button-color': dark
-                          ? 'var(--mantine-color-cyan-9)'
-                          : 'var(--mantine-color-white)',
-                        '--button-hover': dark
-                          ? 'var(--mantine-color-cyan-3)'
-                          : 'var(--mantine-color-cyan-8)',
-                      }}
-                      leftSection={<IconServer2 size={13} />}
-                    >
-                      Hosts
                     </Button>
                   </Group>
                 </Table.Td>
