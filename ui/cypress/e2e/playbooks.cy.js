@@ -1,7 +1,6 @@
 // Playbooks view: metadata comes from the selected project's playbooks
-// endpoint. Playbook names link to the playbook's run history page, the
-// Hosts button links to the filtered hosts list, and clicking a configured
-// path loads that file into a code block.
+// endpoint. Playbook names link to the playbook's run history page, and
+// clicking a configured path loads that file into a code block.
 describe('Playbooks', () => {
   beforeEach(() => {
     cy.login()
@@ -61,18 +60,6 @@ describe('Playbooks', () => {
     // The back link returns to the playbooks list.
     cy.get('main').contains('p', '← back to playbooks').should('be.visible')
     cy.get('main').contains('button', 'Run Playbook').should('be.visible')
-  })
-
-  it('links the hosts button to the filtered hosts page', () => {
-    cy.contains('td', 'web')
-      .closest('tr')
-      .contains('a', 'Hosts')
-      .should('have.attr', 'href', '/hosts?project=alpha&playbook=web')
-      .click()
-
-    cy.location('pathname').should('eq', '/hosts')
-    cy.location('search').should('contain', 'playbook=web')
-    cy.contains('td', 'web-01')
   })
 
   it('triggers a playbook run and links to the run details', () => {

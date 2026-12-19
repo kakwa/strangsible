@@ -190,7 +190,7 @@ func withJitter(inner cron.Schedule, key string, jitter time.Duration) cron.Sche
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(key))
-	offset := time.Duration(h.Sum64() % uint64(jitter))
+	offset := time.Duration(h.Sum64() % uint64(jitter)) //nolint:gosec // G115: remainder is below jitter, a positive Duration
 	return &jitterSchedule{inner: inner, offset: offset}
 }
 
