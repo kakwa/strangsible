@@ -32,6 +32,7 @@ import (
 	"github.com/kakwa/strangsible/utils/cipher"
 	"github.com/kakwa/strangsible/utils/logging"
 	"github.com/kakwa/strangsible/utils/vault"
+	"github.com/kakwa/strangsible/version"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -56,6 +57,7 @@ func main() {
 	root.AddCommand(serveCmd())
 	root.AddCommand(userCmd())
 	root.AddCommand(workerCmd())
+	root.AddCommand(versionCmd())
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -98,6 +100,19 @@ func workerCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("server-config")
 	_ = cmd.MarkFlagRequired("project-config")
 	return cmd
+}
+
+// versionCmd prints the build information stamped into the binary at link
+// time (see the version package).
+func versionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the server version and build information.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), version.String())
+			return err
+		},
+	}
 }
 
 func run(cmd *cobra.Command, args []string) error {

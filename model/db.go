@@ -136,9 +136,14 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
-		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &SecretVersionIndex{},
+		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &SecretVersionIndex{}, &VersionRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
+	// Record the schema version this build applied, so the database keeps an
+	// audit trail of which releases migrated it (see VersionRecord).
+	if err := recordSchemaVersion(gdb.WithContext(ctx), lg); err != nil {
+		return nil, fmt.Errorf("record schema version: %w", err)
 	}
 	lg.Infow("database opened", "backend", d.name, "encrypted", conf.cipher != nil)
 	return &DB{gdb: gdb, logger: lg, cipher: conf.cipher}, nil

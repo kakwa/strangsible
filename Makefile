@@ -23,18 +23,45 @@ LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
 
-.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps docs-api-assets public-doc serve-md-doc
+# The release version is statically declared in version/version.go and is the
+# single source of truth: `make tag` reads it from there to name the tag, and
+# the build stamps it into the binary via -ldflags together with the build
+# date. Nothing is derived from git. Override for a one-off build with
+# `make build VERSION=...`.
+VERSION_FILE := version/version.go
+VERSION := $(shell sed -n 's/^[[:space:]]*var[[:space:]]*Version = "\([^"]*\)".*/\1/p' $(VERSION_FILE) | head -n 1)
+DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X github.com/kakwa/strangsible/version.Version=$(VERSION) \
+	-X github.com/kakwa/strangsible/version.Date=$(DATE)
+
+.PHONY: all build run tag test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps docs-api-assets public-doc serve-md-doc
 
 all: build
 
 # Build the UI into ui/dist first: the output is embedded into the server
 # binary at compile time (see ui/ui.go), so a stale or missing dist would
-# end up baked into bin/strangsible-server.
+# end up baked into bin/strangsible-server. The version and build date are
+# stamped in via -ldflags (see above); `strangsible-server version` prints
+# them.
 build: swag ui
-	$(GO) build -o bin/strangsible-server ./cmd/strangsible-server
+	$(GO) build -ldflags "$(LDFLAGS)" -o bin/strangsible-server ./cmd/strangsible-server
 
 run: build
 	./bin/strangsible-server serve
+
+# Cut a release: `make tag` reads the version statically declared in
+# version/version.go, verifies that CHANGELOG.md has an entry for it, that
+# the working tree has no uncommitted changes and that the tag does not
+# exist yet, then creates an annotated tag at HEAD and pushes it. The push
+# triggers the docs workflow, which publishes the versioned docs for the tag.
+tag:
+	@test -n "$(VERSION)" || { echo "could not read the version from $(VERSION_FILE)" >&2; exit 1; }
+	@grep -q "^## \[$(VERSION)\]" CHANGELOG.md || { echo "CHANGELOG.md has no ## [$(VERSION)] entry; add one before tagging" >&2; exit 1; }
+	@test -z "$$(git status --porcelain --untracked-files=no)" || { echo "working tree has uncommitted changes; commit or stash them first" >&2; exit 1; }
+	@git rev-parse -q --verify "refs/tags/$(VERSION)" >/dev/null 2>&1 && { echo "tag $(VERSION) already exists" >&2; exit 1; } || true
+	git tag -a "$(VERSION)" -m "strangsible $(VERSION)"
+	git push origin "$(VERSION)"
+	@echo "pushed $(VERSION); the docs workflow will publish the versioned docs"
 
 # The integration suites run against a live PostgreSQL and Vault. When the
 # STRANGSIBLE_TEST_* variables are not provided (e.g. locally), scripts/run-with-deps.sh

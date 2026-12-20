@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.1.0]
+
 ### Added
 - Add Strangsible, a self-hosted server for running Ansible playbooks across managed hosts with a web UI, REST API and CLI.
 - Add web UI with dark mode, bookmarkable routes, per-project tables, run detail views, diffs and error rendering, host filtering by name and group, pagination with infinite scroll, an API reference screen and a notification tray.
@@ -21,6 +23,7 @@
 - Add docker compose test stack, deterministic seed dataset generator and a hermetic Cypress end-to-end test suite.
 - Add documentation site covering server setup, authentication, SSH, secrets, playbooks and troubleshooting.
 - Set license to GPLv3.
+- Add build version reporting and schema version tracking: `strangsible-server version` prints the version and build date stamped into the binary at link time, the server records the schema version it runs in the new `versions` table, and `make tag` cuts and pushes a release tag named after the version declared in `version/version.go`.
 
 ### Changed
 - Start the HTTP(S) listener without waiting for the initial git project sync: syncs now run in the background while the server serves, and the database rows, applier and SSH managers pick up the fresh checkouts when the sync finishes.
