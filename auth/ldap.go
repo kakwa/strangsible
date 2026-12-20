@@ -46,16 +46,14 @@ type LDAPConfig struct {
 	GroupUserAttr string
 	// SkipTLSVerify disables TLS certificate verification.
 	SkipTLSVerify bool
-	// CAFile is the path to a PEM file holding the CA certificate(s) to
-	// trust for an ldaps:// connection. Optional; it is only consulted for
-	// TLS (ldaps://) connections. When empty the system root CAs are used.
-	// It is loaded and validated at construction, not per dial.
+	// CAFile is the path to a PEM file with CA certificate(s) to trust for
+	// ldaps:// connections; empty uses the system root CAs. It is loaded at
+	// construction, not per dial.
 	CAFile string
 }
 
-// LDAPClient authenticates users against an LDAP directory and resolves
-// their group memberships. It is safe for concurrent use; each
-// authentication opens its own connection.
+// LDAPClient authenticates users against an LDAP directory and resolves their
+// group memberships. It is safe for concurrent use.
 type LDAPClient struct {
 	cfg LDAPConfig
 	// rootCAs is the trust pool built from cfg.CAFile, or nil to use the
@@ -120,12 +118,9 @@ func (c *LDAPClient) Authenticate(ctx context.Context, username, password string
 		return nil, err
 	}
 
-	// Resolve group membership with the service account's credentials,
-	// before the user bind: the user's own ACLs may not reach the group
-	// subtree (OpenLDAP answers such a search with "No such object" rather
-	// than "insufficient access rights"), and group membership is not a
-	// secret. The user bind then verifies the password on top of the
-	// already-resolved identity.
+	// Resolve group membership with the service account before the user
+	// bind: the user's own ACLs may not reach the group subtree, and group
+	// membership is not a secret. The user bind then verifies the password.
 	groups, err := c.groupsFor(ctx, conn, dn)
 	if err != nil {
 		return nil, err
@@ -144,9 +139,8 @@ func (c *LDAPClient) dial(ctx context.Context) (*ldap.Conn, error) {
 	opts := []ldap.DialOpt{
 		ldap.DialWithDialer(&net.Dialer{Timeout: ldapDialTimeout}),
 	}
-	// Only a TLS (ldaps://) dial consumes the TLS config; go-ldap ignores it
-	// for the plain ldap scheme. Build it once the operator asked for it —
-	// a trust pool and/or skipping verification.
+	// Only a TLS (ldaps://) dial consumes the TLS config; go-ldap ignores
+	// it for the plain ldap scheme.
 	if c.rootCAs != nil || c.cfg.SkipTLSVerify {
 		tc := &tls.Config{RootCAs: c.rootCAs}
 		if c.cfg.SkipTLSVerify {
@@ -157,9 +151,8 @@ func (c *LDAPClient) dial(ctx context.Context) (*ldap.Conn, error) {
 	return ldap.DialURL(c.cfg.URL, opts...)
 }
 
-// search runs one LDAP search to completion and reports cancellation of ctx
-// as an error. The directory is asked to stop the search when ctx is
-// cancelled.
+// search runs one LDAP search to completion, reporting cancellation of ctx as
+// an error and asking the directory to stop the search.
 func (c *LDAPClient) search(ctx context.Context, conn *ldap.Conn, req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	res := &ldap.SearchResult{}
 	r := conn.SearchAsync(ctx, req, 10)

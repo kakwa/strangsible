@@ -16,11 +16,8 @@ const (
 	RoleNone Role = "none"
 	// RoleViewer can read projects, runs and hosts.
 	RoleViewer Role = "viewer"
-	// RoleMachine is a machine-to-machine identity. On top of viewer
-	// reads it can reach the secret version ticker and the project sync
-	// hook; it cannot trigger runs or manage resources. It ranks above
-	// viewer so an explicit machine mapping survives the
-	// highest-role-wins resolution against a viewer default.
+	// RoleMachine is a machine-to-machine identity: it can read the secret
+	// version ticker and the project sync hook, but cannot trigger runs.
 	RoleMachine Role = "machine"
 	// RoleUser can trigger runs, accept host keys and manage run
 	// artifacts on top of viewer access.
@@ -79,12 +76,9 @@ func (r Role) AtLeast(other Role) bool {
 	return r.rank() >= other.rank()
 }
 
-// RoleSettings maps identities to roles. Global resolution takes the highest
-// of: the default role and the roles configured for each of the user's
-// groups. Projects may carry their own group-to-role mappings (Projects),
-// which only ever raise the role for that one project (see ResolveFor).
-// Local accounts have no groups; their roles are stored with the account
-// itself (see ResolveLocal).
+// RoleSettings maps identities to roles: global resolution takes the highest
+// of the default role and the user's group roles. Project mappings (Projects)
+// only ever raise the role for that one project (see ResolveFor).
 type RoleSettings struct {
 	Default  Role
 	Groups   map[string]Role
@@ -92,9 +86,7 @@ type RoleSettings struct {
 }
 
 // NewRoleSettings builds RoleSettings from raw configuration values,
-// validating every role name. projects maps project names to their own
-// group-to-role mappings. An empty default becomes RoleViewer; set it to
-// "none" to deny identities that match no explicit group mapping.
+// validating every role name. An empty default becomes RoleViewer.
 func NewRoleSettings(defaultRole string, groups map[string]string, projects map[string]map[string]string) (*RoleSettings, error) {
 	def := RoleViewer
 	if strings.TrimSpace(defaultRole) != "" {
@@ -142,10 +134,8 @@ func (rs *RoleSettings) Resolve(username string, groups []string) Role {
 }
 
 // ResolveFor returns the role username holds in one project: the highest of
-// the global resolution (default plus group mappings) and the roles the
-// project's own group mappings grant for the user's groups. Project mappings
-// only ever raise the global role; they never lower it, and a project without
-// a mapping resolves exactly like Resolve.
+// the global resolution and the project's own group mappings, which only ever
+// raise the global role.
 func (rs *RoleSettings) ResolveFor(username string, groups []string, project string) Role {
 	if rs == nil {
 		return RoleAdmin
@@ -164,10 +154,8 @@ func (rs *RoleSettings) ResolveFor(username string, groups []string, project str
 }
 
 // ResolveLocal returns the role for a local account: the highest of what the
-// settings resolve (the default role; local accounts have no groups) and the
-// roles stored with the account itself. Unknown stored role names are skipped
-// — they are rejected when written, so this only guards against hand-edited
-// rows.
+// settings resolve and the roles stored with the account itself. Unknown
+// stored role names are skipped.
 func (rs *RoleSettings) ResolveLocal(username string, roles []string) Role {
 	role := rs.Resolve(username, nil)
 	for _, raw := range roles {

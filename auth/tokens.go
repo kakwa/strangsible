@@ -13,7 +13,6 @@ import (
 // works against every project. The raw value is returned exactly once, at
 // creation; afterwards only its hash is known.
 type Token struct {
-	Owner      string     `json:"-"` // the user the token belongs to
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"` // first chars of the raw value, for display
 	CreatedAt  time.Time  `json:"created_at"`

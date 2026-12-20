@@ -1,10 +1,6 @@
-// Package auth implements local UI authentication: argon2id password
-// hashing and store interfaces backed by the database.
-//
-// Users are provisioned out of band (the `strangsible-server user` subcommand),
-// not through the API. Sessions are stored in the database (only a hash of the
-// session token is persisted), so they survive a process restart until they
-// expire.
+// Package auth implements local UI authentication: argon2id password hashing,
+// LDAP/OAuth2 login, and database-backed sessions. Users are provisioned out
+// of band (the `strangsible-server user` subcommand), not through the API.
 package auth
 
 import (
@@ -26,10 +22,8 @@ var ErrNotFound = errors.New("auth: user not found")
 // project name.
 var ErrInvalidMembership = errors.New("auth: membership needs a user and project")
 
-// User is a local UI account. Hash is the argon2id PHC string; it is never
-// serialized (JSON tags exclude it), so returning a User in an API response
-// is safe. Roles are the permission levels stored with the account; they are
-// raised on top of the configured default role at login and token resolution.
+// User is a local UI account. Hash is the argon2id PHC string and is never
+// serialized, so returning a User in an API response is safe.
 type User struct {
 	Name  string   `json:"name"`
 	Roles []string `json:"roles,omitempty"`
@@ -48,9 +42,8 @@ type UserStore interface {
 	ListUsers(ctx context.Context) ([]*User, error)
 	// Count returns the number of users.
 	Count(ctx context.Context) (int, error)
-	// UpdateUser replaces the user's roles when the slice is non-nil (an
-	// empty slice clears them) and its password hash when hash is non-empty.
-	// It returns ErrNotFound when the user does not exist.
+	// UpdateUser replaces the user's roles when roles is non-nil (an empty
+	// slice clears them) and its password hash when hash is non-empty.
 	UpdateUser(ctx context.Context, name, hash string, roles []string) error
 	// RemoveUser deletes the user with the given name, or ErrNotFound.
 	RemoveUser(ctx context.Context, name string) error
@@ -83,9 +76,8 @@ func HashPassword(pw string) (string, error) {
 	), nil
 }
 
-// VerifyPassword reports whether pw matches the PHC string. It is constant-
-// time and accepts any argon2id hash, regardless of the parameters used to
-// create it.
+// VerifyPassword reports whether pw matches the PHC hash string in constant
+// time, regardless of the parameters used to create it.
 func VerifyPassword(hash, pw string) bool {
 	parts := strings.SplitN(hash, "$", 6)
 	if len(parts) != 6 || parts[1] != "argon2id" {
