@@ -14,7 +14,7 @@ This page will walk you through a more real-world basic setup:
 - short-lived SSH deploy certificates
 - signed host keys
 
-This page should not be treated as a setup to reproduce:
+This should not be treated as a setup to reproduce:
 these Ansible playbooks are specific to the author's home infrastructure.
 
 But this page could serve as inspiration for documenting your own deployment.
@@ -81,8 +81,7 @@ CREATE DATABASE strangsible OWNER strangsible;
 
 Generate the encryption key first.
 
-Strangsible uses it to encrypt secrets and SSH private keys at rest and refuses
-to start without it:
+Strangsible uses it to encrypt secrets at rest and refuses to start without it:
 
 ```sh
 openssl rand -base64 32
@@ -94,80 +93,63 @@ openssl rand -base64 32
 Edit `/etc/strangsible/server.yml` to match the following config:
 
 ```yaml
-# Listen
+# Listen address (default :8080).
 # could be restricted to `[::1]:8080`/`127.0.0.1:8080`
 # especially if fronted by nginx
 listen_addr: ':8080'
 
-# General logs
+# debug, info, warn or error (default info).
 log_level: info
 
-# Job server logging
+# River logs (default warn).
 river_logs:
   level: warn
 
-# SQL query logging
+# SQL logs; debug logs all queries (default warn).
 database_logs:
   level: warn
 
-# Default schedule (increase to something like 30m in production)
-schedule: '@every 1m'
+# Fallback cron schedule (default "@every 15m").
+schedule: '@every 2m'
+# Spread jobs sharing the schedule across a jitter window (default 5m, 0s disables).
+schedule_jitter: 2m
 
-# DB connection string
+# PostgreSQL DSN (required).
 database:
   dsn: postgres://strangsible:BBBBBBBBBBBB@127.0.0.1:5432/strangsible
 
-# At-rest encryption key
+# Secrets/SSH keys at rest. Required: openssl rand -base64 32
 encryption:
   key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
-# Number of workers per project
+# Workers per project (default 1).
 workers: 2
 
-# Working directory
+# Runtime directory; relative paths resolve here (default "workdir").
 workdir: /var/lib/strangsible/workdir
 
-# Enable local authentication
+# Disable auth (Do not leave that on the internet).
+#auth_disable: true
+
+# Local user: strangsible-server user add <name> --role admin --password-stdin
 auth:
   local:
-    enabled: true
-#   roles:
-#     default: admin # No RBAC
-# Basic LDAP auth
-#   ldap:
-#     enabled: true
-#     url: ldap://ldap.example.com
-#     base_dn: ou=people,dc=example,dc=com
-# Basic OAuth2 auth
-#   oauth2:
-#     enabled: true
-#     client_id: ...
-#     client_secret: ...
-#     auth_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/auth
-#     token_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/token
-#     user_info_url: https://keycloak.example.com/realms/strangsible/protocol/openid-connect/userinfo
+    enabled: true # default off
 
-# Enable sandboxing
+# Linux Kernel Landlock sandboxing.
 sandbox:
   enabled: true
-# Extra read paths
-# read_allow:
-#   - /opt/enterprise/stuff
-# Extra write paths.
-# write_allow:
-#   - /tmp/strangsible
-# Extra executables (and their interpreters).
-# exec_allow:
-#   - /usr/bin/true
+  # read_allow:
+  #   - /opt/enterprise/stuff
+  # write_allow:
+  #   - /var/cache/strangsible
+  # exec_allow:
+  #   - /usr/bin/pvesh
 ```
 
 ## 5. Create the project list
 
 Write `/etc/strangsible/project.yml` with the Ansible projects.
-
-Each cloned repository must contain its own `.strangsible.yml` declaring the
-playbooks to run (see [step 8](#8-set-up-the-project-strangsibleyml-files) and
-[Set up an Ansible project](./102-howto-project-setup.md)).
 
 ```yaml
 ssh:
@@ -177,29 +159,19 @@ ssh:
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
     - host: gitlab.com
       public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf
-    - host: codeberg.org
-      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB
-    - host: bitbucket.org
-      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO
-    - host: git.sr.ht
-      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMZvRd4EtM7R+IHVMWmDkVU3VLQTSwQDSAvW0t2Tkj60
-  # Shared user CA used for short-lived SSH certificates (referenced by label
-  # from .strangsible.yml as ssh.certificate). Merged into every project by
-  # default; set `ssh.modes.user_cas: override` on a project to use only its own.
+  # Shared user CA used for short-lived SSH certificates.
   user_cas:
-    - name: main_ca
+    - name: main
       backend: internal
-      ttl: 10m
-      principals: [kakwa]
+      ttl: 10m # default; between 1m and 24h
+      principals:
+        - kakwa # login account on the targets
       key_id_prefix: strangsible
       internal:
         ca_key_file: /etc/strangsible/ssh/user_ca
-  # Shared host CA for host-key verification (referenced by label from
-  # .strangsible.yml as ssh.host_key with host_key_policy: ca). Merged into every
-  # project by default; set `ssh.modes.host_cas: override` on a project to use
-  # only its own. (Don't share CAs across teams you don't trust equally.)
+  # Shared host CA for host-key verification.
   host_cas:
-    - name: main_ca
+    - name: main
       ca_files:
         - /etc/strangsible/ssh/host_ca.pub
 
@@ -210,10 +182,12 @@ projects:
       static_keys:
         - name: homelab
           private_key_file: /etc/strangsible/ssh/homelab.key
+        - name: ansible # certificate subject key
+          private_key_file: /etc/strangsible/ssh/ansible.key
     git:
       url: git@github.com:kakwa/home.tf.git
       branch: main
-      sync_interval: 5m
+      sync_interval: 1m
       ssh_key: homelab
       submodules_sync: true
   - name: netbsd
@@ -222,27 +196,29 @@ projects:
       static_keys:
         - name: netbsd
           private_key_file: /etc/strangsible/ssh/netbsd.key
+        - name: static
+          private_key_file: /etc/strangsible/ssh/static.key
     git:
       url: git@github.com:kakwa/ansible-netbsd.git
       branch: main
-      sync_interval: 5m
-      ssh_key: netbsd
+      sync_interval: 1m
       submodules_sync: true
+      ssh_key: netbsd
 ```
 
-The root `ssh:` block is merged into every project by default; a project opts
-out per list with `ssh.modes.<list>: override` (lists: `known_host_keys`,
-`static_keys`, `user_cas`, `host_cas`).
-
-## 6. Set up short-lived SSH certificates
+## 6. Set up SSH user and host certificates CAs
 
 Generate the CA used by Strangsible to generate short-lived deploy keys:
 
 ```sh
-ssh-keygen -N '' -C strangsible-user-ca -f /etc/strangsible/ssh/user_ca
+ssh-keygen -N '' -C infra-user-ca -f /etc/strangsible/ssh/user_ca
 ```
 
-See [SSH short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
+Generate the host SSH CA:
+
+```sh
+ssh-keygen -N '' -C infra-host-ca -f /etc/strangsible/ssh/host_ca
+```
 
 ## 7. Create the SSH deploy keys
 
@@ -264,6 +240,16 @@ Paste the matching public key, leaving write access disabled.
 | [kakwa/ansible-netbsd/settings/keys](https://github.com/kakwa/ansible-netbsd/settings/keys) | `cat /etc/strangsible/ssh/netbsd.key.pub`  |
 | [kakwa/home.tf/settings/keys](https://github.com/kakwa/home.tf/settings/keys)               | `cat /etc/strangsible/ssh/homelab.key.pub` |
 
+The `project.yml` above also references two extra static keys (one per
+project). Generate them the same way; they are loaded into the database and
+offered to workers dialing those projects' hosts, but are not registered in
+GitHub:
+
+```sh
+ssh-keygen -N '' -f /etc/strangsible/ssh/ansible.key
+ssh-keygen -N '' -f /etc/strangsible/ssh/static.key
+```
+
 ## 8. Set up the project `.strangsible.yml` files
 
 Each cloned repository must contain its own `.strangsible.yml` at the project
@@ -272,6 +258,15 @@ root (the `path` from `project.yml`) declaring the playbooks to run.
 `kakwa/home.tf` (`.strangsible.yml`):
 
 ```yaml
+# SSH options applied to every playbook: short-lived user certificates signed
+# by the shared `main` user CA, host keys verified against the shared `main`
+# host CA.
+options:
+  ssh:
+    certificate: main
+    host_key_policy: ca
+    host_key: main
+
 # Playbooks to run, in order (paths relative to this directory).
 playbooks:
   - name: hypervisors
@@ -304,11 +299,15 @@ playbooks:
     options:
       user: kakwa # SSH user
       become: true # privilege escalation
+      ssh:
+        certificate: main
+        host_key_policy: ca
+        host_key: main
 ```
 
 ### Trust the user CA
 
-This snippet deploys the CA on a managed host:
+This snippet deploys the user CA on a managed host:
 
 ```sh
 export TARGET=ansible-master.int.kakwalab.ovh
@@ -330,35 +329,9 @@ EOF
 > [!NOTE]
 > Ideally, this CA should be injected by a mechanism like cloud-init
 
-## 9. Sign host keys (shared host CA)
+## 9. Sign Existing host keys
 
-To trust hosts without per-host approval in the UI, sign each host's SSH host
-key with a host CA and verify certificates against it (`host_key_policy: ca`).
-
-Generate the host CA once (private key stays on the signing/provisioning side;
-the public key is what Strangsible trusts):
-
-```sh
-ssh-keygen -N '' -C strangsible-host-ca -f /etc/strangsible/ssh/host_ca
-```
-
-Declare the host CA once in the root `ssh:` block of `project.yml` (section 5)
-as `host_cas`, so it is shared by every project. Per project, it is merged by
-default (`ssh.modes.host_cas: merge`); set `ssh.modes.host_cas: override` on a
-project to use only that project's own `ssh.host_cas` (no shared CAs). Reference
-the label from `.strangsible.yml`:
-
-```yaml
-# .strangsible.yml
-options:
-  ssh:
-    host_key_policy: ca
-    host_key: main_ca
-```
-
-Sign a target's host key and configure `sshd` to present the certificate (run
-from the Strangsible host, which holds the host CA private key). The `-n`
-principals must cover every name Strangsible dials:
+You can adapt and use the following snippet to sign pre-existing hosts:
 
 ```sh
 TARGET=ansible-master.int.kakwalab.ovh
@@ -381,9 +354,6 @@ ssh "$SSH_USER@$TARGET" "
 rm -f /tmp/${TARGET}.host.pub /tmp/${TARGET}.host-cert.pub
 ```
 
-Re-run signing after a host-key rotation or rebuild. See
-[SSH host keys](./106-howto-ssh-host-keys.md) for cloud-init first-boot signing.
-
 ## 10. Set file permissions
 
 Make the private keys and configuration readable by the `strangsible` service
@@ -392,6 +362,8 @@ group, while keeping them writable only by root.
 ```sh
 chown root:strangsible /etc/strangsible/ssh/*
 chmod 640 /etc/strangsible/ssh/*
+chown root:root /etc/strangsible/ssh/host_ca
+chmod 600 /etc/strangsible/ssh/host_ca
 
 chown root:strangsible /etc/strangsible/server.yml /etc/strangsible/project.yml
 chmod 640 /etc/strangsible/server.yml /etc/strangsible/project.yml
