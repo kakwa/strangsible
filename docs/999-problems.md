@@ -141,42 +141,6 @@ A secret name is missing or does not match the allowed character set (letters, d
 }
 ```
 
-### reserved-secret-name
-
-The secret name is reserved for the store's internals (the `__old_values__` companions of version-managed secrets) and cannot be used for a user secret.
-
-**Hint:** `__old_values__` names belong to the store's version history; choose a different name.
-
-**Example:**
-
-```json
-{
-  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#reserved-secret-name",
-  "title": "Reserved secret name",
-  "status": 400,
-  "detail": "secret \"mysecret.__old_values__\": secret name is reserved",
-  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/mysecret.__old_values__"
-}
-```
-
-### no-rotation-setting
-
-A generation-based rotation was requested for a secret that has no rotation setting, so no generator can produce a new value.
-
-**Hint:** give the secret a rotation setting first; generated rotation needs a generator configured (see [Secrets](./109-howto-secrets.md)).
-
-**Example:**
-
-```json
-{
-  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#no-rotation-setting",
-  "title": "Secret has no rotation setting",
-  "status": 400,
-  "detail": "secret \"db_password\": secret has no rotation setting",
-  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/db_password/rotate"
-}
-```
-
 ### invalid-ssh-key
 
 The supplied SSH private key material is not parseable.
@@ -365,9 +329,9 @@ The playbook named in the URL is not configured for its project.
 
 ### unknown-secret
 
-The secret named in the URL does not exist in its project. This also covers version-lookup and ticker failures that resolve to a missing secret (unknown version, unknown project name, owner mismatch, or a tick that references no secret).
+The secret named in the URL does not exist in its project.
 
-**Hint:** check the secret name; for version lookups, use a version UUID the server previously issued for that secret.
+**Hint:** check the secret name.
 
 **Example:**
 

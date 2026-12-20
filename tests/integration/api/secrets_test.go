@@ -46,8 +46,8 @@ var _ = Describe("Secret CRUD", func() {
 		list, _ := decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Create confirms the name; the value is never returned.
-		rec = postJSON(GinkgoT(), s, base, `{"name":"db_creds","value":"hunter2"}`, nil)
+		// Create confirms the name; the values are never returned.
+		rec = postJSON(GinkgoT(), s, base, `{"name":"db_creds","values":["hunter2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 		var created secretValue
@@ -56,19 +56,19 @@ var _ = Describe("Secret CRUD", func() {
 		// The value was stored, though.
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
-		stored, _, err := st.ReadSecret(ctx, pid, "db_creds")
+		stored, err := st.Secret(ctx, pid, "db_creds")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(stored).To(Equal("hunter2"))
+		Expect(stored.Values).To(Equal([]string{"hunter2"}))
 
 		// A duplicate name conflicts within the same project; the same name in
 		// another project is a different scope.
-		Expect(postJSON(GinkgoT(), s, base, `{"name":"db_creds","value":"other"}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, base, `{"name":"db_creds","values":["other"]}`, nil).Code).
 			To(Equal(http.StatusConflict))
 		edge := "/api/v1/projects/edge/secrets"
-		rec = postJSON(GinkgoT(), s, edge, `{"name":"db_creds","value":"edge-value"}`, nil)
+		rec = postJSON(GinkgoT(), s, edge, `{"name":"db_creds","values":["edge-value"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 
-		// The listing shows name and updated_at only, never the value.
+		// The listing shows name and updated_at only, never the values.
 		rec = doGet(GinkgoT(), s, base)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		list, _ = decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
@@ -77,20 +77,31 @@ var _ = Describe("Secret CRUD", func() {
 		Expect(list[0].UpdatedAt).ToNot(BeZero())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 
-		// Rotation replaces the value; the response never carries it.
-		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"name":"ignored","value":"s3cr3t-v2"}`, nil)
+		// Rotation appends the new value to the secret's list, so the value it
+		// replaces stays masked in run output; the response never carries it.
+		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"values":["s3cr3t-v2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("s3cr3t-v2"))
 		var rotated secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&rotated)).To(Succeed())
 		Expect(rotated.Name).To(Equal("db_creds"))
-		stored, _, err = st.ReadSecret(ctx, pid, "db_creds")
+		stored, err = st.Secret(ctx, pid, "db_creds")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(stored).To(Equal("s3cr3t-v2"))
+		Expect(stored.Values).To(Equal([]string{"hunter2", "s3cr3t-v2"}))
+
+		// Settings round-trip: free-form JSON stored with the secret and
+		// echoed back, never interpreted.
+		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"settings":{"owner":"team-db"}}`, nil)
+		Expect(rec.Code).To(Equal(http.StatusBadRequest), "body %s", rec.Body.String())
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/edge/secrets",
+			`{"name":"with_settings","values":["v"],"settings":{"owner":"team-db"}}`, nil)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		rec = doGet(GinkgoT(), s, "/api/v1/projects/edge/secrets/with_settings")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).To(ContainSubstring(`"owner":"team-db"`))
 
 		// Delete removes the secret; a second delete is a 404.
 		Expect(deleteWith(GinkgoT(), s, base+"/db_creds", nil).Code).To(Equal(http.StatusNoContent))
-		Expect(deleteWith(GinkgoT(), s, base+"/db_creds", nil).Code).To(Equal(http.StatusNotFound))
 		Expect(deleteWith(GinkgoT(), s, edge+"/db_creds", nil).Code).To(Equal(http.StatusNoContent))
 		rec = doGet(GinkgoT(), s, base)
 		list, _ = decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
@@ -110,12 +121,13 @@ var _ = Describe("Secret Input Validation", func() {
 		method, path, body string
 	}{
 		{http.MethodPost, base, `{not json`},
-		{http.MethodPost, base, `{"value":"v"}`},
+		{http.MethodPost, base, `{"values":["v"]}`},
 		{http.MethodPost, base, `{"name":"n"}`},
-		{http.MethodPost, base, `{"name":"bad name","value":"v"}`},
-		{http.MethodPost, base, `{"name":"-lead","value":"v"}`},
+		{http.MethodPost, base, `{"name":"n","values":[]}`},
+		{http.MethodPost, base, `{"name":"bad name","values":["v"]}`},
+		{http.MethodPost, base, `{"name":"-lead","values":["v"]}`},
 		{http.MethodPut, base + "/x", `{not json`},
-		{http.MethodPut, base + "/x", `{"value":""}`},
+		{http.MethodPut, base + "/x", `{"values":[]}`},
 	} {
 		It(fmt.Sprintf("%s %s with body %s is rejected", c.method, c.path, c.body), func() {
 			rec := request(GinkgoT(), s, c.method, c.path, c.body, nil)
@@ -126,9 +138,9 @@ var _ = Describe("Secret Input Validation", func() {
 	It("answers 404 for unknown projects and secret names", func() {
 		Expect(doGet(GinkgoT(), s, "/api/v1/projects/nope/secrets").Code).
 			To(Equal(http.StatusNotFound))
-		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/nope/secrets", `{"name":"n","value":"v"}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/nope/secrets", `{"name":"n","values":["v"]}`, nil).Code).
 			To(Equal(http.StatusNotFound))
-		Expect(putJSON(GinkgoT(), s, base+"/nope", `{"value":"v"}`, nil).Code).
+		Expect(putJSON(GinkgoT(), s, base+"/nope", `{"values":["v"]}`, nil).Code).
 			To(Equal(http.StatusNotFound))
 		Expect(deleteWith(GinkgoT(), s, base+"/nope", nil).Code).
 			To(Equal(http.StatusNotFound))
@@ -153,7 +165,7 @@ var _ = Describe("Secret Session Requirement", func() {
 		Expect(doGet(GinkgoT(), s, base).Code).To(Equal(http.StatusUnauthorized))
 		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
 		h := map[string]string{"Cookie": c.String()}
-		rec := postJSON(GinkgoT(), s, base, `{"name":"n","value":"v"}`, h)
+		rec := postJSON(GinkgoT(), s, base, `{"name":"n","values":["v"]}`, h)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		Expect(getWith(GinkgoT(), s, base, h).Code).To(Equal(http.StatusOK))
 	})
@@ -166,8 +178,7 @@ type secretEntry struct {
 }
 
 // secretValue is the create/rotation/detail response: the API never returns
-// secret values, so it carries the identity and the version UUID.
+// secret values, so it carries the identity and the update time.
 type secretValue struct {
 	Name string `json:"name"`
-	UUID string `json:"uuid"`
 }

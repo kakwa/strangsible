@@ -51,7 +51,7 @@ See [Set up Base Strangsible Server](./101-howto-server-setup.md) for a full wor
 ## Encryption
 
 Strangsible encrypts the sensitive material it stores in the database:
-secret values (including the rotation `__old_values__` companions) and SSH private keys with their passphrases.
+secret values and SSH private keys with their passphrases.
 
 This is always on, so `encryption.key` is required and the server refuses to start without it.
 
@@ -117,7 +117,7 @@ Available Strangsible roles, in increasing order of privilege:
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                                        |
 | `viewer`         | Read projects, runs and hosts.                                                                                                                                                           |
-| `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./206-reference-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
+| `machine`        | A machine-to-machine identity: viewer reads plus the project sync hook; it cannot trigger runs or manage resources.                                                                                                     |
 | `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                             |
 | `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |

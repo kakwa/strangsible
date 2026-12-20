@@ -50,7 +50,6 @@ const sidebars = {
         'internals/int-code-layout',
         'internals/int-database-schema',
         'internals/int-api-pagination',
-        'internals/int-secret-rotation',
       ],
     },
   ],

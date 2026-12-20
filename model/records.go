@@ -189,56 +189,23 @@ type Store interface {
 	// returns ErrNotFound when the project has no key of that name.
 	DeleteSSHKey(ctx context.Context, projectID uint64, name string) error
 	// ListSecrets returns the named secrets stored for one project, in name
-	// order.
+	// order, with each secret's value list decrypted.
 	ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error)
-	// Secret returns one secret by name from a project; it returns
-	// ErrNotFound when the project has no secret of that name.
+	// Secret returns one secret by name from a project, with its value list
+	// decrypted; it returns ErrNotFound when the project has no secret of
+	// that name.
 	Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error)
 	// AddSecret stores a new secret for a project; it fails with
 	// ErrSecretExists when the project already has a secret of that name.
 	AddSecret(ctx context.Context, secret SecretRecord) error
-	// UpdateSecret replaces the value of an existing secret. It returns
-	// ErrNotFound when the project has no secret of that name.
-	UpdateSecret(ctx context.Context, projectID uint64, name, value string) (SecretRecord, error)
+	// UpdateSecret rotates a secret: the new values are appended to its
+	// value list (bounded to the most recent entries) and, when non-nil, its
+	// settings are replaced. It returns ErrNotFound when the project has no
+	// secret of that name.
+	UpdateSecret(ctx context.Context, projectID uint64, name string, settings []byte, values []string) (SecretRecord, error)
 	// DeleteSecret removes one secret by name from a project; it returns
 	// ErrNotFound when the project has no secret of that name.
 	DeleteSecret(ctx context.Context, projectID uint64, name string) error
-	// ReadSecret returns the current value of a secret and the UUID of the
-	// current version ("" for a secret that has never been versioned), and
-	// records the read against the secret's metadata. It returns ErrNotFound
-	// when the project has no secret of that name.
-	ReadSecret(ctx context.Context, projectID uint64, name string) (string, string, error)
-	// SecretSetting returns the parsed rotation/generation setting of a
-	// secret and found=false when it has none (a manually managed secret that
-	// is never rotated).
-	SecretSetting(ctx context.Context, projectID uint64, name string) (*Setting, bool, error)
-	// SecretMetadata returns the parsed version metadata of a secret and
-	// found=false when it has none.
-	SecretMetadata(ctx context.Context, projectID uint64, name string) (*SecretMetadata, bool, error)
-	// SetSecretSetting stores or replaces the rotation/generation setting of
-	// a secret. It seeds the version metadata when the secret was stored
-	// before it was versioned. The secret must already exist.
-	SetSecretSetting(ctx context.Context, projectID uint64, name string, s Setting) error
-	// VersionOf resolves a version UUID to the secret it belongs to; it
-	// returns ErrNotFound when the UUID was never indexed.
-	VersionOf(ctx context.Context, versionUUID string) (projectID uint64, name string, err error)
-	// Tick records one usage report for a version by its UUID. The UUID is a
-	// handle, not a credential: the caller must be authenticated. It returns
-	// ErrNotFound for a version that was never indexed.
-	Tick(ctx context.Context, versionUUID, client string) (TickResult, error)
-	// RotateSecret performs one rotation of a versioned secret, generating a
-	// new value (or using opts.Value) and shifting the version history
-	// according to the secret's rotation setting. It returns
-	// ErrNoRotationSetting for a secret without a __setting__ companion.
-	RotateSecret(ctx context.Context, projectID uint64, name string, opts RotateOptions) (RotateResult, error)
-	// ListDueRotations returns every versioned secret whose next scheduled
-	// rotation has come due, across all projects.
-	ListDueRotations(ctx context.Context, now time.Time) ([]DueRotation, error)
-	// CheckSilence returns the versioned secrets that have had no read or
-	// tick for their own rotation.silence window, across all projects.
-	// Only secrets with a positive silence window are considered. Silence
-	// only alerts; it never rotates.
-	CheckSilence(ctx context.Context, now time.Time) ([]SilentSecret, error)
 	// ListHostKeys returns all host keys of one project, in host order.
 	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
 	// SaveHostKey inserts or replaces the host key record of one host in a

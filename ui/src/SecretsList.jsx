@@ -18,26 +18,25 @@ import {
 import { asArray, projectPath, readJSON, requestError } from './api'
 import { fmtTime } from './format'
 
-// SecretsList is project-scoped: it stores, rotates and deletes the secret
-// values that playbooks reference through the `secrets:` list in .strangsible.yml.
+// SecretsList is project-scoped: it stores and deletes the secret values
+// that playbooks reference through the `secrets:` list in .strangsible.yml.
 // The API never returns values: the view only confirms the identity of a
-// stored or rotated secret and manages the rows in the list.
+// stored secret and manages the rows in the list.
 export function SecretsList({ project }) {
   const [secrets, setSecrets] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(null) // 'create' | a rotated name
+  const [busy, setBusy] = useState(null) // 'create' | a deleted name
   const [error, setError] = useState(null)
-  const [created, setCreated] = useState(null) // { name, kind: 'stored' | 'rotated' }
-  const [rotateTarget, setRotateTarget] = useState(null) // { name, value }
+  const [created, setCreated] = useState(null) // { name }
   const [refresh, setRefresh] = useState(0)
 
   const base = project ? projectPath(project, 'secrets') : null
 
   useEffect(() => {
     setSecrets(null)
-    // `created` survives refreshes: create/rotate/delete bump `refresh`, and
+    // `created` survives refreshes: create/delete bump `refresh`, and
     // clearing it here would wipe the confirmation alert in the same tick it
     // was set. It is only reset when the project changes (or the secret is
     // deleted, see `remove`).
@@ -73,40 +72,12 @@ export function SecretsList({ project }) {
       const res = await fetch(base, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), value }),
+        body: JSON.stringify({ name: name.trim(), values: [value] }),
       })
       if (!res.ok) throw await requestError(res)
-      setCreated({ name: name.trim(), kind: 'stored' })
+      setCreated({ name: name.trim() })
       setName('')
       setValue('')
-      setRefresh((n) => n + 1)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const rotate = async (event) => {
-    event.preventDefault()
-    if (!base || !rotateTarget || busy) return
-    setBusy(rotateTarget.name)
-    setError(null)
-    try {
-      const res = await fetch(
-        `${base}/${encodeURIComponent(rotateTarget.name)}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: rotateTarget.name,
-            value: rotateTarget.value,
-          }),
-        },
-      )
-      if (!res.ok) throw await requestError(res)
-      setCreated({ name: rotateTarget.name, kind: 'rotated' })
-      setRotateTarget(null)
       setRefresh((n) => n + 1)
     } catch (err) {
       setError(err.message)
@@ -168,7 +139,7 @@ export function SecretsList({ project }) {
               <PasswordInput
                 aria-label="Secret value"
                 label="Value"
-                placeholder="a string, or a JSON object or list"
+                placeholder="the secret value"
                 value={value}
                 onChange={(event) => setValue(event.currentTarget.value)}
                 autoComplete="new-password"
@@ -190,7 +161,7 @@ export function SecretsList({ project }) {
       {created && (
         <Alert
           color="teal"
-          title={`Secret ${created.name} ${created.kind}`}
+          title={`Secret ${created.name} stored`}
           icon={<IconLock size={16} />}
         >
           <Text size="sm">
@@ -243,24 +214,8 @@ export function SecretsList({ project }) {
                       <Button
                         size="xs"
                         variant="light"
-                        color="indigo"
-                        loading={
-                          !!rotateTarget &&
-                          rotateTarget.name === secret.name &&
-                          busy === secret.name
-                        }
-                        disabled={busy !== null}
-                        onClick={() =>
-                          setRotateTarget({ name: secret.name, value: '' })
-                        }
-                      >
-                        Rotate
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="light"
                         color="red"
-                        loading={!rotateTarget && busy === secret.name}
+                        loading={busy === secret.name}
                         disabled={busy !== null}
                         onClick={() => remove(secret.name)}
                       >
@@ -280,48 +235,6 @@ export function SecretsList({ project }) {
           </Table.Tbody>
         </Table>
       </Card>
-
-      {rotateTarget && (
-        <Card withBorder>
-          <Title order={5} mb="sm">
-            Rotate {rotateTarget.name}
-          </Title>
-          <form onSubmit={rotate}>
-            <Group align="flex-end" gap="md" wrap="wrap">
-              <PasswordInput
-                aria-label="New secret value"
-                label="New value"
-                placeholder="the replacement value"
-                value={rotateTarget.value}
-                onChange={(event) =>
-                  setRotateTarget({
-                    ...rotateTarget,
-                    value: event.currentTarget.value,
-                  })
-                }
-                autoComplete="new-password"
-                name="secret-rotate-value"
-                style={{ minWidth: 320, flex: 1 }}
-              />
-              <Button
-                type="submit"
-                loading={busy === rotateTarget.name}
-                disabled={!rotateTarget.value}
-              >
-                Rotate
-              </Button>
-              <Button
-                variant="subtle"
-                color="gray"
-                disabled={busy === rotateTarget.name}
-                onClick={() => setRotateTarget(null)}
-              >
-                Cancel
-              </Button>
-            </Group>
-          </form>
-        </Card>
-      )}
     </Stack>
   )
 }

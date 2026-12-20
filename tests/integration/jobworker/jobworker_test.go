@@ -182,7 +182,7 @@ var _ = Describe("Jobworker", func() {
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "db", Value: "s3cr3t-value-xyz",
+			ProjectID: pid, Name: "db", Values: []string{"s3cr3t-value-xyz"},
 		})).To(Succeed())
 
 		// The playbook writes the secret to a file: the file proves the raw
@@ -210,7 +210,7 @@ var _ = Describe("Jobworker", func() {
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "cfg", Value: `{"port": 5432, "name": "main"}`,
+			ProjectID: pid, Name: "cfg", Values: []string{`{"port": 5432, "name": "main"}`},
 		})).To(Succeed())
 
 		pb := echoPlaybook("echo_json.yml", "port={{ strangsible_secrets.cfg.port }}", "echo_json_out.txt")
@@ -230,11 +230,11 @@ var _ = Describe("Jobworker", func() {
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "rot", Value: "old-value-abc",
+			ProjectID: pid, Name: "rot", Values: []string{"old-value-abc"},
 		})).To(Succeed())
-		// Rotate: the old value moves to the __old_values__ companion and
-		// must keep being masked out of run output.
-		_, err = st.UpdateSecret(ctx, pid, "rot", "new-value-def")
+		// Rotate: the old value stays in the secret's list ahead of the new
+		// one and must keep being masked out of run output.
+		_, err = st.UpdateSecret(ctx, pid, "rot", nil, []string{"new-value-def"})
 		Expect(err).ToNot(HaveOccurred())
 
 		// The playbook echoes the old value literally, as stale output

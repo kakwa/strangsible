@@ -59,8 +59,8 @@ func meRole(t GinkgoTInterface, s *api.Server, c *http.Cookie) string {
 
 // Role Settings Route Gating walks the route table with one identity per
 // role and checks that each role reaches exactly its own tier: viewer reads
-// everything but writes nothing, machine reaches the ticker and the sync
-// hook but nothing user-gated, user triggers runs and edits hosts,
+// everything but writes nothing, machine reaches the sync hook but
+// nothing user-gated, user triggers runs and edits hosts,
 // secret-manager manages secrets and SSH keys, and admin additionally
 // manages tokens.
 var _ = Describe("Role Settings Route Gating", func() {
@@ -100,9 +100,8 @@ var _ = Describe("Role Settings Route Gating", func() {
 		{"POST", "/api/v1/projects/home/playbooks/site/runs", `{}`},
 		{"PATCH", "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`},
 		{"POST", "/api/v1/projects/home/hook", `{}`},
-		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","value":"x"}`},
-		{"PUT", "/api/v1/projects/home/secrets/db_password", `{"value":"x"}`},
-		{"POST", "/api/v1/projects/home/secrets/db_password/rotate", `{}`},
+		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","values":["x"]}`},
+		{"PUT", "/api/v1/projects/home/secrets/db_password", `{"values":["x"]}`},
 		{"POST", "/api/v1/tokens", `{"name":"ci"}`},
 		{"DELETE", "/api/v1/tokens/ci", ""},
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
@@ -123,17 +122,13 @@ var _ = Describe("Role Settings Route Gating", func() {
 		Expect(rec.Body.String()).To(ContainSubstring("user, secret-manager, admin or machine"))
 	})
 
-	It("lets machine read, and reach the ticker and sync hook", func() {
+	It("lets machine read, and reach the sync hook", func() {
 		bot := map[string]string{"Cookie": cookies["bot"].String()}
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects", bot).Code).To(Equal(http.StatusOK))
 		// The hook passes the role gate: with no syncer wired the handler then
 		// answers 404, not 403.
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/hook", `{}`, bot)
 		Expect(rec.Code).To(Equal(http.StatusNotFound), "past the role gate: %s", rec.Body.String())
-		// The ticker passes the gates: an unknown UUID is a 404 from the
-		// handler, not a 403 from a gate.
-		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/00000000-0000-0000-0000-000000000000", `{"client":"bot"}`, bot)
-		Expect(rec.Code).To(Equal(http.StatusNotFound), "past the gates: %s", rec.Body.String())
 	})
 
 	for _, tc := range []struct {
@@ -141,7 +136,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 	}{
 		{"POST", "/api/v1/projects/home/playbooks/site/runs", `{}`},
 		{"PATCH", "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`},
-		{"POST", "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`},
+		{"POST", "/api/v1/projects/home/secrets", `{"name":"x","values":["y"]}`},
 	} {
 		It("refuses bot's "+tc.method+" "+tc.path+" with 403", func() {
 			bot := map[string]string{"Cookie": cookies["bot"].String()}
@@ -164,7 +159,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 	for _, tc := range []struct {
 		method, path, body string
 	}{
-		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","value":"x"}`},
+		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","values":["x"]}`},
 		{"POST", "/api/v1/tokens", `{"name":"ci"}`},
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
 	} {
@@ -178,7 +173,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 	It("lets secret-manager manage secrets and SSH keys, but not tokens", func() {
 		dave := map[string]string{"Cookie": cookies["dave"].String()}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, dave)
+			`{"name":"db_password","values":["hunter2"]}`, dave)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		// Unparseable key material is rejected by the handler (400) — the
 		// request already passed the role gate.
@@ -192,7 +187,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 	It("lets admin write secrets and tokens", func() {
 		alice := map[string]string{"Cookie": cookies["alice"].String()}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"other_secret","value":"hunter2"}`, alice)
+			`{"name":"other_secret","values":["hunter2"]}`, alice)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		rec = postJSON(GinkgoT(), s, "/api/v1/tokens", `{"name":"ci"}`, alice)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
@@ -215,7 +210,7 @@ var _ = Describe("Roles Not Configured", func() {
 		c := loginCookie(GinkgoT(), s, "carol", "s3cret")
 		Expect(meRole(GinkgoT(), s, c)).To(Equal("admin"))
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": c.String()})
+			`{"name":"db_password","values":["hunter2"]}`, map[string]string{"Cookie": c.String()})
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 	})
 })
@@ -234,7 +229,7 @@ var _ = Describe("Open Mode", func() {
 			&api.Authenticator{Roles: rs}, zap.NewNop())
 
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, nil)
+			`{"name":"db_password","values":["hunter2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 	})
 })
@@ -263,7 +258,7 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		authz := map[string]string{"Authorization": "Bearer " + raw}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/playbooks/site/runs", `{}`, authz)
 		Expect(rec.Code).ToNot(Equal(http.StatusForbidden))
-		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`, authz)
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets", `{"name":"x","values":["y"]}`, authz)
 		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
 	})
 })
@@ -311,13 +306,13 @@ var _ = Describe("Per-Project Roles", func() {
 
 		// home maps ops to secret-manager: the secret gate admits.
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, authz)
+			`{"name":"db_password","values":["hunter2"]}`, authz)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 
 		// edge has no mappings: the global user role stands and the secret
 		// gate refuses.
 		rec = postJSON(GinkgoT(), s, "/api/v1/projects/edge/secrets",
-			`{"name":"db_password","value":"hunter2"}`, authz)
+			`{"name":"db_password","values":["hunter2"]}`, authz)
 		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
 
 		// Token routes are global credentials, not project-scoped: the
@@ -336,7 +331,7 @@ var _ = Describe("Per-Project Roles", func() {
 		s := newRolesTestServer(GinkgoT(), rs)
 		c := loginCookie(GinkgoT(), s, "bob", "s3cret")
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": c.String()})
+			`{"name":"db_password","values":["hunter2"]}`, map[string]string{"Cookie": c.String()})
 		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
 	})
 
@@ -349,7 +344,7 @@ var _ = Describe("Per-Project Roles", func() {
 		Expect(err).ToNot(HaveOccurred())
 		s, cookie := newGroupedSessionServer(GinkgoT(), rs, "root", auth.RoleAdmin, []string{"ops"})
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": cookie.String()})
+			`{"name":"db_password","values":["hunter2"]}`, map[string]string{"Cookie": cookie.String()})
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 	})
 })

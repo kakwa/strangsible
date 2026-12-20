@@ -41,7 +41,7 @@ export default function Home() {
           </div>
           <div className="col col--4">
             <h3>Facts and Secrets Management</h3>
-            <p>Offers helpers for Secrets rotation and Facts management, enabling further infrastructure instrumentation.</p>
+            <p>Offers helpers for Secrets storage and Facts management, enabling further infrastructure instrumentation.</p>
           </div>
           <div className="col col--4">
             <h3>Sandboxing</h3>

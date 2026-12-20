@@ -17,22 +17,23 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// fakeProvider serves a fixed set of secrets; it stands in for the store so
-// the resolution and redaction logic can be tested without a database. A name
-// in errs always fails with that error; a name in neither map is not found.
+// fakeProvider serves a fixed set of secret value lists; it stands in for the
+// store so the resolution and redaction logic can be tested without a
+// database. A name in errs always fails with that error; a name in neither
+// map is not found. Each list is oldest first, the current value last.
 type fakeProvider struct {
-	secrets map[string]string
+	secrets map[string][]string
 	errs    map[string]error
 }
 
-func (f *fakeProvider) Secret(_ context.Context, _, name string) (string, error) {
+func (f *fakeProvider) Secret(_ context.Context, _, name string) ([]string, error) {
 	if err := f.errs[name]; err != nil {
-		return "", err
+		return nil, err
 	}
 	if v, ok := f.secrets[name]; ok {
 		return v, nil
 	}
-	return "", store.ErrNotFound
+	return nil, store.ErrNotFound
 }
 
 var _ = Describe("parseSecretValue", func() {
@@ -153,11 +154,11 @@ var _ = Describe("redactResult", func() {
 
 var _ = Describe("injectSecrets", func() {
 	It("writes the resolved secrets to a private file and builds the redactor", func() {
-		provider := &fakeProvider{secrets: map[string]string{
-			"plain": "hunter2",
-			"json":  `{"user":"bob","pass":"s3cr3t"}`,
-			// Rotated before: its old values must be masked as well.
-			store.OldValuesName("plain"): `["old1","old2"]`,
+		provider := &fakeProvider{secrets: map[string][]string{
+			// Rotated before: the old values sit in the list ahead of the
+			// current one and must be masked as well.
+			"plain": {"old1", "old2", "hunter2"},
+			"json":  {`{"user":"bob","pass":"s3cr3t"}`},
 		}}
 		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
 
@@ -179,15 +180,16 @@ var _ = Describe("injectSecrets", func() {
 		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
 		secretDict, ok := decoded["strangsible_secrets"].(map[string]any)
 		Expect(ok).To(BeTrue(), fmt.Sprintf("secrets file missing strangsible_secrets dict: %s", data))
+		// Only the current value — the last of the list — is injected.
 		Expect(secretDict["plain"]).To(Equal("hunter2"))
 		_, ok = secretDict["json"].(map[string]any)
 		Expect(ok).To(BeTrue(), fmt.Sprintf("strangsible_secrets.json is not a structured dict: %v", secretDict["json"]))
 
-		// The anonymizer covers each raw value, every string leaf of structured
-		// values, and the old values of rotated secrets.
+		// The anonymizer covers the current value of every secret, the values
+		// rotations left behind, and every string leaf of structured values.
 		want := []string{
 			"hunter2", `{"user":"bob","pass":"s3cr3t"}`, "bob", "s3cr3t",
-			`["old1","old2"]`, "old1", "old2",
+			"old1", "old2",
 		}
 		got := anon.Values()
 		for _, w := range want {
@@ -210,11 +212,10 @@ var _ = Describe("injectSecrets", func() {
 
 	It("masks the old values of rotated secrets", func() {
 		// Spec example: db_password was rotated from oldpwd to new_password. The
-		// old value is no longer the current secret, but the run output (a diff of
-		// the changed file) must mask both sides.
-		provider := &fakeProvider{secrets: map[string]string{
-			"db_password":                      "new_password",
-			store.OldValuesName("db_password"): `["oldpwd"]`,
+		// old value sits in the list ahead of the current one, but the run
+		// output (a diff of the changed file) must mask both sides.
+		provider := &fakeProvider{secrets: map[string][]string{
+			"db_password": {"oldpwd", "new_password"},
 		}}
 		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
 
@@ -234,7 +235,7 @@ var _ = Describe("injectSecrets", func() {
 	})
 
 	It("fails when a declared secret is missing", func() {
-		provider := &fakeProvider{secrets: map[string]string{"present": "x"}}
+		provider := &fakeProvider{secrets: map[string][]string{"present": {"x"}}}
 		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
 		_, _, cleanup, err := s.injectSecrets(RunArgs{Project: "home", Secrets: []string{"present", "absent"}})
 		defer cleanup()
@@ -250,15 +251,15 @@ var _ = Describe("injectSecrets", func() {
 })
 
 var _ = Describe("resolveSecrets", func() {
-	It("resolves values, reports missing names, and counts duplicates once", func() {
-		provider := &fakeProvider{secrets: map[string]string{"a": "1", "b": "2"}}
+	It("resolves value lists, reports missing names, and counts duplicates once", func() {
+		provider := &fakeProvider{secrets: map[string][]string{"a": {"1"}, "b": {"2"}}}
 
 		values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"a", "b", "c", "a"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(missing).To(ConsistOf("c"))
 		Expect(values).To(HaveLen(2))
-		Expect(values).To(HaveKeyWithValue("a", "1"))
-		Expect(values).To(HaveKeyWithValue("b", "2"))
+		Expect(values).To(HaveKeyWithValue("a", []string{"1"}))
+		Expect(values).To(HaveKeyWithValue("b", []string{"2"}))
 
 		// No declared secrets: nothing resolved, nothing missing.
 		values, missing, err = resolveSecrets(context.Background(), provider, "proj", nil)
@@ -277,26 +278,5 @@ var _ = Describe("resolveSecrets", func() {
 		Expect(errors.Is(err, boom)).To(BeTrue())
 		Expect(values).To(BeNil())
 		Expect(missing).To(BeEmpty())
-	})
-})
-
-var _ = Describe("oldValues", func() {
-	It("returns only the stored old-value companions", func() {
-		provider := &fakeProvider{
-			secrets: map[string]string{
-				"plain": "hunter2",
-				// Rotated before: its old values must be returned.
-				store.OldValuesName("plain"): `["old1"]`,
-			},
-			errs: map[string]error{
-				// A secret with no companion never has an old-values entry,
-				// and the lookup must not fail the run for it.
-				store.OldValuesName("plain2"): store.ErrNotFound,
-			},
-		}
-		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
-
-		old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "plain2": "v"})
-		Expect(old).To(ConsistOf(`["old1"]`))
 	})
 })

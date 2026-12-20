@@ -15,7 +15,7 @@ flowchart TB
         http["config, HTTP (/api/v1, UI, Swagger)"]
         pm["project_manager: git checkout/sync/reload"]
         jm["jobmanager: worker supervision"]
-        hk["housekeeping: retention, host cleanup, rotation"]
+        hk["housekeeping: retention, host cleanup"]
         sch["scheduler + River client"]
     end
 
@@ -49,7 +49,11 @@ Housekeeping prunes finished runs and stale hosts with per-project overrides. Gi
 
 Only secret names cross the master→worker RPC path. The workflow resolves them from the project's store, writes a per-run `0600` file, passes it to Ansible and then deletes it. A missing name fails the run before any task starts. Ansible receives one `strangsible_secrets` dictionary; JSON objects/arrays are passed structured.
 
-Because `--diff` is always on, the worker anonymizes each secret value, each string leaf of structured values and previous values from `__old_values__` before replying. Masking covers task diffs/errors, facts and the 4 KiB failure tail; the full transcript is never retained. Secret values are always encrypted at rest.
+Because `--diff` is always on, the worker anonymizes every value of every
+resolved secret — the current one and the ones a rotation replaced — and each
+string leaf of structured values before replying. Masking covers task
+diffs/errors, facts and the 4 KiB failure tail; the full transcript is never
+retained. Secret values are always encrypted at rest.
 
 ## Shutdown
 

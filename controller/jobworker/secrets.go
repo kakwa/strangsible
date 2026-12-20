@@ -20,14 +20,15 @@ import (
 // one as {{ strangsible_secrets.<name> }}.
 const secretVariable = "strangsible_secrets" //nolint:gosec // G101: this is the name of the playbook variable, not a credential
 
-// SecretProvider resolves one secret of a project to its value. Only the
-// secret names cross the master/worker wire; the worker looks the values up at
-// run time, so secret material never travels between processes. The project
-// comes from the dispatch, so one provider serves every project a worker runs
-// (a pinned worker always resolves its own project). A result wrapping
+// SecretProvider resolves one secret of a project to its value list: every
+// value the secret keeps, oldest first, the current one last. Only the secret
+// names cross the master/worker wire; the worker looks the values up at run
+// time, so secret material never travels between processes. The project comes
+// from the dispatch, so one provider serves every project a worker runs (a
+// pinned worker always resolves its own project). A result wrapping
 // store.ErrNotFound means the secret is not stored for the project.
 type SecretProvider interface {
-	Secret(ctx context.Context, project, name string) (string, error)
+	Secret(ctx context.Context, project, name string) ([]string, error)
 }
 
 // NewStoredSecretProvider returns a SecretProvider that reads the project's
@@ -43,25 +44,25 @@ type storedSecretProvider struct {
 	store store.Store
 }
 
-func (p *storedSecretProvider) Secret(ctx context.Context, project, name string) (string, error) {
+func (p *storedSecretProvider) Secret(ctx context.Context, project, name string) ([]string, error) {
 	id, err := p.store.ProjectID(ctx, project)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	secret, err := p.store.Secret(ctx, id, name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return secret.Value, nil
+	return secret.Values, nil
 }
 
 // injectSecrets resolves the run's declared secrets, writes them to a private
 // file and returns the extra-vars argument that points Ansible at it, an
 // anonymizer for the run's output and a cleanup that removes the file. The
-// anonymizer masks every current value and every value in the secrets' old
-// value histories, so a rotated secret keeps being masked after rotation. A
-// declared secret that is not stored for the project is an error: the run must
-// not proceed with a hole in the variables the playbook expects.
+// anonymizer masks every value of every resolved secret — current and past —
+// so a rotated secret keeps being masked after rotation. A declared secret
+// that is not stored for the project is an error: the run must not proceed
+// with a hole in the variables the playbook expects.
 func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymizer, cleanup func(), err error) {
 	cleanup = func() {}
 	if len(req.Secrets) == 0 {
@@ -85,12 +86,14 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymi
 
 	// Build the strangsible_secrets dict and write it to a private file (0600).
 	// The file holds plaintext secret material for the duration of the run
-	// only; cleanup removes it when the run ends.
+	// only; cleanup removes it when the run ends. Only the current value —
+	// the last of each secret's list — is injected; the past ones are masked
+	// in the output but never handed to the playbook.
 	secrets := make(map[string]any, len(values))
-	raws := make([]string, 0, len(values))
-	for name, raw := range values {
-		secrets[name] = parseSecretValue(raw)
-		raws = append(raws, raw)
+	var raws []string
+	for name, list := range values {
+		secrets[name] = parseSecretValue(list[len(list)-1])
+		raws = append(raws, list...)
 	}
 	payload, err := json.Marshal(map[string]any{secretVariable: secrets})
 	if err != nil {
@@ -111,39 +114,16 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymi
 	}
 	cleanup = func() { _ = os.Remove(f.Name()) }
 
-	raws = append(raws, s.oldValues(ctx, req.Project, values)...)
 	injected := append(append([]string{}, req.Args...), "--extra-vars", "@"+f.Name())
 	return injected, redact.New(scrubValues(raws)...), cleanup, nil
 }
 
-// oldValues returns the stored old-value histories of the resolved secrets. A
-// companion is optional (a secret that was never rotated has none), so a
-// missing companion is not an error.
-// Each companion holds a JSON array of previous values; scrubValues expands it
-// into the individual values to mask, so a rotated value keeps being masked
-// although it is no longer current.
-func (s *Server) oldValues(ctx context.Context, project string, values map[string]string) []string {
-	var old []string
-	for name := range values {
-		value, err := s.secrets.Secret(ctx, project, store.OldValuesName(name))
-		if err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				s.logger.Warnw("event", "secret.old_values_failed", "secret", name, "error", err)
-				continue
-			}
-			continue
-		}
-		old = append(old, value)
-	}
-	return old
-}
-
 // resolveSecrets looks up every declared secret by name. It returns the
-// resolved values keyed by name and the names that are not stored; a missing
-// name is a run failure, not a silent omission. Any other resolution error
-// fails the run immediately.
-func resolveSecrets(ctx context.Context, p SecretProvider, project string, names []string) (map[string]string, []string, error) {
-	values := make(map[string]string, len(names))
+// resolved value lists keyed by name and the names that are not stored; a
+// missing name is a run failure, not a silent omission. Any other resolution
+// error fails the run immediately.
+func resolveSecrets(ctx context.Context, p SecretProvider, project string, names []string) (map[string][]string, []string, error) {
+	values := make(map[string][]string, len(names))
 	var missing []string
 	seen := map[string]struct{}{}
 	for _, name := range names {
@@ -151,7 +131,7 @@ func resolveSecrets(ctx context.Context, p SecretProvider, project string, names
 			continue
 		}
 		seen[name] = struct{}{}
-		value, err := p.Secret(ctx, project, name)
+		list, err := p.Secret(ctx, project, name)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				missing = append(missing, name)
@@ -159,7 +139,7 @@ func resolveSecrets(ctx context.Context, p SecretProvider, project string, names
 			}
 			return nil, nil, fmt.Errorf("resolve secret %q for project %q: %w", name, project, err)
 		}
-		values[name] = value
+		values[name] = list
 	}
 	return values, missing, nil
 }

@@ -136,7 +136,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
-		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &SecretVersionIndex{}, &VersionRecord{},
+		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &VersionRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}

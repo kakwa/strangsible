@@ -53,6 +53,18 @@ func encryptedServer(t GinkgoTInterface, st *store.DB) *api.Server {
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
+// readStoredSecret reads a secret of the home project straight from the
+// store and returns its current value (the last of its value list).
+func readStoredSecret(t GinkgoTInterface, st *store.DB, name string) string {
+	t.Helper()
+	ctx := context.Background()
+	pid, err := st.ProjectID(ctx, "home")
+	Expect(err).ToNot(HaveOccurred())
+	secret, err := st.Secret(ctx, pid, name)
+	Expect(err).ToNot(HaveOccurred())
+	return secret.Values[len(secret.Values)-1]
+}
+
 var _ = Describe("Secrets Encrypted At Rest", func() {
 	// The API never returns the value, but the store decrypts it on read,
 	// and the database row carries only the prefixed ciphertext.
@@ -62,7 +74,7 @@ var _ = Describe("Secrets Encrypted At Rest", func() {
 
 		const value = "hunter2-plaintext"
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
-			`{"name":"db_password","value":"`+value+`"}`, nil)
+			`{"name":"db_password","values":["`+value+`"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		Expect(rec.Body.String()).ToNot(ContainSubstring(value))
 
@@ -75,7 +87,7 @@ var _ = Describe("Secrets Encrypted At Rest", func() {
 		Expect(got.Name).To(Equal("db_password"))
 
 		// The store decrypts on read.
-		Expect(readStored(GinkgoT(), st, "db_password")).To(Equal(value))
+		Expect(readStoredSecret(GinkgoT(), st, "db_password")).To(Equal(value))
 
 		// The raw row is encrypted: prefixed and free of the plaintext.
 		var raw string

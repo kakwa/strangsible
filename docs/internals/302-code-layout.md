@@ -18,7 +18,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 ├── config/             YAML loading, validation and sample files
 ├── controller/         application logic, one package per subsystem
 │   ├── ansible_playbook_wrapper/     embedded CPython runner, output/result recording
-│   ├── housekeeping/                 retention, host cleanup, rotation
+│   ├── housekeeping/                 retention, host cleanup
 │   ├── jobmanager/                   worker pool supervision
 │   ├── jobprotocol/                  master/worker RPC types
 │   ├── jobqueue/                     cron and River queue reconciliation

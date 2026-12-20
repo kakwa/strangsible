@@ -1,6 +1,6 @@
-// Secrets are project-scoped and value-blind: the API stores and rotates
-// values but never returns them, so the UI only manages identities. The list,
-// create, rotate and delete flows all hang off /api/v1/projects/{p}/secrets.
+// Secrets are project-scoped and value-blind: the API stores values but
+// never returns them, so the UI only manages identities. The list, create
+// and delete flows all hang off /api/v1/projects/{p}/secrets.
 describe('Secrets', () => {
   beforeEach(() => {
     cy.login()
@@ -32,7 +32,7 @@ describe('Secrets', () => {
     cy.contains('button', 'Store').click()
     cy.wait('@createSecret')
       .its('request.body')
-      .should('deep.equal', { name: 'webhook', value: 's3cr3t' })
+      .should('deep.equal', { name: 'webhook', values: ['s3cr3t'] })
 
     cy.contains('Secret webhook stored')
     cy.contains('The API never returns secret values')
@@ -47,29 +47,6 @@ describe('Secrets', () => {
     cy.contains('button', 'Store').click()
     cy.contains('Request failed')
     cy.contains('secret name already exists')
-  })
-
-  it('rotates an existing secret', () => {
-    cy.intercept('PUT', '/api/v1/projects/alpha/secrets/db_creds').as(
-      'rotateSecret',
-    )
-    cy.contains('td', 'db_creds')
-      .closest('tr')
-      .contains('button', 'Rotate')
-      .click()
-    cy.contains('Rotate db_creds').should('be.visible')
-    cy.get('input[aria-label="New secret value"]').type('new-value')
-    // Scope to the rotate form's submit: the row button also reads "Rotate".
-    cy.get('input[aria-label="New secret value"]')
-      .closest('form')
-      .find('button[type="submit"]')
-      .click()
-    cy.wait('@rotateSecret')
-      .its('request.body')
-      .should('deep.equal', { name: 'db_creds', value: 'new-value' })
-
-    cy.contains('Secret db_creds rotated')
-    cy.contains('Rotate db_creds').should('not.exist')
   })
 
   it('deletes a secret', () => {

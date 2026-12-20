@@ -92,12 +92,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	project.POST("/secrets", s.CreateSecret, s.requireAuth, projSecretManager)
 	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, projRO)
 	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, projSecretManager)
-	project.POST("/secrets/:name/rotate", s.RotateSecret, s.requireAuth, projSecretManager)
 	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, projSecretManager)
-	// Any role may tick a version UUID it holds for this project, machine
-	// accounts included.
-	project.POST("/secret-tickers/:uuid", s.TickSecret, s.requireAuth, projRO)
-
 	// --- host key resources -------------------------------------------------
 	// Host keys are stored per project: the pending/rejected list and the
 	// approve/reject patch live on the project, not on a playbook.

@@ -16,8 +16,8 @@ const (
 	RoleNone Role = "none"
 	// RoleViewer can read projects, runs and hosts.
 	RoleViewer Role = "viewer"
-	// RoleMachine is a machine-to-machine identity: it can read the secret
-	// version ticker and the project sync hook, but cannot trigger runs.
+	// RoleMachine is a machine-to-machine identity: it can read the project
+	// sync hook, but cannot trigger runs.
 	RoleMachine Role = "machine"
 	// RoleUser can trigger runs, accept host keys and manage run
 	// artifacts on top of viewer access.

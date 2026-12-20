@@ -7,8 +7,8 @@ title: 'Manage secrets'
 
 Strangsible keeps encrypted values in the database and injects them into playbook
 runs as variables, so playbooks never carry credentials in their files. This
-guide covers storing secret values and how playbooks consume, rotate and mask
-them. For the endpoint list and setting fields, see
+guide covers storing secret values, how playbooks consume them, and how run
+output masks them. For the endpoint list and field details, see
 [Secrets reference](./206-reference-secrets.md).
 
 ## 1. Store a secret
@@ -21,23 +21,24 @@ secret in the UI under **Secrets**, or through the API:
 POST /api/v1/projects/{project}/secrets
 ```
 
-The create request carries a `name` and a `value`:
+The create request carries a `name` and a list of `values`, plus optional
+free-form `settings`:
 
 ```sh
 curl -X POST localhost:8080/api/v1/projects/site/secrets \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"name": "db_creds", "value": "{\"user\":\"app\",\"password\":\"s3cret\"}"}'
+  -d '{"name": "db_creds", "values": ["s3cret"], "settings": {"owner": "team-db"}}'
 ```
 
-Names must match `[A-Za-z0-9._-]`. Names beginning with `__setting__`,
-`__metadata__` or `__old_values__` are reserved. A value that parses as a JSON
-object or array is passed to the playbook structured; otherwise it is a raw
-string.
+Names must match `[A-Za-z0-9._-]`. A secret keeps a list of at most 10 values;
+the last one is the current value that runs receive. `settings` is stored as
+jsonb and never interpreted by the server — it is free-form configuration the
+operator attaches to the secret.
 
 Keys added per project are listed with
 `GET /api/v1/projects/{project}/secrets`; values are never returned after
-creation. The API never returns a secret value: list, get, create, update and
-rotate responses carry only the identity (name, version UUID, update time).
+creation. The API never returns a secret value: list, get, create and update
+responses carry only the identity (name, settings, update time).
 
 ## 2. Consume the secret in a playbook
 
@@ -70,77 +71,30 @@ POST   /api/v1/projects/{project}/secrets
 GET    /api/v1/projects/{project}/secrets/{name}
 PUT    /api/v1/projects/{project}/secrets/{name}
 DELETE /api/v1/projects/{project}/secrets/{name}
-POST   /api/v1/projects/{project}/secrets/{name}/rotate
 ```
 
-- **List** returns name and update time.
-- **Get one** returns the identity and, for versioned secrets, the version
-  UUID. Reads are logged.
-- **Update** replaces the value.
-- **Delete** removes the secret and its history.
-- **Rotate** creates a new version from the generator or an explicit `value`.
+- **List** returns name, settings and update time.
+- **Get one** returns the same identity. Reads are logged.
+- **Update** appends the request's values to the secret's list (a value equal
+  to the current last one is skipped) and replaces the settings only when the
+  request carries them. This is how a secret is rotated: store the new value
+  with `PUT`, and runs pick it up from then on.
+- **Delete** removes the secret and its value history.
 
 ## 4. Storage and masking
 
-Internal values are stored in the database, encrypted at rest (AES-GCM, always
-on).
+Values are stored in the database, encrypted at rest (AES-GCM, always on). A
+secret keeps up to 10 values inline; when the list grows past that, the oldest
+is evicted.
 
 Secret values are replaced with `******` in task diffs, errors, facts and the
-4 KiB failure tail before logging or storage. Structured values are masked
-leaf by leaf. Previous values in `__old_values__` are masked too. A manual
-secret keeps the last 10 previous values; a versioned secret keeps what its
-rotation setting allows.
+4 KiB failure tail before logging or storage. Every value of every resolved
+secret is masked — the current one and the ones a rotation replaced — so a
+rotated secret keeps being masked after rotation.
 
 Only names cross the master/worker RPC boundary. The worker writes values to a
 per-run `0600` extra-vars file and deletes it afterwards.
 
-## 5. Generate and rotate secrets
-
-Give a secret a `setting` to generate and rotate it:
-
-```json
-{
-  "type": "secret",
-  "generator": { "kind": "random", "length": 32, "charset": "alnum" },
-  "rotation": {
-    "period": "30d",
-    "coexisting": 2,
-    "defer_if_active": true,
-    "max_defer": "7d",
-    "silence": "30d"
-  }
-}
-```
-
-Without a setting, the secret is manual and never rotates automatically.
-Versioned secrets are rotated by a housekeeping pass that runs every hour; the
-rotate endpoint works for both. For a `login+password` secret, use
-`generator.login` and `generator.password`; the value becomes a
-`{"login": "...", "password": "..."}` object.
-
-`rotation.silence` is the quiet window after which a versioned secret with no
-read or tick raises `secret.silent`; without it, the secret is never reported
-silent.
-
-Versioned secrets return a UUID. Clients can report usage without reading the
-value:
-
-```http
-POST /api/v1/projects/{project}/secret-tickers/{uuid}
-Content-Type: application/json
-
-{"client": "svc-billing", "comment": "optional"}
-```
-
-`204` means the UUID is current, `200` that a newer version exists and `410`
-that it was retired; `200` and `410` both mean re-fetch. The ticker is
-optional. It has no role gate: any authenticated identity may tick, including
-the `machine` role that exists for exactly these service accounts. The UUID
-must belong to the named project.
-
-See the [rotation design](./internals/305-secret-rotation.md) for companion
-records and lifecycle details.
-
 ## Where to go next
 
-- [Secrets reference](./206-reference-secrets.md) — endpoints, request fields and rotation settings.
+- [Secrets reference](./206-reference-secrets.md) — endpoints and request fields.

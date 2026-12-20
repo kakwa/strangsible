@@ -31,5 +31,4 @@ The complete OpenAPI reference is available here: <ApiReferenceLink />
 | `/api/v1/projects/{project}/runs`                | Playbook runs of this project, newest first |
 | `/api/v1/projects/{project}/secrets`             | List or store the secrets of a project      |
 | `/api/v1/projects/{project}/secret/{name}`       | Manage a stored secret                      |
-| `/api/v1/projects/{project/secret/{name}/rotate` | Rotate a versioned secret now               |
 | `/api/v1/projects/{project}/ssh-keys`            | Manage SSH private keys of a project        |

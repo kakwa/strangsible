@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 	"github.com/moogar0880/problems"
 )
@@ -61,22 +60,6 @@ func errInvalidSecretName(detail string) *problems.Problem {
 	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
 		WithType(problemType("invalid-secret-name")).
 		WithTitle("Invalid secret name")
-}
-
-// errReservedSecretName covers a name reserved for the store's internals.
-func errReservedSecretName(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		fmt.Sprintf("secret %q: %s", name, store.ErrReservedSecretName.Error())).
-		WithType(problemType("reserved-secret-name")).
-		WithTitle("Reserved secret name")
-}
-
-// errNoRotationSetting covers rotation of a secret without a rotation setting.
-func errNoRotationSetting(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		fmt.Sprintf("secret %q: %s", name, store.ErrNoRotationSetting.Error())).
-		WithType(problemType("no-rotation-setting")).
-		WithTitle("Secret has no rotation setting")
 }
 
 // errInvalidSSHKey covers unparseable private key material.

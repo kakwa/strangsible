@@ -1,8 +1,8 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -12,12 +12,13 @@ import (
 )
 
 // Secret management endpoints. The API never returns secret values: every
-// response carries only the secret's identity, version UUID and update time,
-// and the worker resolves declared names from the store at run time.
+// response carries only the secret's identity, its settings and its update
+// time, and the worker resolves declared names from the store at run time.
 
 type secretInfo struct {
-	Name      string    `json:"name"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Name      string          `json:"name"`
+	Settings  json.RawMessage `json:"settings,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 type secretListResponse struct {
@@ -26,22 +27,20 @@ type secretListResponse struct {
 }
 
 type secretCreateRequest struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-	// Setting, when present, version-manages the secret: the value is
-	// generated from the generator when absent, and rotation follows the
-	// setting. Without a setting the secret stays manually managed.
-	Setting *store.Setting `json:"setting,omitempty"`
+	Name   string          `json:"name"`
+	Values []string        `json:"values"`
+	// Settings is optional free-form JSON configuration stored with the
+	// secret as jsonb. The store never interprets it.
+	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
 // secretDetailResponse is the response of the single-secret endpoints. The
 // API never returns secret values: the response carries the secret's
-// identity, the current version UUID of a versioned secret (clients keep it
-// and report usage through the ticker), and the update time.
+// identity, its settings and its update time.
 type secretDetailResponse struct {
-	Name      string    `json:"name"`
-	UUID      string    `json:"uuid,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	Name      string          `json:"name"`
+	Settings  json.RawMessage `json:"settings,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at,omitempty"`
 }
 
 // ListSecrets godoc
@@ -79,7 +78,7 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 	items := make([]secretInfo, 0, len(secrets))
 	for _, s := range secrets {
 		items = append(items, secretInfo{
-			Name: s.Name, UpdatedAt: s.UpdatedAt,
+			Name: s.Name, Settings: json.RawMessage(s.Settings), UpdatedAt: s.UpdatedAt,
 		})
 	}
 	page, err := paginate(r, items, defaultListLimit,
@@ -100,7 +99,7 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   name path string true "Secret name"
-// @Success 200 {object} secretDetailResponse "Secret identity and version UUID (values are never returned)"
+// @Success 200 {object} secretDetailResponse "Secret identity and settings (values are never returned)"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name} [get]
@@ -117,18 +116,10 @@ func (s *Server) GetSecret(c *echo.Context) error {
 		return errInternal(err)
 	}
 	name := c.Param("name")
-	// Companion names are store internals: they are rejected before any
-	// lookup, whether or not the companion record exists.
-	if store.IsReservedName(name) {
-		return errReservedSecretName(name)
-	}
 	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errUnknownSecret(name)
-		}
-		if errors.Is(err, store.ErrReservedSecretName) {
-			return errReservedSecretName(name)
 		}
 		return errInternal(err)
 	}
@@ -136,18 +127,8 @@ func (s *Server) GetSecret(c *echo.Context) error {
 		s.authLogger.Infow("secret detail read",
 			"project", c.Param("project"), "secret", name)
 	}
-	_, versionUUID, err := s.ctl.Store.ReadSecret(r.Context(), id, name)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownSecret(name)
-		}
-		if errors.Is(err, store.ErrReservedSecretName) {
-			return errReservedSecretName(name)
-		}
-		return errInternal(err)
-	}
 	return c.JSON(http.StatusOK, secretDetailResponse{
-		Name: name, UUID: versionUUID, UpdatedAt: secret.UpdatedAt,
+		Name: name, Settings: json.RawMessage(secret.Settings), UpdatedAt: secret.UpdatedAt,
 	})
 }
 
@@ -183,6 +164,9 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 	if !cfg.ValidSecretName(req.Name) {
 		return errInvalidSecretName("invalid secret name (use letters, digits, '.', '_' or '-')")
 	}
+	if len(req.Values) == 0 {
+		return errInvalidRequest("at least one value is required")
+	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -190,44 +174,23 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 		}
 		return errInternal(err)
 	}
-	value := req.Value
-	if value == "" && req.Setting != nil {
-		// A setting with a generator but no explicit value: generate the
-		// first value from the generator.
-		value, err = req.Setting.Generate()
-		if err != nil {
-			return errInvalidRequest(err.Error())
-		}
+	secret := store.SecretRecord{
+		ProjectID: id, Name: req.Name,
+		Settings: json.RawMessage(req.Settings), Values: req.Values,
 	}
-	if value == "" {
-		return errInvalidRequest("value is required (or a setting that generates one)")
-	}
-	secret := store.SecretRecord{ProjectID: id, Name: req.Name, Value: value}
 	if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 		if errors.Is(err, store.ErrSecretExists) {
 			return errConflict(err.Error())
 		}
-		if errors.Is(err, store.ErrReservedSecretName) {
-			return errReservedSecretName(req.Name)
-		}
 		return errInternal(err)
-	}
-	if req.Setting != nil {
-		// Version-manage the freshly stored secret; on failure the secret
-		// itself stays usable, it is simply left manually managed.
-		if err := s.ctl.Store.SetSecretSetting(r.Context(), id, req.Name, *req.Setting); err != nil {
-			if s.logger != nil {
-				s.logger.Errorw("event", "secret.setting_failed",
-					"project", c.Param("project"), "secret", req.Name, "error", err)
-			}
-		}
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("secret stored",
 			"project", c.Param("project"), "secret", req.Name)
 	}
-	_, versionUUID, _ := s.ctl.Store.ReadSecret(r.Context(), id, req.Name)
-	return c.JSON(http.StatusCreated, secretDetailResponse{Name: req.Name, UUID: versionUUID})
+	return c.JSON(http.StatusCreated, secretDetailResponse{
+		Name: req.Name, Settings: json.RawMessage(secret.Settings), UpdatedAt: secret.UpdatedAt,
+	})
 }
 
 // UpdateSecret godoc
@@ -240,7 +203,7 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   name path string true "Secret name"
-// @Param   request body secretCreateRequest true "new value"
+// @Param   request body secretCreateRequest true "new values and optional settings"
 // @Success 200 {object} secretDetailResponse "Rotated (values are never returned)"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
@@ -256,8 +219,8 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return errInvalidRequest(err.Error())
 	}
-	if req.Value == "" {
-		return errInvalidRequest("value is required")
+	if len(req.Values) == 0 {
+		return errInvalidRequest("at least one value is required")
 	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
@@ -267,41 +230,15 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		return errInternal(err)
 	}
 	name := c.Param("name")
-	// Companion names are store internals: they are rejected before any
-	// lookup, whether or not the companion record exists.
-	if store.IsReservedName(name) {
-		return errReservedSecretName(name)
+	// The store appends the values to the secret's list, so the values the
+	// rotation replaces stay masked in run output. Settings are replaced
+	// only when the request carries them.
+	var settings []byte
+	if len(req.Settings) > 0 {
+		settings = []byte(req.Settings)
 	}
-	// A versioned secret rotates through the versioned path: the supplied
-	// value replaces the current one, the old value becomes a previous
-	// version, and the metadata and index are updated. An explicit PUT is an
-	// admin action and always wins over the defer check.
-	_, found, err := s.ctl.Store.SecretSetting(r.Context(), id, name)
+	updated, err := s.ctl.Store.UpdateSecret(r.Context(), id, name, settings, req.Values)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownSecret(name)
-		}
-		return errInternal(err)
-	}
-	if found {
-		res, err := s.ctl.Store.RotateSecret(r.Context(), id, name, store.RotateOptions{
-			Value: req.Value, SkipDefer: true,
-		})
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return errUnknownSecret(name)
-			}
-			return errInternal(err)
-		}
-		if s.authLogger != nil {
-			s.authLogger.Infow("secret rotated",
-				"project", c.Param("project"), "secret", name)
-		}
-		return c.JSON(http.StatusOK, secretDetailResponse{Name: name, UUID: res.UUID})
-	}
-	// Legacy path: the secret has no rotation setting and stays manually
-	// managed — the value is simply replaced.
-	if _, err := s.ctl.Store.UpdateSecret(r.Context(), id, name, req.Value); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errUnknownSecret(name)
 		}
@@ -311,79 +248,8 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		s.authLogger.Infow("secret rotated",
 			"project", c.Param("project"), "secret", name)
 	}
-	_, versionUUID, _ := s.ctl.Store.ReadSecret(r.Context(), id, name)
-	return c.JSON(http.StatusOK, secretDetailResponse{Name: name, UUID: versionUUID})
-}
-
-// RotateSecretRequest is the optional body of the admin rotate endpoint. A
-// value may be supplied to rotate to a specific value; otherwise the setting's
-// generator produces the new value.
-type RotateSecretRequest struct {
-	Value string `json:"value,omitempty"`
-}
-
-// RotateSecret godoc
-//
-// @ID      post_projects_project_secrets_name_rotate
-// @Summary Rotate a versioned secret now (generation-based)
-// @Tags    secrets
-// @Produce json
-// @Security sessionCookie
-// @Security userBearer
-// @Param   project path string true "Project (project) name"
-// @Param   name path string true "Secret name"
-// @Param   request body RotateSecretRequest false "optional explicit value"
-// @Success 200 {object} secretDetailResponse "Rotated (values are never returned)"
-// @Failure 400 {object} apiError "invalid request"
-// @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown project or secret"
-// @Router  /api/v1/projects/{project}/secrets/{name}/rotate [post]
-func (s *Server) RotateSecret(c *echo.Context) error {
-	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	var req RotateSecretRequest
-	// An empty body is fine: the value is generated from the setting.
-	if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
-		return errInvalidRequest(err.Error())
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
-	}
-	// A rotation setting is required for generation-based rotation.
-	if _, found, err := s.ctl.Store.SecretSetting(r.Context(), id, c.Param("name")); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownSecret(c.Param("name"))
-		}
-		if errors.Is(err, store.ErrReservedSecretName) {
-			return errReservedSecretName(c.Param("name"))
-		}
-		return errInternal(err)
-	} else if !found {
-		return errNoRotationSetting(c.Param("name"))
-	}
-	res, err := s.ctl.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
-		Value:     req.Value,
-		SkipDefer: true,
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownSecret(c.Param("name"))
-		}
-		return errInternal(err)
-	}
-	if s.authLogger != nil {
-		s.authLogger.Infow("secret rotated",
-			"project", c.Param("project"), "secret", c.Param("name"), "forced", res.Forced)
-	}
 	return c.JSON(http.StatusOK, secretDetailResponse{
-		Name: c.Param("name"), UUID: res.UUID,
+		Name: name, Settings: json.RawMessage(updated.Settings), UpdatedAt: updated.UpdatedAt,
 	})
 }
 
@@ -417,9 +283,6 @@ func (s *Server) DeleteSecret(c *echo.Context) error {
 	if err := s.ctl.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return errUnknownSecret(c.Param("name"))
-		}
-		if errors.Is(err, store.ErrReservedSecretName) {
-			return errReservedSecretName(c.Param("name"))
 		}
 		return errInternal(err)
 	}

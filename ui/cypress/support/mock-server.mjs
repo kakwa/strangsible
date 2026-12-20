@@ -1514,11 +1514,11 @@ function handleApi(req, res, url) {
     return json(res, 200, detail)
   }
 
-  // Project secrets: list, create, detail, update (rotate) and delete. The
-  // API never returns values, so the mock keeps names and metadata only;
-  // POST .../rotate exists too but the UI rotates through PUT.
+  // Project secrets: list, create, detail, update and delete. The API never
+  // returns values, so the mock keeps names and metadata only; PUT appends
+  // values server-side, like the real endpoint.
   const secretResource = p.match(
-    /^\/api\/v1\/projects\/([^/]+)\/secrets(?:\/([^/]+)(?:\/(rotate))?)?$/,
+    /^\/api\/v1\/projects\/([^/]+)\/secrets(?:\/([^/]+))?$/,
   )
   if (secretResource) {
     const project = decodeURIComponent(secretResource[1])
@@ -1528,16 +1528,19 @@ function handleApi(req, res, url) {
     const name = secretResource[2]
       ? decodeURIComponent(secretResource[2])
       : null
-    const rotate = secretResource[3] === 'rotate'
     if (!name && req.method === 'GET') {
       return json(res, 200, paged(url, secrets.get(project) || []))
     }
     if (!name) {
-      // Create: reject empty or invalid names and duplicates like the API.
+      // Create: reject empty or invalid names, missing values and duplicates
+      // like the API.
       return readJSON(req, res, (body) => {
         const secretName = typeof body.name === 'string' ? body.name.trim() : ''
         if (!secretName || !/^[A-Za-z0-9._-]+$/.test(secretName)) {
           return json(res, 400, { error: 'invalid secret name' })
+        }
+        if (!Array.isArray(body.values) || body.values.length === 0) {
+          return json(res, 400, { error: 'at least one value is required' })
         }
         const bucket = secrets.get(project) || []
         if (bucket.some((s) => s.name === secretName)) {
@@ -1556,15 +1559,14 @@ function handleApi(req, res, url) {
     }
     const bucket = secrets.get(project) || []
     const index = bucket.findIndex((s) => s.name === name)
-    if (rotate && req.method === 'POST') {
-      // Rotate: the value is generated server-side; only the timestamp moves.
-      if (index === -1) return json(res, 404, { error: 'unknown secret' })
-      bucket[index] = { ...bucket[index], updated_at: new Date().toISOString() }
-      return json(res, 200, bucket[index])
-    }
     if (req.method === 'PUT') {
+      // Update: the new values are appended server-side; the response only
+      // carries identity and the new timestamp.
       if (index === -1) return json(res, 404, { error: 'unknown secret' })
-      return readJSON(req, res, () => {
+      return readJSON(req, res, (body) => {
+        if (!Array.isArray(body.values) || body.values.length === 0) {
+          return json(res, 400, { error: 'at least one value is required' })
+        }
         bucket[index] = {
           ...bucket[index],
           updated_at: new Date().toISOString(),

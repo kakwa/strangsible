@@ -387,8 +387,6 @@ func run(cmd *cobra.Command, args []string) error {
 		housekeeping.NewRetention(st, conf.Server.Retention, projectMgr.Projects, dbLG.Desugar()))
 	cleanupDone := housekeeping.Start(ctx,
 		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
-	rotationDone := housekeeping.Start(ctx,
-		housekeeping.NewRotation(st, dbLG.Desugar()))
 	// Git-backed projects with a git.sync_interval pull their repository on
 	// that interval; a changed checkout refreshes the database rows and the
 	// applier's project view so playbooks match the fresh checkout.
@@ -421,10 +419,10 @@ func run(cmd *cobra.Command, args []string) error {
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		apiLG.Errorw("server failed", "error", err)
-		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
+		shutdown(stop, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
 		return err
 	}
-	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
+	shutdown(stop, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangsible stopped")
 	return nil
 }
@@ -713,12 +711,11 @@ func runWorker(cmd *cobra.Command, args []string) error {
 // runs to finish and be recorded), then terminates the workers and closes
 // the store in that order: in-progress runs may still be writing to the
 // store while they finish, and they run inside the worker processes.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone
 	<-cleanupDone
-	<-rotationDone
 	<-gitSyncDone
 	<-initialSyncDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

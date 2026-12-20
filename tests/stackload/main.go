@@ -220,11 +220,11 @@ func runDataset(o options) error {
 		}
 		for _, s := range specs {
 			if have := findSecret(existing, s.Name); have != nil {
-				if have.Value == s.Value {
+				if len(have.Values) > 0 && have.Values[len(have.Values)-1] == s.Value {
 					log.Printf("secret %q of %q: unchanged", s.Name, p.Name)
 					continue
 				}
-				if _, err := d.UpdateSecret(ctx, projectID, s.Name, s.Value); err != nil {
+				if _, err := d.UpdateSecret(ctx, projectID, s.Name, nil, []string{s.Value}); err != nil {
 					return fmt.Errorf("update secret %q of %q: %w", s.Name, p.Name, err)
 				}
 				log.Printf("secret %q of %q: rotated", s.Name, p.Name)
@@ -233,7 +233,7 @@ func runDataset(o options) error {
 			if err := d.AddSecret(ctx, store.SecretRecord{
 				ProjectID: projectID,
 				Name:      s.Name,
-				Value:     s.Value,
+				Values:    []string{s.Value},
 			}); err != nil {
 				return fmt.Errorf("add secret %q of %q: %w", s.Name, p.Name, err)
 			}

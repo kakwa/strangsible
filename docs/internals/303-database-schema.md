@@ -17,7 +17,6 @@ erDiagram
     projects ||--o{ secrets : "project_id"
     projects ||--o{ ssh_keys : "project_id"
     projects ||--o{ host_keys : "project_id"
-    projects ||..o{ secret_version_index : "logical project_id"
 
     runs ||--o{ host_runs : "run_id"
     hosts ||--o{ host_runs : "host_id"
@@ -119,19 +118,10 @@ erDiagram
         bigint id PK
         bigint project_id FK
         varchar name
-        varchar type
-        varchar path
+        jsonb settings
         text value
         timestamptz created_at
         timestamptz updated_at
-    }
-
-    secret_version_index {
-        bigint id PK
-        varchar uuid UK
-        bigint project_id
-        varchar name
-        timestamptz created_at
     }
 
     ssh_keys {
@@ -182,7 +172,7 @@ erDiagram
     }
 ```
 
-Solid lines are foreign keys; dashed lines are logical references without a foreign key. Foreign keys cascade on delete unless noted. Deleting a project removes its hosts, runs, secrets, SSH keys and host-key decisions. `api_tokens.owner` and `sessions.username` reference a username, not a user ID. `secret_version_index.project_id` is a logical link to `secrets` (its metadata companion is authoritative), and `task_states.last_run_id` is nulled when the run it summarizes is deleted.
+Solid lines are foreign keys; dashed lines are logical references without a foreign key. Foreign keys cascade on delete unless noted. Deleting a project removes its hosts, runs, secrets, SSH keys and host-key decisions. `api_tokens.owner` and `sessions.username` reference a username, not a user ID. `task_states.last_run_id` is nulled when the run it summarizes is deleted.
 
 ## Tables
 
@@ -194,15 +184,14 @@ Solid lines are foreign keys; dashed lines are logical references without a fore
 | `host_runs`            | PK (`run_id`, `host_id`); FKs `run_id` → `runs` and `host_id` → `hosts` (cascade)                                                                        | One recap line per host per run: `ok`, `changed`, `failed`, `unreachable`, `skipped`, `rescued`, `ignored`.                                                                                                                                          |
 | `task_run_results`     | PK `id`; FKs `run_id` → `runs` and `host_id` → `hosts` (cascade, nullable); index `idx_task_run_results_run_id`                                          | Append-only history of every task result of every run (status, diff, error).                                                                                                                                                                         |
 | `task_states`          | PK `id`; FK `host_id` → `hosts` (cascade); FK `last_run_id` → `runs` (`ON DELETE SET NULL`); unique `idx_taskstate_host_task` (`host_id`, `task`)        | Latest known state of one task on one host; survives deletion of the run it summarizes.                                                                                                                                                              |
-| `secrets`              | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_secrets_project_name` (`project_id`, `name`); index `idx_secrets_project_id`                | `value` holds the encrypted secret document.                                                                                                                                                                                                         |
-| `secret_version_index` | PK `id`; unique `idx_secret_version_index_uuid` (`uuid`); index `idx_secret_version_index_project_id`                                                    | Maps version UUIDs to `(project_id, name)`; deliberately has no foreign key. The `__metadata__` companion is authoritative.                                                                                                                          |
+| `secrets`              | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_secrets_project_name` (`project_id`, `name`); index `idx_secrets_project_id`                | `value` holds the encrypted JSON array of the secret's values (oldest first, last is current); `settings` is free-form `jsonb` the store never interprets.                                                                              |
 | `ssh_keys`             | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_ssh_keys_project_name` (`project_id`, `name`); index `idx_ssh_keys_project_id`              | Per-project private keys; `private_key` and `passphrase` are encrypted at rest.                                                                                                                                                                      |
 | `host_keys`            | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_host_keys_project_host` (`project_id`, `host`); index `idx_host_keys_project_id`            | One trust decision per host; `status` is `pending`, `approved` or `rejected`. A changed key supersedes the previous row and must be approved again.                                                                                                  |
 | `users`                | PK `id`; unique `idx_users_name` (`name`)                                                                                                                | Local UI accounts; `hash` is an argon2id PHC string; `roles` is a comma-separated role list stored with the account.                                                                                                                                 |
 | `sessions`             | PK `id`; unique `idx_sessions_token_hash` (`token_hash`); indexes `idx_sessions_username` and `idx_sessions_expires_at`                                  | One row per authenticated UI login; `token_hash` is the SHA-256 of the raw session token, which is never stored. `groups` is the JSON-encoded directory group list captured at login, feeding per-project role resolution; empty for local accounts. |
 | `api_tokens`           | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                                         | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                                                                                          |
 
-Reserved secret companions (`__setting__`, `__metadata__`, `__old_values__`) live in `secrets` and are hidden from the normal API. See [secret rotation](./305-secret-rotation.md).
+A secret's value history lives inline in its encrypted `value` array; there are no companion records. See [Manage secrets](../109-howto-secrets.md).
 
 ## Notes
 

@@ -31,7 +31,8 @@ All list endpoints use one envelope:
 - `match` is a case-insensitive substring filter applied before pagination on host and playbook listings.
 - Host entries include `last_run` and `last_runs` (by playbook), so clients do not need one request per host.
 
-Affected listings: projects, hosts, playbooks, runs, tokens, hostkeys, playbook runs, run tasks, host runs and host run tasks. Detail endpoints return a single object.
+Affected listings: projects, secrets, hosts, playbooks, runs, tokens, hostkeys,
+playbook runs, run tasks, host runs and host run tasks. Detail endpoints return a single object.
 
 ## Manual triggers
 

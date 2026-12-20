@@ -34,7 +34,7 @@ information, and an understanding of how Strangsible works under the hood.
   password auth.
 - [Set up SSH short-lived certificates](108-howto-ssh-short-lived-certificates.md) - user certificates
   from an internal CA.
-- [Manage secrets](./109-howto-secrets.md) — store, rotate and consume
+- [Manage secrets](./109-howto-secrets.md) — store and consume
   secrets from playbooks.
 - [Leverage playbook facts](./111-howto-facts.md) — share stored per-host
   facts across runs with `external_facts`, with worked examples.
@@ -54,8 +54,8 @@ information, and an understanding of how Strangsible works under the hood.
   schedules, run options, templating.
 - [SSH](./205-reference-ssh.md) — transport options and
   host-key policies.
-- [Secrets](./206-reference-secrets.md) — endpoints, request fields and
-  rotation settings.
+- [Secrets](./206-reference-secrets.md) — endpoints and request
+  fields.
 - [HTTP API](./207-reference-api.md) — interactive Stoplight reference
   rendered from the OpenAPI document.
 - [API error model](./999-problems.md) — RFC 9457 problem documents and their
@@ -70,8 +70,6 @@ information, and an understanding of how Strangsible works under the hood.
   relationships.
 - [List responses and pagination](./internals/304-api-pagination.md) — list
   envelope and cursors.
-- [Secret rotation](./internals/305-secret-rotation.md) — companions and
-  lifecycle.
 
 ## HTTP API
 
