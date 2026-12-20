@@ -19,7 +19,6 @@ Other Creds:
 | Service                               | Login                                        | Notes                                                                                      |
 | ------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Strangsible UI                           | _(none, auth disabled)_                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login                   |
-| Vault (dev)                           | token `root`                                 | AppRole credentials printed by `make start-deps`                                           |
 | PostgreSQL                            | `postgres` / _(no password, trust auth)_     | `postgres://postgres@127.0.0.1:5432/strangsible`                                              |
 | LDAP                                  | admin `cn=admin,dc=example,dc=com` / `admin` | service user `uid=strangsible,ou=people,dc=example,dc=com` / `strangsible`                       |
 | Keycloak (admin)                      | `admin` / `admin`                            | <http://127.0.0.1:10443> (console)                                                         |

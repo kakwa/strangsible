@@ -77,19 +77,6 @@ auth:
 #     groups:
 #       ops: secret-manager  # group -> role
 
-# Optional Vault/OpenBao KV v2 (read-only; active with addr).
-# AppRole must read the KV paths.
-# vault:
-#   addr: https://vault.example.com   # required
-#   namespace: ""                     # optional
-#   kv: secret                        # KV v2 mount (default "secret")
-#   auth_mount: approle               # default "approle"
-#   role_id_file: /run/secrets/vault_role_id
-#   secret_id_file: /run/secrets/vault_secret_id
-#   ca_cert_file: /etc/ssl/vault-ca.pem
-#   role_id: <inline>
-#   secret_id: <inline>
-
 # Linux Kernel Landlock sandboxing for Strange Server.
 # You can add items there if you have specially needs/deployememts
 sandbox:

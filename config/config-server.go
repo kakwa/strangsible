@@ -95,11 +95,6 @@ type ServerConfig struct {
 	// HostCleanup is the default policy for removing hosts that are no
 	// longer in a project's inventory and have not been seen for a while.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
-	// Vault configures the Vault (or OpenBao) KV v2 backend that holds the
-	// values of vault-type secrets, which are read from it at run time.
-	// Optional: an absent block (no addr) leaves vault-type secret values
-	// reporting that Vault is not configured.
-	Vault VaultConfig `yaml:"vault,omitempty"`
 	// TLS configures HTTPS for the HTTP server. It is disabled unless
 	// TLS.Enabled is set.
 	TLS TLSConfig `yaml:"tls,omitempty"`
@@ -169,43 +164,6 @@ type HostCleanupConfig struct {
 // Enabled reports whether automatic host cleanup is configured: a negative
 // (never-clean) delay does not count.
 func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
-
-// VaultConfig is the optional `vault` block of server.yml: the Vault (or
-// OpenBao) KV v2 backend that holds the values of vault-type secrets. It is
-// server-level, like the certificate Vault spec of a playbook, but shared by
-// every project: each vault-type secret points at one KV secret path (one
-// key per secret name), and the value is read under the secret's own key.
-// strangsible only reads from the store; the values are managed externally.
-// An absent block (no addr) leaves vault-type secret reads reporting that
-// Vault is not configured.
-type VaultConfig struct {
-	// Addr is the base URL of the Vault server, for example
-	// http://vault:8200. Required when the block is present.
-	Addr string `yaml:"addr,omitempty"`
-	// Namespace selects a Vault namespace (Enterprise). Empty for a
-	// single-tenant server.
-	Namespace string `yaml:"namespace,omitempty"`
-	// KV is the name of the KV v2 secrets engine mount that stores the
-	// vault-type secret values. Defaults to "secret".
-	KV string `yaml:"kv,omitempty"`
-	// AuthMount is the AppRole auth mount used to log in. Defaults to
-	// "approle".
-	AuthMount string `yaml:"auth_mount,omitempty"`
-	// RoleID is the AppRole role ID, inline or from RoleIDFile.
-	RoleID string `yaml:"role_id,omitempty"`
-	// RoleIDFile points at a file holding the AppRole role ID.
-	RoleIDFile string `yaml:"role_id_file,omitempty"`
-	// SecretID is the AppRole secret ID, inline or from SecretIDFile.
-	SecretID string `yaml:"secret_id,omitempty"`
-	// SecretIDFile points at a file holding the AppRole secret ID.
-	SecretIDFile string `yaml:"secret_id_file,omitempty"`
-	// CACertFile is a PEM file of CA certificates used to verify the Vault
-	// server. Empty accepts the system roots.
-	CACertFile string `yaml:"ca_cert_file,omitempty"`
-}
-
-// Enabled reports whether a vault block is configured.
-func (v VaultConfig) Enabled() bool { return v.Addr != "" }
 
 // RetentionConfig purges finished run history. MaxAge removes runs older
 // than the duration; MaxCount keeps only the newest N runs. Unset server
@@ -494,37 +452,11 @@ func (s *ServerConfig) validate() error {
 	if s.TLS.Enabled && (s.TLS.CertFile == "" || s.TLS.KeyFile == "") {
 		return errors.New("server: tls.cert_file and tls.key_file are required when tls.enabled is set")
 	}
-	if err := s.validateVault(); err != nil {
-		return err
-	}
 	if err := s.validateAuth(); err != nil {
 		return err
 	}
 	if err := s.validateEncryption(); err != nil {
 		return err
-	}
-	return nil
-}
-
-// validateVault checks the optional vault block and applies its defaults. An
-// absent block (no addr) is valid and leaves Vault disabled.
-func (s *ServerConfig) validateVault() error {
-	v := &s.Vault
-	if !v.Enabled() {
-		return nil
-	}
-	u, err := url.Parse(v.Addr)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("server: vault.addr %q must be an http(s) URL", v.Addr)
-	}
-	if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
-		return errors.New("server: vault requires role_id/secret_id or role_id_file/secret_id_file")
-	}
-	if v.KV == "" {
-		v.KV = "secret"
-	}
-	if v.AuthMount == "" {
-		v.AuthMount = "approle"
 	}
 	return nil
 }

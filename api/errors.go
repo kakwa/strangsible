@@ -71,29 +71,6 @@ func errReservedSecretName(name string) *problems.Problem {
 		WithTitle("Reserved secret name")
 }
 
-// errUnknownSecretType covers a type other than internal or vault.
-func errUnknownSecretType(typ string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		fmt.Sprintf("unknown secret type %q (use %q or %q)", typ, store.SecretTypeInternal, store.SecretTypeVault)).
-		WithType(problemType("unknown-secret-type")).
-		WithTitle("Unknown secret type")
-}
-
-// errInvalidVaultSecret covers a vault secret request violating that type's rules.
-func errInvalidVaultSecret(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
-		WithType(problemType("invalid-vault-secret")).
-		WithTitle("Invalid vault secret")
-}
-
-// errVaultSecretExternallyManaged covers editing a vault secret whose value lives in Vault.
-func errVaultSecretExternallyManaged() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		store.ErrVaultSecretManagedExternally.Error()).
-		WithType(problemType("vault-secret-externally-managed")).
-		WithTitle("Vault secret is managed in Vault")
-}
-
 // errNoRotationSetting covers rotation of a secret without a rotation setting.
 func errNoRotationSetting(name string) *problems.Problem {
 	return problems.NewDetailedProblem(http.StatusBadRequest,

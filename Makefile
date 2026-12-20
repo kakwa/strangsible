@@ -63,7 +63,7 @@ tag:
 	git push origin "$(VERSION)"
 	@echo "pushed $(VERSION); the docs workflow will publish the versioned docs"
 
-# The integration suites run against a live PostgreSQL and Vault. When the
+# The integration suites run against a live PostgreSQL. When the
 # STRANGSIBLE_TEST_* variables are not provided (e.g. locally), scripts/run-with-deps.sh
 # brings up what is missing (podman or docker), exports the variables, and
 # tears the stack down again; with the variables set (CI) it runs as-is.
@@ -124,21 +124,13 @@ swag-check:
 	$(MAKE) swag
 	git diff --exit-code -- api/docs/docs.go api/docs/swagger.json api/docs/swagger.yaml
 
-# Bring up the local integration stack (Vault, PostgreSQL, LDAP, Keycloak,
+# Bring up the local integration stack (PostgreSQL, LDAP, Keycloak,
 # four SSH nodes) with the detected container runtime (podman preferred,
-# see CONTAINER) and print the Vault AppRole credentials. The Vault health
-# check only passes after the init script has finished, so the credentials
-# are ready when this returns. See docker-compose/README.md.
+# see CONTAINER). The health checks gate the wait on real service
+# readiness. See docker-compose/README.md.
 start-deps:
 	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }
 	$(COMPOSE) up -d --wait
-	@echo "Vault AppRole (project strangsible):"
-	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
-		strangsible-vault vault read -field=role_id auth/approle/role/strangsible/role-id \
-		| sed 's/^/  role_id: /'
-	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
-		strangsible-vault vault write -field=secret_id -f auth/approle/role/strangsible/secret-id \
-		| sed 's/^/  secret_id: /'
 
 stop-deps:
 	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }

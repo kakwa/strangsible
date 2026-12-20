@@ -21,7 +21,6 @@ const sidebars = {
         'howto-ssh-static-deploy-keys',
         'howto-ssh-shortlived-certificates',
         'howto-secrets',
-        'howto-vault-secrets',
         'howto-facts',
         'howto-sandbox-troubleshooting',
         'base-prod-setup',

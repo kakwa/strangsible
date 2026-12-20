@@ -29,9 +29,7 @@ playbooks:
     # Secret names this job uses, resolved at run time into the
     # `strangsible_secrets` variable: {{ strangsible_secrets.db_creds }}.
     # Values are managed per project (API or the *Secrets* UI), not in this
-    # file: internal values live
-    # in the database, vault-type secrets only their KV path and read the
-    # value from the store configured under `vault:` in server.yml.
+    # file: they live in the database.
     # A missing secret fails the run before any task starts.
     # secrets: [db_creds, api_token]
     options:
@@ -87,18 +85,11 @@ playbooks:
 # The entry in project.yml then carries, for example:
 #   ssh_certificates:
 #     - name: lab
-#       backend: internal      # or vault
+#       backend: internal
 #       ttl: 10m
 #       principals: [deploy]
 #       internal:
 #         ca_key_file: /run/secrets/ssh_ca_key
-#   # For Vault, use instead:
-#   #   backend: vault
-#   #   vault:
-#   #     addr: https://vault.example.com
-#   #     role: strangsible
-#   #     role_id_file: /run/secrets/vault_role_id
-#   #     secret_id_file: /run/secrets/vault_secret_id
 #
 # Host-key verification files (known_hosts, host CAs) are declared under
 # ssh_host_keys in project.yml and referenced by label:

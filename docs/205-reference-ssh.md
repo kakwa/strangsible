@@ -93,25 +93,15 @@ projects:
           known_hosts_file: /run/secrets/ssh/known_hosts
       user_cas:
         - name: lab
-          backend: internal # internal | vault
+          backend: internal
           ttl: 15m
           principals:
             - deploy
             - infra
           key_id_prefix: strangsible
-          # Backend A: sign locally with a CA private key.
+          # Sign locally with the CA private key.
           internal:
             ca_key_file: /run/secrets/ssh/user_ca
-          # Backend B: sign with Vault's SSH secrets engine.
-          # vault:
-          #   addr: https://vault.example.com:8200
-          #   namespace: admin               # optional Vault namespace
-          #   mount: ssh-client-signer       # secrets engine mount
-          #   role: deployer
-          #   auth_mount: approle            # auth method mount
-          #   role_id_file: /run/secrets/vault/role_id    # preferred over role_id
-          #   secret_id_file: /run/secrets/vault/secret_id # preferred over secret_id
-          #   ca_cert_file: /etc/ssl/certs/vault-ca.pem   # optional TLS CA for Vault
 ```
 
 Notes:

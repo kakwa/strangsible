@@ -26,9 +26,8 @@ jobs:
         # One test stack for everything: the same compose file the local
         # suites use (make start-deps / scripts/run-with-deps.sh), so CI and
         # local runs cannot drift apart. --wait blocks until each service's
-        # health check passes; the Vault check only passes once its init
-        # script has configured the KV mount and the strangsible AppRole.
-        run: docker compose -f docker-compose/docker-compose.yml up -d --wait postgres vault ldap
+        # health check passes.
+        run: docker compose -f docker-compose/docker-compose.yml up -d --wait postgres ldap
 
       - uses: actions/setup-go@v7
         with:
@@ -44,21 +43,6 @@ jobs:
 
       - name: Install Python development headers and Ansible
         run: sudo apt-get update && sudo apt-get install -y python3-dev pkg-config ansible
-
-      - name: Export Vault AppRole credentials
-        # The live-Vault integration tests and the API suites skip unless
-        # these are set; the compose stack's Vault is a dev server with the
-        # root token "root", and its init script created the strangsible AppRole.
-        run: |
-          VAULT=http://127.0.0.1:8200
-          ROLE_ID=$(curl -sf "$VAULT/v1/auth/approle/role/strangsible/role-id" | jq -r .data.role_id)
-          SECRET_ID=$(curl -sf -X POST -H "X-Vault-Token: root" -d '{}' \
-            "$VAULT/v1/auth/approle/role/strangsible/secret-id" | jq -r .data.secret_id)
-          {
-            echo "STRANGSIBLE_TEST_VAULT_ADDR=$VAULT"
-            echo "STRANGSIBLE_TEST_VAULT_ROLE_ID=$ROLE_ID"
-            echo "STRANGSIBLE_TEST_VAULT_SECRET_ID=$SECRET_ID"
-          } >> "$GITHUB_ENV"
 
       - name: Vet
         run: make vet

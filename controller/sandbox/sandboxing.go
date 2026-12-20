@@ -336,15 +336,6 @@ func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) {
 		if ca.Internal != nil {
 			b.addRO(ca.Internal.CAKeyFile)
 		}
-		if ca.Vault != nil {
-			for _, p := range []string{
-				ca.Vault.CACertFile,
-				ca.Vault.RoleIDFile,
-				ca.Vault.SecretIDFile,
-			} {
-				b.addRO(p)
-			}
-		}
 	}
 	for _, hk := range t.HostCAs {
 		b.addRO(hk.KnownHostsFile)

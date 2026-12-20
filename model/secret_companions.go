@@ -199,12 +199,10 @@ func (d *DB) VersionOf(ctx context.Context, versionUUID string) (projectID uint6
 // ReadSecret returns the current value of a secret together with the UUID of
 // the current version (empty for a secret that has never been versioned), and
 // records the read against the metadata's last_read. It returns ErrNotFound
-// when the project has no secret of that name, ErrReservedSecretName when
+// when the project has no secret of that name, and ErrReservedSecretName when
 // the name is a companion the store manages itself: companions are never
 // readable as secrets, so their documents (including old values) are not
-// exposed, and ErrVaultSecretManagedExternally when the secret is vault-type:
-// its value lives in Vault, not in the store, and it has no version metadata
-// to record a read against.
+// exposed.
 func (d *DB) ReadSecret(ctx context.Context, projectID uint64, name string) (string, string, error) {
 	if reservedName(name) {
 		return "", "", fmt.Errorf("secret %q: %w", name, ErrReservedSecretName)
@@ -212,9 +210,6 @@ func (d *DB) ReadSecret(ctx context.Context, projectID uint64, name string) (str
 	secret, err := d.Secret(ctx, projectID, name)
 	if err != nil {
 		return "", "", err
-	}
-	if secret.Type == SecretTypeVault {
-		return "", "", fmt.Errorf("secret %q: %w", name, ErrVaultSecretManagedExternally)
 	}
 	md, found, err := d.readMetadata(ctx, d.gdb, projectID, name)
 	if err != nil {
@@ -268,13 +263,6 @@ func (d *DB) SetSecretSetting(ctx context.Context, projectID uint64, name string
 	}
 	if err := s.Validate(); err != nil {
 		return err
-	}
-	// A vault secret is externally managed in Vault: it is never
-	// version-managed and never rotated from here.
-	if secret, err := d.Secret(ctx, projectID, name); err != nil {
-		return err
-	} else if secret.Type == SecretTypeVault {
-		return fmt.Errorf("secret %q: %w", name, ErrVaultSecretManagedExternally)
 	}
 	s.Rotation.applyDefaults()
 	encoded, err := json.Marshal(s)

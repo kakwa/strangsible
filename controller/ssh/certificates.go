@@ -1,17 +1,9 @@
 package ssh
 
 import (
-	"bytes"
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -45,18 +37,10 @@ func newSignerProvider(conf cfg.SSHConfig, static []ssh.Signer) (SignerProvider,
 	if conf.Certificate == nil {
 		return &staticSignerProvider{signers: static}, nil
 	}
-
 	// Certificate mode uses an ephemeral subject keypair generated per
 	// refresh. The private key stays in memory; only the public key is
-	// signed by the CA (and only the public key is sent to Vault).
-	switch conf.Certificate.Backend {
-	case cfg.CertificateInternal:
-		return newInternalCAProvider(conf)
-	case cfg.CertificateVault:
-		return newVaultProvider(conf)
-	default:
-		return nil, fmt.Errorf("unsupported certificate backend %q", conf.Certificate.Backend)
-	}
+	// signed by the CA.
+	return newInternalCAProvider(conf)
 }
 
 // certPrincipals always includes the actual login user, even when the config
@@ -175,210 +159,3 @@ func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, erro
 }
 
 func (p *internalCAProvider) Close() error { return nil }
-
-// vaultProvider authenticates with AppRole and asks Vault's SSH secrets engine
-// to sign an ephemeral subject public key. The private key stays in memory;
-// only public keys and the requested principals/TTL cross the network.
-type vaultProvider struct {
-	conf        cfg.VaultCertificateConfig
-	httpClient  *http.Client
-	principals  []string
-	keyIDPrefix string
-	ttl         time.Duration
-
-	mu         sync.Mutex
-	token      string
-	tokenUntil time.Time
-	signer     ssh.Signer
-	refreshAt  time.Time
-}
-
-type vaultLoginResponse struct {
-	Auth struct {
-		ClientToken   string `json:"client_token"`
-		LeaseDuration int64  `json:"lease_duration"`
-	} `json:"auth"`
-}
-
-type vaultSignResponse struct {
-	Data struct {
-		SignedKey string `json:"signed_key"`
-	} `json:"data"`
-}
-
-func newVaultProvider(conf cfg.SSHConfig) (SignerProvider, error) {
-	v := conf.Certificate.Vault
-	if v.Mount == "" {
-		v.Mount = "ssh"
-	}
-	if v.AuthMount == "" {
-		v.AuthMount = "approle"
-	}
-
-	roleID, err := vaultSecret(v.RoleID, v.RoleIDFile, "role_id")
-	if err != nil {
-		return nil, err
-	}
-	secretID, err := vaultSecret(v.SecretID, v.SecretIDFile, "secret_id")
-	if err != nil {
-		return nil, err
-	}
-
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if v.CACertFile != "" {
-		pem, err := os.ReadFile(v.CACertFile)
-		if err != nil {
-			return nil, fmt.Errorf("read Vault CA certificate %q: %w", v.CACertFile, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("vault CA certificate %q contains no PEM certificates", v.CACertFile)
-		}
-		tlsConfig.RootCAs = pool
-	}
-
-	resolved := v
-	resolved.RoleID = roleID
-	resolved.SecretID = secretID
-	return &vaultProvider{
-		conf:        resolved,
-		httpClient:  &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig}},
-		principals:  append([]string(nil), conf.Certificate.Principals...),
-		keyIDPrefix: conf.Certificate.KeyIDPrefix,
-		ttl:         conf.Certificate.TTL,
-	}, nil
-}
-
-func vaultSecret(inline, path, label string) (string, error) {
-	if path != "" {
-		//nolint:gosec // G304: the AppRole file paths are operator configuration
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", fmt.Errorf("read Vault AppRole %s file %q: %w", label, path, err)
-		}
-		return strings.TrimSpace(string(data)), nil
-	}
-	if inline == "" {
-		return "", fmt.Errorf("vault AppRole %s is empty", label)
-	}
-	return inline, nil
-}
-
-func (p *vaultProvider) request(ctx context.Context, method, path string, body, out any, withToken bool) error {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, method,
-		strings.TrimRight(p.conf.Addr, "/")+"/v1/"+path, bytes.NewReader(encoded))
-	if err != nil {
-		return fmt.Errorf("build Vault request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if p.conf.Namespace != "" {
-		req.Header.Set("X-Vault-Namespace", p.conf.Namespace)
-	}
-	if withToken {
-		req.Header.Set("X-Vault-Token", p.token)
-	}
-
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("vault request %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return fmt.Errorf("read Vault response %s: %w", path, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("vault request %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	if out != nil && len(data) > 0 {
-		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("decode Vault response %s: %w", path, err)
-		}
-	}
-	return nil
-}
-
-func (p *vaultProvider) ensureToken(ctx context.Context) error {
-	if p.token != "" && time.Now().Add(10*time.Second).Before(p.tokenUntil) {
-		return nil
-	}
-	path := "auth/" + url.PathEscape(p.conf.AuthMount) + "/login"
-	var login vaultLoginResponse
-	err := p.request(ctx, http.MethodPost, path, map[string]string{
-		"role_id":   p.conf.RoleID,
-		"secret_id": p.conf.SecretID,
-	}, &login, false)
-	if err != nil {
-		return err
-	}
-	if login.Auth.ClientToken == "" {
-		return fmt.Errorf("vault AppRole login returned no client token")
-	}
-	lease := time.Duration(login.Auth.LeaseDuration) * time.Second
-	// A lease shorter than a minute is too short to use safely: the next
-	// issuance will log in again.
-	p.token = login.Auth.ClientToken
-	p.tokenUntil = time.Now().Add(max(lease-time.Minute, 0))
-	return nil
-}
-
-func (p *vaultProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	now := time.Now()
-	if p.signer != nil && now.Before(p.refreshAt) {
-		return []ssh.Signer{p.signer}, p.refreshAt, nil
-	}
-
-	subject, err := generateSubjectSigner()
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := p.ensureToken(ctx); err != nil {
-		return nil, time.Time{}, err
-	}
-
-	path := url.PathEscape(p.conf.Mount) + "/sign/" + url.PathEscape(p.conf.Role)
-	var signed vaultSignResponse
-	err = p.request(ctx, http.MethodPost, path, map[string]string{
-		"public_key":       strings.TrimSpace(string(ssh.MarshalAuthorizedKey(subject.PublicKey()))),
-		"valid_principals": strings.Join(certPrincipals(p.principals, ep.User), ","),
-		"ttl":              p.ttl.String(),
-		"key_id":           fmt.Sprintf("%s-%d", p.keyIDPrefix, now.Unix()),
-	}, &signed, true)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(signed.Data.SignedKey))
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("parse Vault SSH certificate: %w", err)
-	}
-	cert, ok := key.(*ssh.Certificate)
-	if !ok {
-		return nil, time.Time{}, fmt.Errorf("vault returned %T, want an SSH certificate", key)
-	}
-	signer, err := ssh.NewCertSigner(cert, subject)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("create Vault certificate signer: %w", err)
-	}
-	p.signer = signer
-	//nolint:gosec // cert validity is seconds since the Unix epoch, far below int64 range
-	p.refreshAt = renewalDeadline(time.Unix(int64(cert.ValidBefore), 0), p.ttl)
-	return []ssh.Signer{p.signer}, p.refreshAt, nil
-}
-
-func (p *vaultProvider) Close() error {
-	if transport, ok := p.httpClient.Transport.(*http.Transport); ok {
-		transport.CloseIdleConnections()
-	}
-	return nil
-}

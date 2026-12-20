@@ -1423,7 +1423,7 @@ playbooks:
 		Expect(ssh.KnownHostsFile).To(Equal(paths["kh"]))
 	})
 
-	It("applies the vault defaults at project.yml load time", func() {
+	It("rejects the removed vault backend", func() {
 		project := `
 projects:
   - name: one
@@ -1434,37 +1434,14 @@ projects:
           backend: vault
           ttl: 15m
           key_id_prefix: lab
-          vault:
-            addr: https://vault.example.com
-            role: strangsible
-            role_id: r
-            secret_id: s
+          internal:
+            ca_key_file: /etc/strangsible/ca.pem
 `
-		strangsible := `
-playbooks:
-  - name: site
-    playbook: site.yml
-    inventory: inventory
-    options:
-      ssh:
-        certificate: lab
-`
-		serverPath, projectPath, _ := writeLabelFiles("", project, strangsible)
-		cfg, err := Load(serverPath, projectPath)
-		Expect(err).NotTo(HaveOccurred())
-		project2, _ := cfg.Project("one")
-		cert := project2.Playbooks[0].Options.SSH.Certificate
-		Expect(cert).NotTo(BeNil())
-		Expect(cert.Backend).To(Equal(CertificateVault))
-		Expect(cert.TTL).To(Equal(15 * time.Minute))
-		Expect(cert.KeyIDPrefix).To(Equal("lab"))
-		Expect(cert.Vault.Addr).To(Equal("https://vault.example.com"))
-		Expect(cert.Vault.Mount).To(Equal("ssh"))
-		Expect(cert.Vault.AuthMount).To(Equal("approle"))
-		Expect(cert.Vault.RoleID).To(Equal("r"))
-		Expect(cert.Vault.SecretID).To(Equal("s"))
-		// Certificate mode uses an ephemeral subject key.
-		Expect(project2.Playbooks[0].Options.SSH.PrivateKeyFile).To(BeEmpty())
+		serverPath, projectPath, _ := writeTree("", project, strangsibleMinimal)
+		_, err := Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("backend must be"))
+		Expect(err.Error()).To(ContainSubstring("vault"))
 	})
 
 	It("hard-rejects file paths in .strangsible.yml", func() {
@@ -1519,90 +1496,6 @@ playbooks:
 	})
 })
 
-var _ = Describe("TestLoadVaultConfig", func() {
-	It("leaves Vault disabled when the block is absent", func() {
-		serverPath, _, err := writeTree("listen_addr: \":9000\"\n", "projects: []\n", strangsibleMinimal)
-		Expect(err).NotTo(HaveOccurred())
-		cfg, err := LoadServer(serverPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Vault.Enabled()).To(BeFalse())
-	})
-
-	It("loads a vault block and applies its defaults", func() {
-		serverPath, _, err := writeTree(`
-vault:
-  addr: https://vault.example.com:8200
-  namespace: prod
-  role_id: role-1
-  secret_id: secret-1
-  ca_cert_file: /etc/ssl/vault-ca.pem
-`, "projects: []\n", strangsibleMinimal)
-		Expect(err).NotTo(HaveOccurred())
-		cfg, err := LoadServer(serverPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Vault.Enabled()).To(BeTrue())
-		Expect(cfg.Vault.Addr).To(Equal("https://vault.example.com:8200"))
-		Expect(cfg.Vault.Namespace).To(Equal("prod"))
-		Expect(cfg.Vault.KV).To(Equal("secret"))
-		Expect(cfg.Vault.AuthMount).To(Equal("approle"))
-		Expect(cfg.Vault.RoleID).To(Equal("role-1"))
-		Expect(cfg.Vault.SecretID).To(Equal("secret-1"))
-		Expect(cfg.Vault.CACertFile).To(Equal("/etc/ssl/vault-ca.pem"))
-	})
-
-	It("accepts credential files instead of inline values", func() {
-		serverPath, _, err := writeTree(`
-vault:
-  addr: http://127.0.0.1:8200
-  kv: secret-lab
-  role_id_file: /run/secrets/role_id
-  secret_id_file: /run/secrets/secret_id
-`, "projects: []\n", strangsibleMinimal)
-		Expect(err).NotTo(HaveOccurred())
-		cfg, err := LoadServer(serverPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Vault.KV).To(Equal("secret-lab"))
-		Expect(cfg.Vault.RoleIDFile).To(Equal("/run/secrets/role_id"))
-		Expect(cfg.Vault.SecretIDFile).To(Equal("/run/secrets/secret_id"))
-	})
-
-	cases := []struct {
-		name     string
-		vault    string
-		contains string
-	}{
-		{
-			name:     "addr is not a URL",
-			vault:    "addr: vault.example.com\n  role_id: r\n  secret_id: s\n",
-			contains: "vault.addr",
-		},
-		{
-			name:     "unsupported scheme",
-			vault:    "addr: ftp://vault.example.com\n  role_id: r\n  secret_id: s\n",
-			contains: "vault.addr",
-		},
-		{
-			name:     "missing AppRole credentials",
-			vault:    "addr: http://127.0.0.1:8200\n",
-			contains: "role_id/secret_id",
-		},
-		{
-			name:     "missing secret ID",
-			vault:    "addr: http://127.0.0.1:8200\n  role_id: r\n",
-			contains: "role_id/secret_id",
-		},
-	}
-	for _, tc := range cases {
-		It("rejects "+tc.name, func() {
-			serverPath, _, err := writeTree("vault:\n  "+tc.vault, "projects: []\n", strangsibleMinimal)
-			Expect(err).NotTo(HaveOccurred())
-			_, err = LoadServer(serverPath)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(tc.contains))
-		})
-	}
-})
-
 var _ = Describe("TestLoadProjectSSHCertValidation", func() {
 	cases := []struct {
 		name     string
@@ -1642,44 +1535,9 @@ var _ = Describe("TestLoadProjectSSHCertValidation", func() {
 			contains: "requires internal.ca_key_file",
 		},
 		{
-			name:     "internal with vault block",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          internal:\n            ca_key_file: ca/ca\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
-			contains: "does not take a vault block",
-		},
-		{
-			name:     "vault without vault block",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n",
-			contains: "requires a vault block",
-		},
-		{
-			name:     "vault with internal block",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          internal:\n            ca_key_file: ca/ca\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
-			contains: "does not take an internal block",
-		},
-		{
-			name:     "vault addr is not a URL",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: vault.example.com\n            role: strangsible\n            role_id: r\n            secret_id: s\n",
-			contains: "must be an http(s) URL",
-		},
-		{
-			name:     "vault without role",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role_id: r\n            secret_id: s\n",
-			contains: "vault.role is required",
-		},
-		{
-			name:     "vault without app role credentials",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n",
-			contains: "role_id/secret_id",
-		},
-		{
 			name:     "missing ca key file",
 			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: internal\n          internal:\n            ca_key_file: ca/missing\n",
 			contains: "ca_key_file",
-		},
-		{
-			name:     "missing vault credential file",
-			block:    "ssh:\n      user_cas:\n        - name: ca\n          backend: vault\n          vault:\n            addr: https://vault.example.com\n            role: strangsible\n            role_id_file: secrets/role_id\n            secret_id: s\n",
-			contains: "role_id_file",
 		},
 	}
 	for _, tc := range cases {

@@ -142,20 +142,6 @@ Strangsible sandboxes each project in its own space, relying on [Landlock](https
 
 Retention and host cleanup are off until their block is set; unset limits then take the defaults above. Only finished runs are pruned. A host is removed only after it disappears from the inventory snapshot and has not been seen for `host_cleanup.delay`. Projects can override retention limits and cleanup delay, not the interval.
 
-## Vault
-
-| Parameter              | Default   | Example                        | Description                                                                               |
-| ---------------------- | --------- | ------------------------------ | ----------------------------------------------------------------------------------------- |
-| `vault.addr`           | —         | `https://vault.example.com`    | Vault/OpenBao address; the block is active when set (Required to use vault-type secrets). |
-| `vault.namespace`      | —         | `team-a`                       | Enterprise namespaces; empty for single-tenant.                                           |
-| `vault.kv`             | `secret`  | `secret`                       | KV v2 mount.                                                                              |
-| `vault.auth_mount`     | `approle` | `approle`                      | AppRole auth mount.                                                                       |
-| `vault.role_id_file`   | —         | `/run/secrets/vault_role_id`   | AppRole role id file (or inline `role_id`).                                               |
-| `vault.secret_id_file` | —         | `/run/secrets/vault_secret_id` | AppRole secret id file (or inline `secret_id`).                                           |
-| `vault.ca_cert_file`   | —         | `/etc/ssl/vault-ca.pem`        | CA certificate for the Vault connection.                                                  |
-
-See [Set up Vault secrets](./110-howto-vault-secrets.md) for the block's fields.
-
 ## Sample configuration
 
 A fully commented `server.yml` with every key set. Values in angle brackets are placeholders.
@@ -248,15 +234,4 @@ retention:
 host_cleanup:
   interval: 1h
   delay: 720h
-
-# Vault/OpenBao KV v2 backend for vault-type secrets; strangsible only reads.
-# The AppRole needs read access to the used KV paths.
-vault:
-  addr: https://vault.example.com
-  namespace: '' # Enterprise namespaces; empty for single-tenant
-  kv: secret # KV v2 mount
-  auth_mount: approle
-  role_id_file: /run/secrets/vault_role_id # or role_id: <inline>
-  secret_id_file: /run/secrets/vault_secret_id # or secret_id: <inline>
-  ca_cert_file: /etc/ssl/vault-ca.pem
 ```

@@ -33,11 +33,9 @@ information, and an understanding of how Strangsible works under the hood.
 - [Set up SSH static deploy keys](107-howto-ssh-static-deploy-keys.md) - project keys, agent and
   password auth.
 - [Set up SSH short-lived certificates](108-howto-ssh-short-lived-certificates.md) - user certificates
-  from an internal CA or Vault.
+  from an internal CA.
 - [Manage secrets](./109-howto-secrets.md) — store, rotate and consume
   secrets from playbooks.
-- [Set up Vault secrets](./110-howto-vault-secrets.md) — Vault/OpenBao KV v2
-  backend for secret values.
 - [Leverage playbook facts](./111-howto-facts.md) — share stored per-host
   facts across runs with `external_facts`, with worked examples.
 - [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md) — Landlock
@@ -49,7 +47,7 @@ information, and an understanding of how Strangsible works under the hood.
   local user management.
 - [server.yml](./202-reference-server-yml.md) — every server
   configuration key: settings, database, encryption, auth, roles, sandbox,
-  retention, vault.
+  retention.
 - [project.yml](./203-reference-project-yml.md) — project list,
   paths, template vars, git sync, retention, SSH keys.
 - [.strangsible.yml](./204-reference-strangsible-yml.md) — playbooks,

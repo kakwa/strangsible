@@ -4,17 +4,13 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -97,110 +93,6 @@ var _ = Describe("InternalCAProvider", func() {
 		refreshed, _, err := provider.Signers(Endpoint{User: "ubuntu"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(refreshed[0]).ToNot(BeIdenticalTo(signers[0]))
-	})
-})
-
-var _ = Describe("VaultProvider", func() {
-	It("logs in once, signs through Vault and refreshes the certificate after the deadline", func() {
-		authority, _ := testSignerFile(GinkgoT(), "vault_ca_ed25519")
-		var logins, signs int
-		var mu sync.Mutex
-
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer GinkgoRecover()
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/v1/auth/approle/login":
-				var body map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					Fail(fmt.Sprintf("login body: %v", err))
-				}
-				if body["role_id"] != "role" || body["secret_id"] != "secret" {
-					Fail(fmt.Sprintf("login credentials = %v", body))
-				}
-				mu.Lock()
-				logins++
-				mu.Unlock()
-				_, _ = w.Write([]byte(`{"auth":{"client_token":"vault-token","lease_duration":3600}}`))
-			case "/v1/ssh-lab/sign/strangsible":
-				if got := r.Header.Get("X-Vault-Token"); got != "vault-token" {
-					Fail(fmt.Sprintf("X-Vault-Token = %q", got))
-				}
-				if got := r.Header.Get("X-Vault-Namespace"); got != "lab" {
-					Fail(fmt.Sprintf("X-Vault-Namespace = %q", got))
-				}
-				var body map[string]string
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					Fail(fmt.Sprintf("sign body: %v", err))
-				}
-				if body["ttl"] != "2m0s" || body["valid_principals"] != "ubuntu,deploy" {
-					Fail(fmt.Sprintf("sign request = %v", body))
-				}
-				key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(body["public_key"]))
-				if err != nil {
-					Fail(fmt.Sprintf("public_key: %v", err))
-				}
-				now := time.Now()
-				cert := &ssh.Certificate{
-					Key:             key,
-					CertType:        ssh.UserCert,
-					KeyId:           body["key_id"],
-					ValidPrincipals: []string{"deploy", "ubuntu"},
-					ValidAfter:      uint64(now.Add(-time.Minute).Unix()),
-					ValidBefore:     uint64(now.Add(2 * time.Minute).Unix()),
-				}
-				if err := cert.SignCert(rand.Reader, authority); err != nil {
-					Fail(fmt.Sprintf("sign cert: %v", err))
-				}
-				mu.Lock()
-				signs++
-				mu.Unlock()
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"data": map[string]string{"signed_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert)))},
-				})
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-		defer server.Close()
-
-		conf := cfg.SSHConfig{
-			Certificate: &cfg.CertificateConfig{
-				Backend:     cfg.CertificateVault,
-				TTL:         2 * time.Minute,
-				Principals:  []string{"deploy"},
-				KeyIDPrefix: "vault-test",
-				Vault: cfg.VaultCertificateConfig{
-					Addr:      server.URL,
-					Namespace: "lab",
-					Mount:     "ssh-lab",
-					Role:      "strangsible",
-					RoleID:    "role",
-					SecretID:  "secret",
-				},
-			},
-		}
-		provider, err := newSignerProvider(conf, nil)
-		Expect(err).ToNot(HaveOccurred())
-		signers, _, err := provider.Signers(Endpoint{User: "ubuntu"})
-		Expect(err).ToNot(HaveOccurred())
-		cert := certificateFromSigner(GinkgoT(), signers[0])
-		checker := &ssh.CertChecker{IsUserAuthority: func(key ssh.PublicKey) bool {
-			return bytes.Equal(key.Marshal(), authority.PublicKey().Marshal())
-		}}
-		Expect(checker.CheckCert("ubuntu", cert)).To(Succeed())
-		cached, _, err := provider.Signers(Endpoint{User: "ubuntu"})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(cached[0]).To(BeIdenticalTo(signers[0]))
-
-		vault := provider.(*vaultProvider)
-		vault.refreshAt = time.Now().Add(-time.Second)
-		_, _, err = provider.Signers(Endpoint{User: "ubuntu"})
-		Expect(err).ToNot(HaveOccurred())
-		mu.Lock()
-		defer mu.Unlock()
-		Expect(logins).To(Equal(1))
-		Expect(signs).To(Equal(2))
 	})
 })
 

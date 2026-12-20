@@ -26,11 +26,10 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   ├── project_manager/              git checkouts and config reload via go-git
 │   ├── sandbox/                      Landlock worker isolation
 │   └── ssh/                          SSH managers, certificates, host-key policies
-├── docker-compose/     local dependency stack (Vault, PostgreSQL, LDAP, Keycloak, SSH)
+├── docker-compose/     local dependency stack (PostgreSQL, LDAP, Keycloak, SSH)
 │   ├── keycloak/                     OIDC realm configuration
 │   ├── ldap/                         OpenLDAP certs and seed LDIF
-│   ├── ssh/                          simulated SSH nodes and deploy key
-│   └── vault/                        Vault dev-server init script
+│   └── ssh/                          simulated SSH nodes and deploy key
 ├── docs/               documentation and docs site
 │   ├── internals/                    architecture, schema and API design notes
 │   └── website/                      Docusaurus site
@@ -46,7 +45,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   ├── stackload/                    compose-stack dataset loader
 │   ├── stack-multi/                  multi-host demo project
 │   ├── stack-single/                 single-host failing demo project
-│   └── testutil/                     DB, Vault and JSON test helpers
+│   └── testutil/                     DB and JSON test helpers
 ├── ui/                 React + Mantine (Vite, go:embed)
 │   ├── cypress/                      end-to-end tests
 │   ├── public/                       static assets
@@ -54,8 +53,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 └── utils/              shared helpers
     ├── cipher/                       AES-GCM at-rest encryption (`strangsible:` prefix)
     ├── logging/                      zap logger and GORM logger
-    ├── redact/                       secret masking
-    └── vault/                        AppRole and KV/SSH helpers
+    └── redact/                       secret masking
 ```
 
 Responsibilities:
@@ -65,7 +63,7 @@ Responsibilities:
 - **`ansible_playbook_wrapper`** embeds CPython/Ansible and records output and task results.
 - **`project_manager`** performs git operations with go-git and reloads project config.
 - **`ssh`** builds one manager per playbook scope with certificate and host-key providers.
-- **`model`** is the only database layer; **`utils/vault`** is shared by vault secrets and SSH certificates.
+- **`model`** is the only database layer.
 - **`utils/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangsible:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.
 - **`config`** loads and validates YAML and resolves relative paths.
 

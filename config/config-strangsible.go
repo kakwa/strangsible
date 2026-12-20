@@ -313,13 +313,11 @@ type CertificateBackend string
 const (
 	// CertificateInternal signs certificates with a local CA private key.
 	CertificateInternal CertificateBackend = "internal"
-	// CertificateVault signs certificates through Vault's SSH secrets engine.
-	CertificateVault CertificateBackend = "vault"
 )
 
 // Valid reports whether b is a supported certificate backend.
 func (b CertificateBackend) Valid() bool {
-	return b == CertificateInternal || b == CertificateVault
+	return b == CertificateInternal
 }
 
 // CertificateConfig is the resolved certificate configuration of one playbook.
@@ -329,27 +327,11 @@ type CertificateConfig struct {
 	Principals  []string
 	KeyIDPrefix string
 	Internal    InternalCAConfig
-	Vault       VaultCertificateConfig
 }
 
 // InternalCAConfig is the resolved local-CA certificate configuration.
 type InternalCAConfig struct {
 	CAKeyFile string
-}
-
-// VaultCertificateConfig is the resolved Vault certificate configuration.
-// RoleID and SecretID may have been read from files at config load time.
-type VaultCertificateConfig struct {
-	Addr         string
-	Namespace    string
-	Mount        string
-	Role         string
-	AuthMount    string
-	RoleID       string
-	RoleIDFile   string
-	SecretID     string
-	SecretIDFile string
-	CACertFile   string
 }
 
 // SSHConfig configures the persistent SSH connections owned by the Go process
@@ -816,31 +798,13 @@ func resolveCertificate(spec SSHCertificateSpec) (CertificateConfig, error) {
 	if err != nil {
 		return CertificateConfig{}, fmt.Errorf("ttl %q is not a duration: %w", spec.TTL, err)
 	}
-	c := CertificateConfig{
+	return CertificateConfig{
 		Backend:     spec.Backend,
 		TTL:         ttl,
 		Principals:  append([]string(nil), spec.Principals...),
 		KeyIDPrefix: spec.KeyIDPrefix,
-	}
-	switch spec.Backend {
-	case CertificateInternal:
-		c.Internal = InternalCAConfig{CAKeyFile: spec.Internal.CAKeyFile}
-	case CertificateVault:
-		v := spec.Vault
-		c.Vault = VaultCertificateConfig{
-			Addr:         v.Addr,
-			Namespace:    v.Namespace,
-			Mount:        v.Mount,
-			Role:         v.Role,
-			AuthMount:    v.AuthMount,
-			RoleID:       v.RoleID,
-			RoleIDFile:   v.RoleIDFile,
-			SecretID:     v.SecretID,
-			SecretIDFile: v.SecretIDFile,
-			CACertFile:   v.CACertFile,
-		}
-	}
-	return c, nil
+		Internal:    InternalCAConfig{CAKeyFile: spec.Internal.CAKeyFile},
+	}, nil
 }
 
 // or returns the pointed-to value when p is non-nil, otherwise fallback.

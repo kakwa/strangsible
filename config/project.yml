@@ -39,7 +39,7 @@
 #       # passphrase: ...   # for encrypted keys
 #   user_cas: # short-lived user CAs (ssh.certificate label in .strangsible.yml)
 #     - name: lab
-#       backend: internal # internal | vault
+#       backend: internal
 #       ttl: 10m
 #       principals: [deploy]
 #       internal:

@@ -188,7 +188,7 @@ var _ = Describe("Jobworker", func() {
 		// The playbook writes the secret to a file: the file proves the raw
 		// value reached the playbook, the reported diff proves it is masked.
 		pb := echoPlaybook("echo_secret.yml", "password={{ strangsible_secrets.db }}", "echo_secret_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
+		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db"},
 		})
@@ -214,7 +214,7 @@ var _ = Describe("Jobworker", func() {
 		})).To(Succeed())
 
 		pb := echoPlaybook("echo_json.yml", "port={{ strangsible_secrets.cfg.port }}", "echo_json_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
+		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"cfg"},
 		})
@@ -240,7 +240,7 @@ var _ = Describe("Jobworker", func() {
 		// The playbook echoes the old value literally, as stale output
 		// would.
 		pb := echoPlaybook("echo_old.yml", "stale=old-value-abc", "echo_old_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
+		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"rot"},
 		})
@@ -261,7 +261,7 @@ var _ = Describe("Jobworker", func() {
       ansible.builtin.debug:
         msg: hello
 `)
-		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
+		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"nope"},
 		})
@@ -332,53 +332,5 @@ var _ = Describe("Jobworker", func() {
 		out, err := os.ReadFile(filepath.Join(pbdir, "echo_fact_out.txt"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(out)).To(ContainSubstring("os=RedHat"))
-	})
-
-	It("resolves a vault-type secret from the live Vault KV store", func() {
-		vc := testutil.VaultClient(GinkgoT())
-		path := "projects/home/vaultdb"
-		testutil.SeedKV(GinkgoT(), path, map[string]string{"db_vault": "vault-secret-value"})
-
-		pid, err := st.ProjectID(ctx, "home")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "db_vault", Type: store.SecretTypeVault, Path: path,
-		})).To(Succeed())
-
-		pb := echoPlaybook("echo_vault.yml", "password={{ strangsible_secrets.db_vault }}", "echo_vault_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st, vc), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db_vault"},
-		})
-		skipIfAnsibleMissing(GinkgoT(), reply)
-		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
-		Expect(reply.ExitCode).To(Equal(0))
-		out, err := os.ReadFile(filepath.Join(pbdir, "echo_vault_out.txt"))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(string(out)).To(ContainSubstring("vault-secret-value"))
-		Expect(reply.Tasks[0].Diff).To(ContainSubstring(redact.Mask))
-		Expect(reply.Tasks[0].Diff).ToNot(ContainSubstring("vault-secret-value"))
-	})
-
-	It("fails a run for a vault secret when the worker has no vault client", func() {
-		pid, err := st.ProjectID(ctx, "home")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "db_novault", Type: store.SecretTypeVault, Path: "projects/home/novault",
-		})).To(Succeed())
-
-		pb := writePlaybook(GinkgoT(), "hello_novault.yml", `
-- hosts: localhost
-  gather_facts: false
-  tasks:
-    - name: Say hello
-      ansible.builtin.debug:
-        msg: hello
-`)
-		srv := newServer(jobworker.NewStoredSecretProvider(st, nil), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db_novault"},
-		})
-		Expect(reply.Error).To(ContainSubstring("no vault client"))
 	})
 })

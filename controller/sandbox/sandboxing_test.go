@@ -202,9 +202,6 @@ var _ = Describe("Build", func() {
 		paths := map[string]string{
 			"key":         filepath.Join(secrets, "id_ed25519"),
 			"ca":          filepath.Join(secrets, "ssh_ca_key"),
-			"role":        filepath.Join(secrets, "role_id"),
-			"secret":      filepath.Join(secrets, "secret_id"),
-			"vault-ca":    filepath.Join(secrets, "vault-ca.pem"),
 			"known_hosts": filepath.Join(secrets, "known_hosts"),
 			"host_ca":     filepath.Join(secrets, "host_ca.pem"),
 		}
@@ -222,17 +219,6 @@ var _ = Describe("Build", func() {
 					Name:     "internal",
 					Backend:  cfg.CertificateInternal,
 					Internal: &cfg.SSHCertInternalSpec{CAKeyFile: paths["ca"]},
-				},
-				{
-					Name:    "vault",
-					Backend: cfg.CertificateVault,
-					Vault: &cfg.SSHCertVaultSpec{
-						Addr:         "https://vault.example",
-						Role:         "ssh",
-						RoleIDFile:   paths["role"],
-						SecretIDFile: paths["secret"],
-						CACertFile:   paths["vault-ca"],
-					},
 				},
 			},
 			HostCAs: []cfg.SSHHostKeySpec{{

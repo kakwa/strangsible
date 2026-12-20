@@ -129,7 +129,7 @@ var _ = Describe("Unencrypted Secret Rows", func() {
 
 		id, err := st.ProjectID(context.Background(), "home")
 		Expect(err).ToNot(HaveOccurred())
-		_, err = db.Exec("INSERT INTO secrets (project_id, name, type, value) VALUES ($1, $2, 'internal', $3)",
+		_, err = db.Exec("INSERT INTO secrets (project_id, name, value) VALUES ($1, $2, $3)",
 			id, "unencrypted", "old-plaintext")
 		Expect(err).ToNot(HaveOccurred())
 

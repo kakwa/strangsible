@@ -31,7 +31,6 @@ import (
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/utils/cipher"
 	"github.com/kakwa/strangsible/utils/logging"
-	"github.com/kakwa/strangsible/utils/vault"
 	"github.com/kakwa/strangsible/version"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -635,17 +634,6 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = keyStore.Close() }()
 
-	// Vault-type secrets are resolved from the configured Vault KV store at
-	// run time. The client is nil when the server has no vault block, in
-	// which case a vault-type secret is a run error.
-	var vaultClient *vault.Client
-	if conf.Server.Vault.Enabled() {
-		vaultClient, err = vault.New(conf.Server.Vault)
-		if err != nil {
-			return fmt.Errorf("failed to initialize Vault client: %w", err)
-		}
-	}
-
 	buildProviders := func() map[string]ssh.SignerProvider {
 		providers := map[string]ssh.SignerProvider{}
 		for _, t := range projectMgr.Projects() {
@@ -706,10 +694,8 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	// The worker resolves the values of a run's declared secrets from the
 	// store at run time (only the names cross the wire) and writes the
-	// per-run secrets file to its private workdir. Vault-type secrets are
-	// resolved from the configured Vault KV store at their path; the client
-	// is nil when the server has no vault block.
-	secretProvider := jobworker.NewStoredSecretProvider(keyStore, vaultClient)
+	// per-run secrets file to its private workdir.
+	secretProvider := jobworker.NewStoredSecretProvider(keyStore)
 	// The store resolves the stored facts of every project host for runs
 	// that opt into external facts (only the flag crosses the wire; the
 	// facts themselves stay in this process).

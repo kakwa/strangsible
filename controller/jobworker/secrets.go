@@ -13,7 +13,6 @@ import (
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/utils/redact"
-	"github.com/kakwa/strangsible/utils/vault"
 )
 
 // secretVariable is the name under which a run's declared secrets are injected
@@ -36,16 +35,12 @@ type SecretProvider interface {
 // the API take effect on the next run without a restart. The project row is
 // resolved lazily per call, like the stored SSH-key provider: the master's
 // startup sync can finish after an early-starting worker has opened its store.
-// The vault client, when non-nil, resolves vault-type secrets from the
-// configured Vault KV v2 mount at the secret's path; with a nil client a
-// vault-type secret is a resolution error, not a silent omission.
-func NewStoredSecretProvider(st store.Store, v *vault.Client) SecretProvider {
-	return &storedSecretProvider{store: st, vault: v}
+func NewStoredSecretProvider(st store.Store) SecretProvider {
+	return &storedSecretProvider{store: st}
 }
 
 type storedSecretProvider struct {
 	store store.Store
-	vault *vault.Client
 }
 
 func (p *storedSecretProvider) Secret(ctx context.Context, project, name string) (string, error) {
@@ -57,23 +52,7 @@ func (p *storedSecretProvider) Secret(ctx context.Context, project, name string)
 	if err != nil {
 		return "", err
 	}
-	if secret.Type != store.SecretTypeVault {
-		return secret.Value, nil
-	}
-	if p.vault == nil {
-		return "", fmt.Errorf("secret %q is stored in vault but the worker has no vault client configured", name)
-	}
-	data, err := p.vault.ReadKV(ctx, secret.Path)
-	if err != nil {
-		return "", fmt.Errorf("resolve secret %q: %w", name, err)
-	}
-	// The KV secret at the path holds one key per secret name, the same
-	// shape the project export used.
-	value, ok := data[name]
-	if !ok {
-		return "", fmt.Errorf("vault secret %q: no key %q at path %q", name, name, secret.Path)
-	}
-	return value, nil
+	return secret.Value, nil
 }
 
 // injectSecrets resolves the run's declared secrets, writes them to a private
@@ -138,8 +117,8 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymi
 }
 
 // oldValues returns the stored old-value histories of the resolved secrets. A
-// companion is optional (a secret that was never rotated has none, and a
-// vault-type secret never has one), so a missing companion is not an error.
+// companion is optional (a secret that was never rotated has none), so a
+// missing companion is not an error.
 // Each companion holds a JSON array of previous values; scrubValues expands it
 // into the individual values to mask, so a rotated value keeps being masked
 // although it is no longer current.
@@ -162,7 +141,6 @@ func (s *Server) oldValues(ctx context.Context, project string, values map[strin
 // resolveSecrets looks up every declared secret by name. It returns the
 // resolved values keyed by name and the names that are not stored; a missing
 // name is a run failure, not a silent omission. Any other resolution error
-// (a vault read failure, a secret stored in vault without a configured client)
 // fails the run immediately.
 func resolveSecrets(ctx context.Context, p SecretProvider, project string, names []string) (map[string]string, []string, error) {
 	values := make(map[string]string, len(names))

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
@@ -179,70 +178,6 @@ var _ = Describe("Secrets", func() {
 		// Deleting the secret removes its history, so no old value outlives it.
 		Expect(d.DeleteSecret(ctx, home, "db_password")).To(Succeed())
 		_, err = d.Secret(ctx, home, companion)
-		Expect(err).To(MatchError(store.ErrNotFound))
-	})
-
-	// TestVaultSecretStore checks the vault secret type: a vault secret stores
-	// only its KV path (never a value), the path is its only updatable field, and
-	// the value-management APIs reject it because Vault is externally managed.
-	It("stores vault secrets as KV paths only", func() {
-		ctx := context.Background()
-		d, _ := openTestDB(GinkgoT())
-		defer d.Close()
-
-		home := seedProject(GinkgoT(), d, "home")
-
-		// AddSecret validates the type: internal (default) needs a value, vault
-		// needs a path and must not carry a value, anything else is an error.
-		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"})).To(Succeed())
-		plain, err := d.Secret(ctx, home, "plain")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(plain.Type).To(Equal(store.SecretTypeInternal))
-		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "v1", Type: store.SecretTypeVault})).
-			To(HaveOccurred())
-		Expect(d.AddSecret(ctx, store.SecretRecord{
-			ProjectID: home, Name: "v2", Type: store.SecretTypeVault, Path: "projects/x", Value: "leak",
-		})).To(HaveOccurred())
-		Expect(d.AddSecret(ctx, store.SecretRecord{
-			ProjectID: home, Name: "v3", Type: "other", Value: "v",
-		})).To(HaveOccurred())
-		Expect(d.AddSecret(ctx, store.SecretRecord{
-			ProjectID: home, Name: "db", Type: store.SecretTypeVault, Path: "projects/home/db",
-		})).To(Succeed())
-		db, err := d.Secret(ctx, home, "db")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(db.Type).To(Equal(store.SecretTypeVault))
-		Expect(db.Path).To(Equal("projects/home/db"))
-		Expect(db.Value).To(BeEmpty())
-
-		// UpdateSecretPath is the only way to change a vault secret.
-		updated, err := d.UpdateSecretPath(ctx, home, "db", "projects/home/db2")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(updated.Path).To(Equal("projects/home/db2"))
-		_, err = d.UpdateSecretPath(ctx, home, "plain", "p")
-		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
-		_, err = d.UpdateSecretPath(ctx, home, "nope", "p")
-		Expect(err).To(MatchError(store.ErrNotFound))
-		Expect(d.UpdateSecretPath(ctx, home, "db", "")).Error().To(HaveOccurred())
-
-		// The value-management APIs reject vault secrets: the value lives in
-		// Vault, not in the store, and there is no version state to touch.
-		_, err = d.UpdateSecret(ctx, home, "db", "x")
-		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
-		_, _, err = d.ReadSecret(ctx, home, "db")
-		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
-		Expect(d.SetSecretSetting(ctx, home, "db", store.Setting{
-			Type:      "secret",
-			Generator: store.Generator{Kind: "random", Length: 16},
-			Rotation:  store.RotationPolicy{Period: store.Duration(30 * 24 * time.Hour)},
-		})).To(MatchError(store.ErrVaultSecretManagedExternally))
-
-		// Rotation of an internal secret is untouched by the vault type.
-		_, err = d.UpdateSecret(ctx, home, "plain", "v2")
-		Expect(err).ToNot(HaveOccurred())
-		// Delete removes the vault secret like any other.
-		Expect(d.DeleteSecret(ctx, home, "db")).To(Succeed())
-		_, err = d.Secret(ctx, home, "db")
 		Expect(err).To(MatchError(store.ErrNotFound))
 	})
 })

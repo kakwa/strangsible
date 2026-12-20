@@ -81,7 +81,7 @@ ssh:
   # on name conflict; set ssh.modes.user_cas: override to ignore these).
   user_cas:
     - name: lab
-      backend: internal # internal | vault
+      backend: internal
       ttl: 10m
       principals: [deploy]
       internal:
@@ -121,17 +121,12 @@ projects:
           # passphrase: '...' # optional key passphrase
       user_cas:
         - name: lab
-          backend: internal # internal | vault
+          backend: internal
           ttl: 15m
           principals: [deploy]
           # key_id_prefix: strangsible
           internal:
             ca_key_file: /run/secrets/ssh/user_ca
-          # vault: # alternative backend: sign with Vault's SSH secrets engine
-          #   addr: https://vault.example.com:8200
-          #   role: deployer
-          #   role_id_file: /run/secrets/vault/role_id
-          #   secret_id_file: /run/secrets/vault/secret_id
       host_cas:
         - name: gh
           known_hosts_file: /etc/strangsible/known_hosts

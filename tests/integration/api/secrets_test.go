@@ -46,14 +46,13 @@ var _ = Describe("Secret CRUD", func() {
 		list, _ := decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Create confirms the name and type; the value is never returned.
+		// Create confirms the name; the value is never returned.
 		rec = postJSON(GinkgoT(), s, base, `{"name":"db_creds","value":"hunter2"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 		var created secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
 		Expect(created.Name).To(Equal("db_creds"))
-		Expect(created.Type).To(Equal("internal"))
 		// The value was stored, though.
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
@@ -167,11 +166,8 @@ type secretEntry struct {
 }
 
 // secretValue is the create/rotation/detail response: the API never returns
-// secret values, so it carries the identity, type, version UUID and the
-// vault path of a vault-type secret.
+// secret values, so it carries the identity and the version UUID.
 type secretValue struct {
 	Name string `json:"name"`
-	Type string `json:"type"`
 	UUID string `json:"uuid"`
-	Path string `json:"path"`
 }

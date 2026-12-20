@@ -8,7 +8,7 @@ Strangsible is an Ansible control server that keeps your infrastructure in sync 
 
 It provides a sandboxed environment to execute playbooks on a regular schedule, reporting errors and resource changes.
 
-It also comes with other features like `Ansible Facts` recording, `Secret Management`, `Git/Webhook` integration, `Vault/OpenBao` integration or on-demand triggers.
+It also comes with other features like `Ansible Facts` recording, `Secret Management`, `Git/Webhook` integration or on-demand triggers.
 
 Full documentation is available on [kakwa.github.io/strangsible](https://kakwa.github.io/strangsible/).
 

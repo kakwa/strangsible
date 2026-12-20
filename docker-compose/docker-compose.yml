@@ -1,37 +1,12 @@
-# Local integration stack for strangsible: Vault (KV v2 + AppRole + SSH engine),
-# PostgreSQL, LDAP, Keycloak (OAuth/OIDC) and four simulated SSH target nodes.
+# Local integration stack for strangsible: PostgreSQL, LDAP, Keycloak
+# (OAuth/OIDC) and four simulated SSH target nodes.
 #
-#   make start-deps   # bring the stack up, print the Vault AppRole credentials
+#   make start-deps   # bring the stack up
 #   make stop-deps    # tear it down (named volumes are kept)
 #
 # Everything listens on a fixed host localhost port so the integration tests
 # can reach it from the host. See docker-compose/README.md.
 services:
-  vault:
-    image: hashicorp/vault:1.17
-    container_name: strangsible-vault
-    # Dev mode (root token "root", in-memory): the dev server starts in the
-    # background, the init script configures the KV v2 mount, the SSH secrets
-    # engine, the AppRole auth and a seeded demo secret, and the container
-    # stays up on the server process.
-    command: sh -c "vault server -dev -dev-root-token-id=root -dev-listen-address=0.0.0.0:8200 & pid=$$!; sh /init.sh; wait $$pid"
-    environment:
-      # Picked up by the CLI (init.sh and the healthcheck) and the server.
-      VAULT_ADDR: http://127.0.0.1:8200
-      VAULT_TOKEN: root
-    volumes:
-      - ./vault/init.sh:/init.sh:ro
-    ports:
-      - "8200:8200"
-    healthcheck:
-      # Reading the AppRole role ID fails until init.sh has finished, so
-      # `--wait` (and CI) only proceed once the KV mount, the policy and the
-      # role are configured — not merely once the dev server is listening.
-      test: ["CMD-SHELL", "vault read -field=role_id auth/approle/role/strangsible/role-id >/dev/null 2>&1"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-
   postgres:
     image: postgres:16
     container_name: strangsible-postgres

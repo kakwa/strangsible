@@ -159,60 +159,6 @@ The secret name is reserved for the store's internals (the `__old_values__` comp
 }
 ```
 
-### unknown-secret-type
-
-A secret was requested with a type other than `internal` or `vault`.
-
-**Hint:** set the secret's `type` to `internal` or `vault` (see [Secrets](./109-howto-secrets.md)).
-
-**Example:**
-
-```json
-{
-  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#unknown-secret-type",
-  "title": "Unknown secret type",
-  "status": 400,
-  "detail": "unknown secret type \"external\" (use \"internal\" or \"vault\")",
-  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
-}
-```
-
-### invalid-vault-secret
-
-A vault-type secret request violates the rules of that type: storing a value, requesting version management, or a malformed KV path.
-
-**Hint:** for `vault` secrets, do not send a value or request version management, and give a well-formed KV path (see [Vault secrets](./110-howto-vault-secrets.md)).
-
-**Example:**
-
-```json
-{
-  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#invalid-vault-secret",
-  "title": "Invalid vault secret",
-  "status": 400,
-  "detail": "vault secret path must not be empty",
-  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets"
-}
-```
-
-### vault-secret-externally-managed
-
-An attempt to change the value of a vault-type secret. Its value lives in Vault and is managed there; only its path can be changed from strangsible.
-
-**Hint:** manage the value in Vault itself; from strangsible only the secret's `path` can change.
-
-**Example:**
-
-```json
-{
-  "type": "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md#vault-secret-externally-managed",
-  "title": "Vault secret is managed in Vault",
-  "status": 400,
-  "detail": "vault secret is managed in Vault; only its path can be changed",
-  "instance": "https://strangsible.example.com/api/v1/projects/site/secrets/db_password/value"
-}
-```
-
 ### no-rotation-setting
 
 A generation-based rotation was requested for a secret that has no rotation setting, so no generator can produce a new value.

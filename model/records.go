@@ -197,24 +197,16 @@ type Store interface {
 	// AddSecret stores a new secret for a project; it fails with
 	// ErrSecretExists when the project already has a secret of that name.
 	AddSecret(ctx context.Context, secret SecretRecord) error
-	// UpdateSecret replaces the value of an existing internal secret. It
-	// returns ErrNotFound when the project has no secret of that name and
-	// ErrVaultSecretManagedExternally when the secret is vault-type.
+	// UpdateSecret replaces the value of an existing secret. It returns
+	// ErrNotFound when the project has no secret of that name.
 	UpdateSecret(ctx context.Context, projectID uint64, name, value string) (SecretRecord, error)
-	// UpdateSecretPath replaces the KV path of an existing vault-type
-	// secret. It returns ErrNotFound when the project has no secret of that
-	// name and ErrVaultSecretManagedExternally when the secret is not
-	// vault-type.
-	UpdateSecretPath(ctx context.Context, projectID uint64, name, path string) (SecretRecord, error)
 	// DeleteSecret removes one secret by name from a project; it returns
 	// ErrNotFound when the project has no secret of that name.
 	DeleteSecret(ctx context.Context, projectID uint64, name string) error
 	// ReadSecret returns the current value of a secret and the UUID of the
 	// current version ("" for a secret that has never been versioned), and
 	// records the read against the secret's metadata. It returns ErrNotFound
-	// when the project has no secret of that name and
-	// ErrVaultSecretManagedExternally when the secret is vault-type, whose
-	// value lives in Vault and has no version metadata.
+	// when the project has no secret of that name.
 	ReadSecret(ctx context.Context, projectID uint64, name string) (string, string, error)
 	// SecretSetting returns the parsed rotation/generation setting of a
 	// secret and found=false when it has none (a manually managed secret that

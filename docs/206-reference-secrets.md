@@ -12,10 +12,10 @@ walkthrough, see [Manage secrets](./109-howto-secrets.md).
 
 | Method   | Path                                               | Description                                                                       |
 | -------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `GET`    | `/api/v1/projects/{project}/secrets`               | List secrets with name, type, vault path and update time; never values.           |
+| `GET`    | `/api/v1/projects/{project}/secrets`               | List secrets with name and update time; never values.                             |
 | `POST`   | `/api/v1/projects/{project}/secrets`               | Create a secret from the request fields below.                                    |
 | `GET`    | `/api/v1/projects/{project}/secrets/{name}`        | Return a secret's identity and, for a versioned secret, its current version UUID. |
-| `PUT`    | `/api/v1/projects/{project}/secrets/{name}`        | Replace an internal value or a vault path.                                        |
+| `PUT`    | `/api/v1/projects/{project}/secrets/{name}`        | Replace the secret's value.                                                       |
 | `DELETE` | `/api/v1/projects/{project}/secrets/{name}`        | Delete the secret and its version history.                                        |
 | `POST`   | `/api/v1/projects/{project}/secrets/{name}/rotate` | Create a new version from the setting's generator or an explicit value.           |
 | `POST`   | `/api/v1/projects/{project}/secret-tickers/{uuid}` | Record that a client uses a version; the UUID must belong to the project.         |
@@ -24,22 +24,20 @@ Values are accepted in requests but never returned in responses.
 
 ## Request fields
 
-| Field     | Type   | Description                                                                             |
-| --------- | ------ | --------------------------------------------------------------------------------------- |
-| `name`    | string | Secret name; letters, digits, `.`, `_` and `-`.                                         |
-| `type`    | string | `internal` (default) stores the value in the database; `vault` stores only the KV path. |
-| `value`   | string | Value of an internal secret.                                                            |
-| `path`    | string | KV v2 path of a vault secret, relative to the configured mount.                         |
-| `setting` | object | Generation and rotation policy of an internal secret; see [Rotation](#rotation).        |
-| `client`  | string | Ticker only: identity of the reporting client.                                          |
-| `comment` | string | Ticker only: optional free-form note.                                                   |
+| Field     | Type   | Description                                                              |
+| --------- | ------ | ------------------------------------------------------------------------ |
+| `name`    | string | Secret name; letters, digits, `.`, `_` and `-`.                          |
+| `value`   | string | Value of the secret.                                                     |
+| `setting` | object | Generation and rotation policy of the secret; see [Rotation](#rotation). |
+| `client`  | string | Ticker only: identity of the reporting client.                           |
+| `comment` | string | Ticker only: optional free-form note.                                    |
 
 A value that parses as a JSON object or array is passed to the playbook
 structured; otherwise it is a raw string.
 
 ## Rotation
 
-`setting` version-manages an internal secret. Without it, the secret is manual.
+`setting` version-manages a secret. Without it, the secret is manual.
 
 | Field       | Type   | Default | Description                   |
 | ----------- | ------ | ------- | ----------------------------- |

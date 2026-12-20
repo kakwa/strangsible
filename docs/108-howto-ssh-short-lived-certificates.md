@@ -16,8 +16,7 @@ that CA:
 
 - No static `ssh.private_key` / subject key is configured. Strangsible generates
   an ephemeral subject keypair in memory for each certificate refresh; the
-  private key never leaves the process, and only the public key is signed (and
-  sent to Vault when using the Vault backend).
+  private key never leaves the process, and only the public key is signed.
 - `use_agent` is rejected in certificate mode (there is no static key to pair
   with an agent).
 - `ttl` defaults to `10m` and must be between `1m` and `24h`.
@@ -66,36 +65,6 @@ with strangsible, the public key goes to the hosts:
 # user CA: private key -> strangsible certificate backend, public key -> hosts
 ssh-keygen -t ed25519 -N '' -C strangsible-user-ca -f ssh-user-ca
 ```
-
-## Vault
-
-Or have Vault/OpenBao sign for you:
-
-```yaml
-projects:
-  - name: site
-    path: /opt/strangsible/site
-    ssh:
-      user_cas:
-        - name: lab
-          backend: vault
-          ttl: 15m
-          vault:
-            addr: https://vault.example.com
-            namespace: team-a # optional
-            mount: ssh # default ssh
-            role: strangsible
-            auth_mount: approle # default approle
-            role_id_file: /run/secrets/vault_role_id
-            secret_id_file: /run/secrets/vault_secret_id
-            ca_cert_file: /etc/ssl/vault-ca.pem
-```
-
-Inline `role_id`/`secret_id` work, but files are preferable. Strangsible
-generates an ephemeral subject key for each certificate and sends only its
-public key to Vault; the AppRole token is cached until shortly before expiry.
-The server-level `vault` block for secrets is separate; see
-[Vault secrets](./110-howto-vault-secrets.md).
 
 ## cloud-init: trust the user CA
 

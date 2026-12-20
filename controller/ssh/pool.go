@@ -328,7 +328,7 @@ func (m *Manager) client(ep Endpoint) (*ssh.Client, error) {
 	}
 
 	// Serialize issuance and dialing so concurrent tasks do not each open a
-	// connection or ask Vault to sign the same certificate.
+	// connection or ask the CA to sign the same certificate.
 	m.dialMu.Lock()
 	defer m.dialMu.Unlock()
 	if client, ok := m.liveClient(key); ok {

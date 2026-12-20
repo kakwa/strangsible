@@ -8,7 +8,7 @@
 - Add authentication with local users, OAuth2, OIDC and LDAP, plus configurable identity-to-role resolution and handling of all auth methods from the login page.
 - Add per-project role management and project membership scoping to restrict what each user can see and run.
 - Add self-service API token management.
-- Add secrets and vault integration with versioned secrets, generators, rotation and usage tracking, including an anonymizer/scrubber for secret values.
+- Add secrets management with versioned secrets, generators, rotation and usage tracking, including an anonymizer/scrubber for secret values.
 - Add SSH support for host keys and private keys, git+ssh project synchronization, and ephemeral SSH user certificate providers.
 - Add periodic git synchronization: projects with `git.sync_interval` pull their repository on that interval, in addition to the startup sync and hook endpoint.
 - Add optional git submodule synchronization (`git.submodules_sync`): on every sync the repository's submodules are initialized and updated to the recorded revisions, recursing into nested submodules.

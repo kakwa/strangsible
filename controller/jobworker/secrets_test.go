@@ -268,9 +268,9 @@ var _ = Describe("resolveSecrets", func() {
 	})
 
 	It("fails immediately on a non-not-found error", func() {
-		// A non-not-found failure (a vault read error, a missing vault client)
-		// fails the resolution immediately with the wrapped error.
-		boom := errors.New("vault unavailable")
+		// A non-not-found failure (a store read error) fails the resolution
+		// immediately with the wrapped error.
+		boom := errors.New("store unavailable")
 		provider := &fakeProvider{errs: map[string]error{"bad": boom}}
 		values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"bad"})
 		Expect(err).To(HaveOccurred())
@@ -289,14 +289,14 @@ var _ = Describe("oldValues", func() {
 				store.OldValuesName("plain"): `["old1"]`,
 			},
 			errs: map[string]error{
-				// A vault-type secret never has an old-values companion, and the
-				// lookup must not fail the run for it.
-				store.OldValuesName("vaulted"): store.ErrNotFound,
+				// A secret with no companion never has an old-values entry,
+				// and the lookup must not fail the run for it.
+				store.OldValuesName("plain2"): store.ErrNotFound,
 			},
 		}
 		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
 
-		old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "vaulted": "v"})
+		old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "plain2": "v"})
 		Expect(old).To(ConsistOf(`["old1"]`))
 	})
 })

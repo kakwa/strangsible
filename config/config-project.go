@@ -3,7 +3,6 @@ package cfg
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,7 +180,7 @@ type SSHCertificateSpec struct {
 	// referenced by `ssh.certificate` in .strangsible.yml.
 	Name string `yaml:"name"`
 	// Backend selects how certificates are signed: internal (a local CA
-	// private key) or vault (Vault's SSH secrets engine).
+	// private key).
 	Backend CertificateBackend `yaml:"backend"`
 	// TTL is the requested certificate validity, between 1m and 24h. It
 	// defaults to 10m.
@@ -194,30 +193,12 @@ type SSHCertificateSpec struct {
 	KeyIDPrefix string `yaml:"key_id_prefix,omitempty"`
 	// Internal configures the internal backend.
 	Internal *SSHCertInternalSpec `yaml:"internal,omitempty"`
-	// Vault configures the vault backend.
-	Vault *SSHCertVaultSpec `yaml:"vault,omitempty"`
 }
 
 // SSHCertInternalSpec configures signing with a local CA private key.
 type SSHCertInternalSpec struct {
 	// CAKeyFile is the CA private key in PEM form.
 	CAKeyFile string `yaml:"ca_key_file"`
-}
-
-// SSHCertVaultSpec configures Vault's SSH secrets engine. Credentials can
-// come from YAML or, preferably, from files (e.g. mounted AppRole secrets).
-// File paths resolve against project.yml's directory at load time.
-type SSHCertVaultSpec struct {
-	Addr         string `yaml:"addr"`
-	Namespace    string `yaml:"namespace,omitempty"`
-	Mount        string `yaml:"mount,omitempty"`
-	Role         string `yaml:"role"`
-	AuthMount    string `yaml:"auth_mount,omitempty"`
-	RoleID       string `yaml:"role_id,omitempty"`
-	RoleIDFile   string `yaml:"role_id_file,omitempty"`
-	SecretID     string `yaml:"secret_id,omitempty"`
-	SecretIDFile string `yaml:"secret_id_file,omitempty"`
-	CACertFile   string `yaml:"ca_cert_file,omitempty"`
 }
 
 // SSHHostKeySpec is one host-key verification source declared in
@@ -591,8 +572,8 @@ func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSH
 		}
 		seen[spec.Name] = struct{}{}
 		if !spec.Backend.Valid() {
-			return nil, fmt.Errorf("%s: backend must be %q or %q (got %q)",
-				where, CertificateInternal, CertificateVault, spec.Backend)
+			return nil, fmt.Errorf("%s: backend must be %q (got %q)",
+				where, CertificateInternal, spec.Backend)
 		}
 		if spec.TTL == "" {
 			spec.TTL = "10m"
@@ -609,59 +590,16 @@ func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSH
 			spec.KeyIDPrefix = "strangsible"
 		}
 
-		switch spec.Backend {
-		case CertificateInternal:
-			if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
-				return nil, errors.New(where + ": internal requires internal.ca_key_file")
-			}
-			if spec.Vault != nil {
-				return nil, errors.New(where + ": the internal backend does not take a vault block")
-			}
-			internal := *spec.Internal
-			caKeyFile, err := resolveConfigPath(dir, where, "ca_key_file", internal.CAKeyFile)
-			if err != nil {
-				return nil, err
-			}
-			internal.CAKeyFile = caKeyFile
-			spec.Internal = &internal
-		case CertificateVault:
-			if spec.Vault == nil {
-				return nil, errors.New(where + ": vault requires a vault block")
-			}
-			if spec.Internal != nil {
-				return nil, errors.New(where + ": the vault backend does not take an internal block")
-			}
-			v := spec.Vault
-			u, err := url.Parse(v.Addr)
-			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return nil, fmt.Errorf("%s: vault.addr %q must be an http(s) URL", where, v.Addr)
-			}
-			if v.Role == "" {
-				return nil, errors.New(where + ": vault.role is required")
-			}
-			if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
-				return nil, errors.New(where + ": vault requires role_id/secret_id or role_id_file/secret_id_file")
-			}
-			if v.Mount == "" {
-				v.Mount = "ssh"
-			}
-			if v.AuthMount == "" {
-				v.AuthMount = "approle"
-			}
-			v.RoleIDFile, err = resolveConfigPath(dir, where, "role_id_file", v.RoleIDFile)
-			if err != nil {
-				return nil, err
-			}
-			v.SecretIDFile, err = resolveConfigPath(dir, where, "secret_id_file", v.SecretIDFile)
-			if err != nil {
-				return nil, err
-			}
-			v.CACertFile, err = resolveConfigPath(dir, where, "ca_cert_file", v.CACertFile)
-			if err != nil {
-				return nil, err
-			}
-			spec.Vault = v
+		if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
+			return nil, errors.New(where + ": internal requires internal.ca_key_file")
 		}
+		internal := *spec.Internal
+		caKeyFile, err := resolveConfigPath(dir, where, "ca_key_file", internal.CAKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		internal.CAKeyFile = caKeyFile
+		spec.Internal = &internal
 		out = append(out, spec)
 	}
 	return out, nil
