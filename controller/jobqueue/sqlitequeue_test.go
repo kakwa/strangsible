@@ -2,6 +2,7 @@ package jobqueue
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -48,6 +49,52 @@ var _ = Describe("Open", func() {
 	})
 })
 
+var _ = Describe("EnqueueRun in-flight guard", func() {
+	It("rejects a second run of a pair until the first run finishes", func() {
+		GinkgoT().Parallel()
+
+		started := make(chan struct{}, 8)
+		release := make(chan struct{})
+		dsn := "sqlite://" + filepath.Join(GinkgoT().TempDir(), "river.db")
+		client, err := Open(context.Background(), dsn, 1, func(ctx context.Context, _, _ string, _ uint64, _ bool) error {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		}, zap.NewNop())
+		Expect(err).NotTo(HaveOccurred(), "open sqlite queue")
+		defer client.Close()
+
+		ctx := context.Background()
+		Expect(client.Start(ctx)).NotTo(HaveOccurred(), "start")
+
+		jobID, err := client.EnqueueRun(ctx, "demo", "site", 1, false)
+		Expect(err).NotTo(HaveOccurred(), "first enqueue")
+		Expect(jobID).NotTo(BeEmpty())
+		Eventually(started, "15s", "50ms").Should(Receive(), "the run should start")
+
+		// The pair is marked in flight: a second run of it is rejected while
+		// the first is still working.
+		_, err = client.EnqueueRun(ctx, "demo", "site", 2, false)
+		Expect(err).To(MatchError(ErrRunInFlight), "concurrent run of the pair")
+
+		// A different pair is unaffected.
+		otherID, err := client.EnqueueRun(ctx, "demo", "other", 3, false)
+		Expect(err).NotTo(HaveOccurred(), "different pair should enqueue")
+		Expect(otherID).NotTo(BeEmpty())
+
+		// Once the run finishes its mark is released and the pair is free.
+		close(release)
+		Eventually(func() error {
+			_, err := client.EnqueueRun(ctx, "demo", "site", 4, false)
+			return err
+		}, "15s", "100ms").Should(Succeed(), "the pair should be free after the run finishes")
+	})
+})
+
 var _ = Describe("Client.CancelStaleRuns", func() {
 	It("cancels stale and retryable runs on the sqlite backend", func() {
 		GinkgoT().Parallel()
@@ -60,7 +107,9 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 		old := time.Now().Add(-time.Hour).UTC()
 		ids := make([]int64, 0, 2)
 		for i := 0; i < 2; i++ {
-			jobID, err := client.EnqueueRun(ctx, "stale", "demo", 1, false)
+			// Distinct pairs: the in-flight guard rejects a second run of a
+			// pair whose first run never finished (nothing works these jobs).
+			jobID, err := client.EnqueueRun(ctx, "stale", fmt.Sprintf("demo-%d", i), uint64(i+1), false)
 			Expect(err).NotTo(HaveOccurred(), "enqueue")
 			id, err := strconv.ParseInt(jobID, 10, 64)
 			Expect(err).NotTo(HaveOccurred(), "parse job ID")

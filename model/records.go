@@ -145,6 +145,11 @@ type Store interface {
 	// UpdateRun updates the mutable fields of an existing run (state, job ID,
 	// result). It returns ErrNotFound for an unknown ID.
 	UpdateRun(ctx context.Context, in RunRecord) error
+	// DeleteRun removes one run together with its per-run host and task rows
+	// and clears any task-state link to it. It is used to drop a run record
+	// whose queue job was never inserted (a rejected trigger). It returns
+	// ErrNotFound for an unknown ID.
+	DeleteRun(ctx context.Context, id uint64) error
 	// ListRuns returns up to limit runs, newest first.
 	ListRuns(ctx context.Context, limit int) ([]RunRecord, error)
 	// Run returns one run by ID.

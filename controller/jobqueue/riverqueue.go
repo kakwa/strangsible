@@ -8,6 +8,7 @@ package jobqueue
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -60,6 +61,11 @@ const (
 	// one burst.
 	staleJobAge = 10 * time.Minute
 )
+
+// ErrRunInFlight is returned by EnqueueRun when a run of the same
+// (project, playbook) pair is already queued, retrying, or executing: only
+// one run of a pair may be in flight at a time.
+var ErrRunInFlight = errors.New("riverqueue: run already in flight")
 
 // PlaybookRunArgs is the payload of one playbook run job.
 type PlaybookRunArgs struct {
@@ -121,7 +127,12 @@ type Client struct {
 
 	mu          sync.Mutex
 	sshFailures map[string]sshFailureState
-	logger      *zap.SugaredLogger
+	// inFlight holds the (project, playbook) pairs with a run that is queued,
+	// retrying or executing. A pair is marked when its job is inserted and
+	// released when the run finishes, is canceled, or River gives up on the
+	// job, so only one run of a pair may be in flight at a time.
+	inFlight map[string]struct{}
+	logger   *zap.SugaredLogger
 }
 
 // Open connects to the database at dsn, applies River's migrations and builds
@@ -145,16 +156,27 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 	runWithResult := func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
 		err := run(ctx, project, playbook, runID, check)
 		if queue == nil {
+			// Defensive: jobs only run after Start, which callers invoke
+			// after Open returns, so queue is always set by then.
 			return err
 		}
 		switch {
 		case err == nil:
 			queue.clearSSHBackoff(project, playbook)
+			// The run finished; the pair may run again. A failed run keeps
+			// its mark: River retries it with the same RunID, and the mark
+			// is released by the error handler when River gives up.
+			queue.releaseRun(project, playbook)
 		case errors.Is(err, ansible_playbook_wrapper.ErrSSHConnection):
 			queue.recordSSHFailure(project, playbook)
 		}
 		return err
 	}
+
+	// The error handler releases the in-flight mark when River gives up on a
+	// job; it needs the client, which does not exist until after the River
+	// client is built, so it is attached right below.
+	handler := &sshConnectionErrorHandler{}
 
 	riverWorkers := river.NewWorkers()
 	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
@@ -167,7 +189,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		Queues:       map[string]river.QueueConfig{QueueName: {MaxWorkers: workers}},
 		Workers:      riverWorkers,
 		Logger:       slogLogger,
-		ErrorHandler: sshConnectionErrorHandler{},
+		ErrorHandler: handler,
 	}
 
 	if isPostgres(dsn) {
@@ -181,6 +203,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 			return nil, err
 		}
 		queue = newClient(&pgBackend{client: riverClient, pool: pool}, sugared)
+		handler.client = queue
 	} else {
 		db, err := sql.Open("sqlite", sqliteDriverDSN(dsn))
 		if err != nil {
@@ -195,6 +218,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 			return nil, err
 		}
 		queue = newClient(&sqliteBackend{client: riverClient, db: db}, sugared)
+		handler.client = queue
 	}
 
 	// Scheduled runs enqueued while no server was consuming the queue are not
@@ -215,24 +239,57 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 // sshConnectionErrorHandler stops River from retrying a playbook that failed
 // at the SSH connection: the scheduler will try again after its backoff, and
 // an unreachable host (or a key awaiting approval) cannot be fixed by an
-// immediate retry.
-type sshConnectionErrorHandler struct{}
+// immediate retry. It also releases the pair's in-flight mark whenever River
+// gives up on a job, so a canceled or discarded run does not block the pair
+// forever.
+type sshConnectionErrorHandler struct {
+	// client releases the in-flight marks; set by Open once the client
+	// exists. Jobs only reach the error handler after the client started,
+	// which happens after Open returns.
+	client *Client
+}
 
-func (sshConnectionErrorHandler) HandleError(_ context.Context, _ *rivertype.JobRow, err error) *river.ErrorHandlerResult {
+func (h *sshConnectionErrorHandler) HandleError(_ context.Context, jobRow *rivertype.JobRow, err error) *river.ErrorHandlerResult {
 	if errors.Is(err, ansible_playbook_wrapper.ErrSSHConnection) {
+		// Canceled is terminal: no further attempt runs, so release now.
+		h.release(jobRow)
 		return &river.ErrorHandlerResult{SetCancelled: true}
+	}
+	if jobRow.Attempt >= jobRow.MaxAttempts {
+		// River discards the job after this attempt; no retry will release
+		// the mark.
+		h.release(jobRow)
 	}
 	return nil
 }
 
-func (sshConnectionErrorHandler) HandlePanic(context.Context, *rivertype.JobRow, any, string) *river.ErrorHandlerResult {
+func (h *sshConnectionErrorHandler) HandlePanic(_ context.Context, jobRow *rivertype.JobRow, _ any, _ string) *river.ErrorHandlerResult {
+	if jobRow.Attempt >= jobRow.MaxAttempts {
+		h.release(jobRow)
+	}
 	return nil
+}
+
+// release drops the in-flight mark of the job's pair. It is called only when
+// the job will not run again; a job that will be retried keeps its mark.
+func (h *sshConnectionErrorHandler) release(jobRow *rivertype.JobRow) {
+	if h.client == nil {
+		return
+	}
+	var args PlaybookRunArgs
+	if err := json.Unmarshal(jobRow.EncodedArgs, &args); err != nil {
+		h.client.logger.Errorw("cannot decode job args to release an in-flight run",
+			"job_id", jobRow.ID, "error", err)
+		return
+	}
+	h.client.releaseRun(args.Project, args.Playbook)
 }
 
 func newClient(b backend, logger *zap.SugaredLogger) *Client {
 	return &Client{
 		backend:     b,
 		sshFailures: make(map[string]sshFailureState),
+		inFlight:    make(map[string]struct{}),
 		logger:      logger,
 	}
 }
@@ -502,8 +559,48 @@ func (b *sqliteBackend) Close()                          { _ = b.db.Close() }
 // EnqueueRun adds a job that runs the named playbook of the named project. It
 // returns the River job ID, and carries runID in the payload so the worker can
 // mark that run record as running.
+//
+// Only one run of a (project, playbook) pair may be in flight: the pair is
+// marked before the job is inserted and stays marked until the run finishes,
+// is canceled, or River gives up on the job. EnqueueRun reports
+// ErrRunInFlight when the pair is already marked.
 func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
-	return c.backend.EnqueueRun(ctx, project, playbook, runID, check)
+	key := runKey(project, playbook)
+	c.mu.Lock()
+	if _, ok := c.inFlight[key]; ok {
+		c.mu.Unlock()
+		return "", fmt.Errorf("%w: %s/%s", ErrRunInFlight, project, playbook)
+	}
+	c.inFlight[key] = struct{}{}
+	c.mu.Unlock()
+
+	jobID, err := c.backend.EnqueueRun(ctx, project, playbook, runID, check)
+	if err != nil {
+		// The job never reached the queue, so the pair is not in flight.
+		// While the mark was held no other enqueue could have taken it, so
+		// this cannot release a mark belonging to a different job.
+		c.mu.Lock()
+		delete(c.inFlight, key)
+		c.mu.Unlock()
+		return "", err
+	}
+	return jobID, nil
+}
+
+// releaseRun removes the in-flight mark of a pair whose run has finished, was
+// canceled, or was given up on, so the pair can run again. It logs when the
+// pair was not marked, which would mean a release without a matching enqueue.
+func (c *Client) releaseRun(project, playbook string) {
+	key := runKey(project, playbook)
+	c.mu.Lock()
+	_, ok := c.inFlight[key]
+	delete(c.inFlight, key)
+	c.mu.Unlock()
+
+	if !ok {
+		c.logger.Errorw("releasing an unmarked in-flight run",
+			"project", project, "playbook", playbook)
+	}
 }
 
 // CancelRun marks a queued or running job as canceled. River cancels the

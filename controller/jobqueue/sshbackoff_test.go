@@ -2,6 +2,7 @@ package jobqueue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -10,8 +11,19 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"go.uber.org/zap"
 )
+
+// jobRowFor builds a job row whose encoded args name the given pair, the way
+// River hands job state to the error handler.
+func jobRowFor(project, playbook string) *rivertype.JobRow {
+	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: 42})
+	if err != nil {
+		panic(err)
+	}
+	return &rivertype.JobRow{ID: 1, Attempt: 1, MaxAttempts: 3, EncodedArgs: args}
+}
 
 type stubBackend struct {
 	enqueued  []string
@@ -74,14 +86,40 @@ var _ = Describe("sshBackoffDuration", func() {
 
 var _ = Describe("sshConnectionErrorHandler", func() {
 	It("cancels SSH failures and leaves ordinary errors and panics to River's retry policy", func() {
-		h := sshConnectionErrorHandler{}
+		h := &sshConnectionErrorHandler{}
 		ctx := context.Background()
 
-		res := h.HandleError(ctx, nil, fmt.Errorf("run failed: %w", ansible_playbook_wrapper.ErrSSHConnection))
+		res := h.HandleError(ctx, jobRowFor("demo", "bootstrap"), fmt.Errorf("run failed: %w", ansible_playbook_wrapper.ErrSSHConnection))
 		Expect(res).NotTo(BeNil(), "SSH failure must be canceled")
 		Expect(res.SetCancelled).To(BeTrue())
-		Expect(h.HandleError(ctx, nil, errors.New("ordinary playbook failure"))).To(BeNil(), "ordinary failure should use River's retry policy")
-		Expect(h.HandlePanic(ctx, nil, "boom", "")).To(BeNil(), "panic should use River's retry policy")
+		Expect(h.HandleError(ctx, jobRowFor("demo", "bootstrap"), errors.New("ordinary playbook failure"))).To(BeNil(), "ordinary failure should use River's retry policy")
+		Expect(h.HandlePanic(ctx, jobRowFor("demo", "bootstrap"), "boom", "")).To(BeNil(), "panic should use River's retry policy")
+	})
+
+	It("releases the in-flight mark only when the job will not run again", func() {
+		c := newClient(&stubBackend{}, zap.NewNop().Sugar())
+		h := &sshConnectionErrorHandler{client: c}
+		ctx := context.Background()
+
+		// Canceled SSH failure: terminal, released immediately.
+		c.inFlight[runKey("demo", "bootstrap")] = struct{}{}
+		Expect(h.HandleError(ctx, jobRowFor("demo", "bootstrap"),
+			fmt.Errorf("run failed: %w", ansible_playbook_wrapper.ErrSSHConnection))).NotTo(BeNil())
+		Expect(c.inFlight).NotTo(HaveKey(runKey("demo", "bootstrap")), "canceled run must release its mark")
+
+		// Ordinary error on the last attempt: River discards the job, so the
+		// mark must be released or the pair stays blocked forever.
+		c.inFlight[runKey("demo", "site")] = struct{}{}
+		last := jobRowFor("demo", "site")
+		last.Attempt = last.MaxAttempts
+		Expect(h.HandleError(ctx, last, errors.New("ordinary playbook failure"))).To(BeNil())
+		Expect(c.inFlight).NotTo(HaveKey(runKey("demo", "site")), "discarded run must release its mark")
+
+		// Ordinary error with attempts left: the retry runs with the same
+		// mark, so it must be kept.
+		c.inFlight[runKey("demo", "other")] = struct{}{}
+		Expect(h.HandleError(ctx, jobRowFor("demo", "other"), errors.New("ordinary playbook failure"))).To(BeNil())
+		Expect(c.inFlight).To(HaveKey(runKey("demo", "other")), "a retryable run keeps its mark")
 	})
 })
 
@@ -97,5 +135,6 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 	})
 })
 
-// Keep the handler interface assertion here so signature changes are caught.
-var _ river.ErrorHandler = sshConnectionErrorHandler{}
+// Keep the handler interface assertion here so signature changes are caught:
+// the handler is wired as a pointer because it references the queue client.
+var _ river.ErrorHandler = &sshConnectionErrorHandler{}

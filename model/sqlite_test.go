@@ -212,6 +212,44 @@ var _ = Describe("SQLite round trip", func() {
 // returns an error, so River re-runs the job with the same run ID. Finalizing
 // that run again must replace the first attempt's per-run rows instead of
 // inserting duplicate primary keys.
+var _ = Describe("DeleteRun", func() {
+	It("removes a run with its child rows and rejects unknown IDs", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "strangsible.db")
+		d, err := Open(context.Background(), path)
+		Expect(err).ToNot(HaveOccurred(), "Open(%q)", path)
+		defer d.Close()
+
+		ctx := context.Background()
+		rec := RunRecord{Project: "home", Playbook: "site.yml", State: RunStateQueued}
+		Expect(d.CreateRun(ctx, &rec)).ToNot(HaveOccurred())
+		Expect(d.SaveRun(ctx, RunInput{
+			Run:   rec,
+			Hosts: []HostRunRecord{{Project: "home", Host: "web1", Status: "ok", Ok: 1}},
+			Tasks: []TaskStateRecord{{Project: "home", Host: "web1", Task: "install nginx", Status: "changed"}},
+		})).ToNot(HaveOccurred())
+
+		Expect(d.DeleteRun(ctx, rec.ID)).To(Succeed())
+		_, err = d.Run(ctx, rec.ID)
+		Expect(errors.Is(err, ErrNotFound)).To(BeTrue(), "the run should be gone")
+		var hostRuns int64
+		Expect(d.gdb.WithContext(ctx).Model(&HostRun{}).
+			Where("run_id = ?", rec.ID).Count(&hostRuns).Error).To(Succeed())
+		Expect(hostRuns).To(BeZero(), "per-host rows should go with the run")
+		// The latest task state survives, but must not link to the deleted run.
+		var linked int64
+		Expect(d.gdb.WithContext(ctx).Model(&TaskState{}).
+			Where("last_run_id = ?", rec.ID).Count(&linked).Error).To(Succeed())
+		Expect(linked).To(BeZero(), "task states must not link to a deleted run")
+		runs, err := d.ListRuns(ctx, 10)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(runs).To(BeEmpty())
+
+		// Deleting an unknown (or already deleted) ID is reported, not
+		// silently ignored.
+		Expect(errors.Is(d.DeleteRun(ctx, rec.ID), ErrNotFound)).To(BeTrue())
+	})
+})
+
 var _ = Describe("SaveRun retry", func() {
 	It("replaces the first attempt's rows on a re-finalized run", func() {
 		ctx := context.Background()

@@ -478,6 +478,21 @@ func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQ
 		}
 		jobID, err := jobQueue.EnqueueRun(ctx, project, playbook, record.ID, false)
 		if err != nil {
+			if errors.Is(err, jobqueue.ErrRunInFlight) {
+				// A manual run (or an earlier tick's run) is still in
+				// flight for this pair; skip this one. Drop the record
+				// reserved for the rejected job so it does not linger as
+				// queued forever: retention pruning keeps queued runs.
+				if delErr := st.DeleteRun(ctx, record.ID); delErr != nil && !errors.Is(delErr, store.ErrNotFound) {
+					logging.WithComponent(lg, logging.ComponentDB).Warnw(
+						"failed to drop run record of a rejected scheduled run",
+						"run", record.ID, "error", delErr)
+				}
+				logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
+					"skipping scheduled run, one is already in flight",
+					"project", project, "playbook", playbook)
+				return nil
+			}
 			return err
 		}
 		record.JobID = jobID

@@ -191,6 +191,23 @@ var _ = Describe("Playbook Run Trigger", func() {
 			"/api/v1/projects/home/playbooks/other/runs/"+strconv.FormatUint(out.RunID, 10)).Code).
 			To(Equal(http.StatusNotFound))
 	})
+
+	It("answers 409 and drops the reserved run record when the pair is in flight", func() {
+		st := testutil.OpenDB(GinkgoT(), "api-trigger-inflight")
+		GinkgoT().Cleanup(func() { _ = st.Close() })
+		enq := &recordingEnqueuer{err: jobqueue.ErrRunInFlight}
+		s := newRunTestServer(GinkgoT(), st, enq)
+
+		rec := postJSON(GinkgoT(), s, siteRunsPath, `{"comment":"duplicate"}`, nil)
+		Expect(rec.Code).To(Equal(http.StatusConflict), "body %s", rec.Body.String())
+		Expect(enq.calls).To(HaveLen(1))
+
+		// The record reserved for the rejected job must be dropped: retention
+		// pruning keeps queued runs forever, so it would linger otherwise.
+		runs, err := st.ListRuns(context.Background(), 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runs).To(BeEmpty(), "the orphaned run record should be deleted")
+	})
 })
 
 var _ = Describe("Host Run Trigger", func() {

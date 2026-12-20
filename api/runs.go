@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kakwa/strangsible/controller/jobqueue"
 	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
@@ -90,6 +92,13 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	}
 	jobID, err := s.ctl.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
 	if err != nil {
+		if errors.Is(err, jobqueue.ErrRunInFlight) {
+			// The record was reserved for a job that will never run. Drop
+			// it: retention pruning keeps queued runs forever, so leaving
+			// it would pollute the run history.
+			s.dropOrphanedRun(c.Request().Context(), record.ID)
+			return errConflict(fmt.Sprintf("a run of %s/%s is already in flight", project, playbook))
+		}
 		return errInternal(err)
 	}
 	record.JobID = jobID
@@ -109,6 +118,18 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 		Comment:  req.Comment,
 		Limit:    req.Limit,
 	})
+}
+
+// dropOrphanedRun removes a run record whose queue job was never inserted.
+// A failure here only leaves a queued record behind; it must not mask the
+// error the caller is answering with.
+func (s *Server) dropOrphanedRun(ctx context.Context, runID uint64) {
+	if err := s.ctl.Store.DeleteRun(ctx, runID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if s.logger != nil {
+			s.logger.Warnw("failed to drop run record of a rejected run",
+				"run", runID, "error", err)
+		}
+	}
 }
 
 // scopedRunDetail loads one run and checks that it belongs to the current
@@ -250,6 +271,7 @@ func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskR
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or playbook"
+// @Failure 409 {object} apiError "a run of the pair is already in flight"
 // @Failure 500 {object} apiError "store or queue error"
 // @Failure 503 {object} apiError "run triggering unavailable"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [post]

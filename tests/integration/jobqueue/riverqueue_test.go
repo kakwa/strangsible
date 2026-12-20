@@ -154,6 +154,54 @@ var _ = Describe("Client", func() {
 
 		Expect(c.Stop(ctx)).To(Succeed())
 	})
+
+	// TestClientInFlightGuard checks that only one run of a (project,
+	// playbook) pair is queued at a time: a second enqueue while the first
+	// run is still working is rejected, and the pair becomes enqueueable
+	// again once the run finishes.
+	It("rejects a concurrent run of the same pair and frees it when the run finishes", func() {
+		ctx := context.Background()
+
+		started := make(chan struct{}, 8)
+		release := make(chan struct{})
+		c := openTestClient(GinkgoT(), 1, func(ctx context.Context, _, _ string, _ uint64, _ bool) error {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		})
+
+		_, err := c.EnqueueRun(ctx, "t1", "pb1", 21, false)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(c.Start(ctx)).To(Succeed())
+
+		select {
+		case <-started:
+		case <-time.After(30 * time.Second):
+			Fail("timed out waiting for the run to start")
+			return
+		}
+
+		// The pair is marked in flight: a second run of it is rejected while
+		// the first is still working.
+		_, err = c.EnqueueRun(ctx, "t1", "pb1", 22, false)
+		Expect(errors.Is(err, jobqueue.ErrRunInFlight)).To(BeTrue(), "want ErrRunInFlight, got %v", err)
+		// A different pair is unaffected.
+		_, err = c.EnqueueRun(ctx, "t2", "pb1", 23, false)
+		Expect(err).ToNot(HaveOccurred())
+
+		// Once the run finishes its mark is released and the pair is free.
+		close(release)
+		Eventually(func() error {
+			_, err := c.EnqueueRun(ctx, "t1", "pb1", 24, false)
+			return err
+		}, "30s", "100ms").Should(Succeed(), "the pair should be free after the run finishes")
+
+		Expect(c.Stop(ctx)).To(Succeed())
+	})
 })
 
 // TestOpenUnreachable covers Open's failure path: the pool is created lazily,

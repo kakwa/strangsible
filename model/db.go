@@ -249,6 +249,43 @@ func (d *DB) UpdateRun(ctx context.Context, in RunRecord) error {
 	return nil
 }
 
+func (d *DB) DeleteRun(ctx context.Context, id uint64) error {
+	tx := d.gdb.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	rollback := func(err error) error {
+		tx.Rollback()
+		return err
+	}
+	// The foreign keys cascade on PostgreSQL, but SQLite does not enforce
+	// them, so the child rows are removed explicitly, as PruneRuns does.
+	// Task-state rows survive the run and keep the latest state: clear their
+	// link to this run instead of deleting them (the foreign key is ON DELETE
+	// SET NULL).
+	if err := tx.Model(&TaskState{}).Where("last_run_id = ?", id).
+		Update("last_run_id", nil).Error; err != nil {
+		return rollback(fmt.Errorf("clear task state run links: %w", err))
+	}
+	if err := tx.Where("run_id = ?", id).Delete(&HostRun{}).Error; err != nil {
+		return rollback(fmt.Errorf("delete host run history: %w", err))
+	}
+	if err := tx.Where("run_id = ?", id).Delete(&TaskRunResult{}).Error; err != nil {
+		return rollback(fmt.Errorf("delete task results: %w", err))
+	}
+	res := tx.Where("id = ?", id).Delete(&RunRecord{})
+	if res.Error != nil {
+		return rollback(fmt.Errorf("delete run: %w", res.Error))
+	}
+	if res.RowsAffected == 0 {
+		return rollback(ErrNotFound)
+	}
+	if err := tx.Commit().Error; err != nil {
+		return fmt.Errorf("commit run deletion: %w", err)
+	}
+	return nil
+}
+
 func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	// A run normally gets its ID from CreateRun before its queue job is
 	// inserted. Allocate one here too so inserting a completed run directly
