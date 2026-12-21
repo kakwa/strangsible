@@ -99,7 +99,7 @@ def _strangsible_reset_ansible():
     # load_extra_vars and load_options_vars memoize their parsed result in a
     # function attribute on first use. Without clearing them, the first Run's
     # --extra-vars (or the absence of any) is served to every later Run in the
-    # process, so a secret file injected for a later Run would be ignored.
+    # process, so the options vars of a later Run would be ignored.
     _strangsible_vars.load_extra_vars.extra_vars = None
     _strangsible_vars.load_options_vars.options_vars = None
 

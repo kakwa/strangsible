@@ -19,7 +19,7 @@ import (
 // playbooks; it only records their results in the store.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 	return ansible_playbook_wrapper.Result{}, nil
 }
 

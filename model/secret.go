@@ -11,16 +11,10 @@ import (
 )
 
 // MaxSecretValues bounds how many values a secret keeps: the most recent
-// ones, the oldest being evicted first. Every value in the list — current
-// and past — is masked in run output, so a secret's rotation history can
-// live inline in the record instead of a companion.
+// ones, the oldest being evicted first. Rotation history lives inline in the record.
 const MaxSecretValues = 10
 
-// SecretRecord is one named secret document stored in the database, scoped to
-// a project. Playbooks declare the names they need in .strangsible.yml; the worker
-// resolves the values at run time and injects them under the strangsible_secrets
-// variable, so secret material never has to live on the project checkout's
-// disk.
+// SecretRecord is one named secret stored per project; its templated fields reference values as {{ .Secrets.<name> }}, resolved at config load.
 type SecretRecord struct {
 	ID        uint64  `gorm:"primaryKey"`
 	ProjectID uint64  `gorm:"not null;index;uniqueIndex:idx_secrets_project_name,priority:1"`

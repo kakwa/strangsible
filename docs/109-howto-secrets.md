@@ -5,11 +5,11 @@ title: 'Manage secrets'
 
 # Manage secrets
 
-Strangsible keeps encrypted values in the database and injects them into playbook
-runs as variables, so playbooks never carry credentials in their files. This
-guide covers storing secret values, how playbooks consume them, and how run
-output masks them. For the endpoint list and field details, see
-[Secrets reference](./206-reference-secrets.md).
+Strangsible keeps encrypted values in the database and renders them into the
+project configuration as `{{ .Secrets.<name> }}`, so playbooks never carry
+credentials in their files. This guide covers storing secret values and how
+project configuration consumes them. For the endpoint list and field details,
+see [Secrets reference](./206-reference-secrets.md).
 
 ## 1. Store a secret
 
@@ -31,7 +31,7 @@ curl -X POST localhost:8080/api/v1/projects/site/secrets \
 ```
 
 Names must match `[A-Za-z0-9._-]`. A secret keeps a list of at most 10 values;
-the last one is the current value that runs receive. `settings` is stored as
+the last one is the current value. `settings` is stored as
 jsonb and never interpreted by the server — it is free-form configuration the
 operator attaches to the secret.
 
@@ -40,26 +40,30 @@ Keys added per project are listed with
 creation. The API never returns a secret value: list, get, create and update
 responses carry only the identity (name, settings, update time).
 
-## 2. Consume the secret in a playbook
+## 2. Consume a secret in the project
 
-A playbook declares the secret names it uses; the worker resolves them at run
-time and injects one `strangsible_secrets` variable:
+The templated fields of `.strangsible.yml` — `working_dir`, `playbook`,
+`inventory`, `schedule` and `schedule_jitter` — reference the project's
+stored secrets as `{{ .Secrets.<name> }}`:
 
 ```yaml
 # .strangsible.yml
+working_dir: 'sites/{{ .Secrets.env }}'
 playbooks:
   - name: demo
-    playbook: site.yml
-    secrets: [db_creds]
+    playbook: '{{ .Secrets.playbook }}.yml'
+    inventory: inventory
 ```
 
-```jinja
-{{ strangsible_secrets.db_creds }}
-```
+Only secrets attached to the project are available; a field that references a
+secret that is not stored fails the project load. Values are resolved when
+the configuration is loaded or reloaded — at server startup, when a git hook
+re-syncs the checkout or when an operator reloads the project — so a new or
+rotated secret takes effect with the next load.
 
-A missing secret fails the run before any task starts. Only secrets attached to
-the run's project are present; values are injected in memory for the run and
-are not written to disk.
+The rendered value becomes part of the project configuration, so it can show
+up in run records and process arguments; treat it like any other
+configuration value.
 
 ## 3. Manage stored secrets
 
@@ -78,22 +82,19 @@ DELETE /api/v1/projects/{project}/secrets/{name}
 - **Update** appends the request's values to the secret's list (a value equal
   to the current last one is skipped) and replaces the settings only when the
   request carries them. This is how a secret is rotated: store the new value
-  with `PUT`, and runs pick it up from then on.
+  with `PUT`, and the project picks it up at the next load or reload.
 - **Delete** removes the secret and its value history.
 
-## 4. Storage and masking
+## 4. Storage
 
 Values are stored in the database, encrypted at rest (AES-GCM, always on). A
 secret keeps up to 10 values inline; when the list grows past that, the oldest
-is evicted.
+is evicted. The API never returns values: responses carry only the secret's
+identity (name, settings, update time).
 
-Secret values are replaced with `******` in task diffs, errors, facts and the
-4 KiB failure tail before logging or storage. Every value of every resolved
-secret is masked — the current one and the ones a rotation replaced — so a
-rotated secret keeps being masked after rotation.
-
-Only names cross the master/worker RPC boundary. The worker writes values to a
-per-run `0600` extra-vars file and deletes it afterwards.
+Values are resolved from the store when the project configuration is loaded
+or reloaded, on both the master and the worker; they never cross the
+master→worker RPC path and are not written to disk by the run workflow.
 
 ## Where to go next
 

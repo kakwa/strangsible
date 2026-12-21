@@ -24,16 +24,12 @@ type Server struct {
 	mu     sync.Mutex
 	runner *ansible_playbook_wrapper.Runner
 	multi  *ssh.Multi
-	// secrets resolves the values of a run's declared secret names; it is nil
-	// when the worker has no store, in which case no playbook may declare
-	// secrets.
-	secrets SecretProvider
 	// facts lists the stored hosts and their facts for runs that opt into
 	// external facts; it is nil when the worker has no store, in which case
 	// no playbook may request external facts.
 	facts ExternalFactsProvider
-	// scratch is the worker's private directory, where the per-run secrets
-	// file is created and removed.
+	// scratch is the worker's private directory, where the per-run extra
+	// files (such as the external facts file) are created and removed.
 	scratch string
 	// refresh re-resolves the worker's projects and swaps in SSH managers
 	// for playbooks that appeared after startup (e.g. a .strangsible.yml that
@@ -45,25 +41,24 @@ type Server struct {
 }
 
 // NewServer returns the worker service backed by the given runner. multi may
-// be nil when no playbook uses the Go-managed SSH transport. secrets may be
-// nil when the worker has no store; scratch is the worker's private directory
-// (used for the per-run secrets file) and may be empty when the system temp
-// dir is used.
-func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secrets SecretProvider, scratch string, logger *zap.Logger) *Server {
+// be nil when no playbook uses the Go-managed SSH transport. scratch is the
+// worker's private directory (used for the per-run extra files) and may be
+// empty when the system temp dir is used.
+func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, scratch string, logger *zap.Logger) *Server {
 	if scratch == "" {
 		scratch = os.TempDir()
 	}
 	// The runner chdirs into the playbook's directory before invoking
-	// ansible, so the per-run secrets file is referenced from there. It must
-	// therefore be addressed by an absolute path, otherwise the relative
-	// scratch path resolves against the playbook directory and is not found.
+	// ansible, so the per-run extra files are referenced from there. They
+	// must therefore be addressed by an absolute path, otherwise the
+	// relative scratch path resolves against the playbook directory and is
+	// not found.
 	if abs, err := filepath.Abs(scratch); err == nil {
 		scratch = abs
 	}
 	return &Server{
 		runner:  runner,
 		multi:   multi,
-		secrets: secrets,
 		scratch: scratch,
 		logger:  logging.WithComponent(logger, logging.ComponentWorker),
 	}
@@ -72,8 +67,7 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secret
 // WithExternalFacts sets the provider that resolves a run's external facts
 // (the stored facts of every project host). It is a setter rather than a
 // NewServer parameter because most workers never serve a run that needs it;
-// with no provider a run that requests external facts fails, like a run that
-// declares secrets on a worker without a store.
+// with no provider a run that requests external facts fails.
 func (s *Server) WithExternalFacts(p ExternalFactsProvider) *Server {
 	s.facts = p
 	return s
@@ -95,19 +89,11 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	args, anon, cleanup, err := s.injectSecrets(req)
-	defer cleanup()
-	if err != nil {
-		s.logger.Errorw("worker secret injection failed",
-			"working_dir", req.WorkingDir,
-			"secrets", req.Secrets,
-			"error", err,
-		)
-		return RunReply{Error: err.Error()}
-	}
+	args := req.Args
 
 	if req.ExternalFacts {
 		var factsCleanup func()
+		var err error
 		args, factsCleanup, err = s.injectExternalFacts(req, args)
 		if factsCleanup != nil {
 			defer factsCleanup()
@@ -161,10 +147,9 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	}
 
 	result, err := s.runner.RunDir(req.WorkingDir, args...)
-	redactResult(&result, anon)
 	reply := RunReply{
 		ExitCode:    result.ExitCode,
-		Error:       redactString(anon, errorString(err)),
+		Error:       errorString(err),
 		DisplayTail: result.DisplayTail,
 		Facts:       result.Facts,
 		Errors:      result.Errors,

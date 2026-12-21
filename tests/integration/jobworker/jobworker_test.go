@@ -15,7 +15,6 @@ import (
 	"github.com/kakwa/strangsible/controller/jobworker"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
-	"github.com/kakwa/strangsible/utils/redact"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -88,11 +87,9 @@ func newStore(t GinkgoTInterface) *store.DB {
 	return st
 }
 
-// newServer builds a worker over the shared runner. secrets and facts may be
-// nil; when facts is non-nil it is attached through WithExternalFacts, so the
-// setter itself is exercised by every facts spec.
-func newServer(secrets jobworker.SecretProvider, facts jobworker.ExternalFactsProvider) *jobworker.Server {
-	s := jobworker.NewServer(runner, nil, secrets, scratch, zap.NewNop())
+// newServer builds a worker over the shared runner, attaching facts when non-nil.
+func newServer(facts jobworker.ExternalFactsProvider) *jobworker.Server {
+	s := jobworker.NewServer(runner, nil, scratch, zap.NewNop())
 	if facts != nil {
 		s = s.WithExternalFacts(facts)
 	}
@@ -140,7 +137,7 @@ var _ = Describe("Jobworker", func() {
       ansible.builtin.debug:
         msg: hello
 `)
-		srv := newServer(nil, nil)
+		srv := newServer(nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb),
 		})
@@ -164,7 +161,7 @@ var _ = Describe("Jobworker", func() {
       ansible.builtin.fail:
         msg: expected failure
 `)
-		srv := newServer(nil, nil)
+		srv := newServer(nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb),
 		})
@@ -178,113 +175,6 @@ var _ = Describe("Jobworker", func() {
 		Expect(reply.DisplayTail).To(ContainSubstring("expected failure"))
 	})
 
-	It("injects an internal secret, and masks it in the reported diff", func() {
-		pid, err := st.ProjectID(ctx, "home")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "db", Values: []string{"s3cr3t-value-xyz"},
-		})).To(Succeed())
-
-		// The playbook writes the secret to a file: the file proves the raw
-		// value reached the playbook, the reported diff proves it is masked.
-		pb := echoPlaybook("echo_secret.yml", "password={{ strangsible_secrets.db }}", "echo_secret_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db"},
-		})
-		skipIfAnsibleMissing(GinkgoT(), reply)
-		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
-		Expect(reply.ExitCode).To(Equal(0))
-		Expect(reply.Tasks).To(HaveLen(1))
-		Expect(reply.Tasks[0].Status).To(Equal("changed"))
-		// The raw value reached the playbook...
-		out, err := os.ReadFile(filepath.Join(pbdir, "echo_secret_out.txt"))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(string(out)).To(ContainSubstring("s3cr3t-value-xyz"))
-		// ...but the reported diff is masked.
-		Expect(reply.Tasks[0].Diff).To(ContainSubstring(redact.Mask))
-		Expect(reply.Tasks[0].Diff).ToNot(ContainSubstring("s3cr3t-value-xyz"))
-	})
-
-	It("exposes a JSON secret value as a structured variable", func() {
-		pid, err := st.ProjectID(ctx, "home")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "cfg", Values: []string{`{"port": 5432, "name": "main"}`},
-		})).To(Succeed())
-
-		pb := echoPlaybook("echo_json.yml", "port={{ strangsible_secrets.cfg.port }}", "echo_json_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"cfg"},
-		})
-		skipIfAnsibleMissing(GinkgoT(), reply)
-		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
-		Expect(reply.ExitCode).To(Equal(0))
-		out, err := os.ReadFile(filepath.Join(pbdir, "echo_json_out.txt"))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(string(out)).To(ContainSubstring("port=5432"))
-	})
-
-	It("keeps masking the old value of a rotated secret", func() {
-		pid, err := st.ProjectID(ctx, "home")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(st.AddSecret(ctx, store.SecretRecord{
-			ProjectID: pid, Name: "rot", Values: []string{"old-value-abc"},
-		})).To(Succeed())
-		// Rotate: the old value stays in the secret's list ahead of the new
-		// one and must keep being masked out of run output.
-		_, err = st.UpdateSecret(ctx, pid, "rot", nil, []string{"new-value-def"})
-		Expect(err).ToNot(HaveOccurred())
-
-		// The playbook echoes the old value literally, as stale output
-		// would.
-		pb := echoPlaybook("echo_old.yml", "stale=old-value-abc", "echo_old_out.txt")
-		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"rot"},
-		})
-		skipIfAnsibleMissing(GinkgoT(), reply)
-		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
-		Expect(reply.Tasks).To(HaveLen(1))
-		Expect(reply.Tasks[0].Diff).To(ContainSubstring(redact.Mask))
-		Expect(reply.Tasks[0].Diff).ToNot(ContainSubstring("old-value-abc"))
-		Expect(reply.Tasks[0].Diff).ToNot(ContainSubstring("new-value-def"))
-	})
-
-	It("fails a run whose declared secret is not stored", func() {
-		pb := writePlaybook(GinkgoT(), "hello_missing.yml", `
-- hosts: localhost
-  gather_facts: false
-  tasks:
-    - name: Say hello
-      ansible.builtin.debug:
-        msg: hello
-`)
-		srv := newServer(jobworker.NewStoredSecretProvider(st), nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"nope"},
-		})
-		Expect(reply.Error).To(ContainSubstring("not found"))
-		Expect(reply.Error).To(ContainSubstring("nope"))
-	})
-
-	It("fails a run with declared secrets on a worker without a store", func() {
-		pb := writePlaybook(GinkgoT(), "hello_nostore.yml", `
-- hosts: localhost
-  gather_facts: false
-  tasks:
-    - name: Say hello
-      ansible.builtin.debug:
-        msg: hello
-`)
-		srv := newServer(nil, nil)
-		reply := srv.RunPlaybook(jobprotocol.RunArgs{
-			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), Secrets: []string{"db"},
-		})
-		Expect(reply.Error).To(ContainSubstring("no store"))
-	})
-
 	It("fails a run with requested external facts on a worker without a facts store", func() {
 		pb := writePlaybook(GinkgoT(), "hello_nofacts.yml", `
 - hosts: localhost
@@ -294,7 +184,7 @@ var _ = Describe("Jobworker", func() {
       ansible.builtin.debug:
         msg: hello
 `)
-		srv := newServer(nil, nil)
+		srv := newServer(nil)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), ExternalFacts: true,
 		})
@@ -322,7 +212,7 @@ var _ = Describe("Jobworker", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		pb := echoPlaybook("echo_fact.yml", "os={{ external_fact.web1.ansible_os_family }}", "echo_fact_out.txt")
-		srv := newServer(nil, st)
+		srv := newServer(st)
 		reply := srv.RunPlaybook(jobprotocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), ExternalFacts: true,
 		})

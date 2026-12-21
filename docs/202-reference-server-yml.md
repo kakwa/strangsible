@@ -113,14 +113,14 @@ See [Set up OIDC authentication](./104-howto-oidc-auth.md).
 
 Available Strangsible roles, in increasing order of privilege:
 
-| Role             | Grants                                                                                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                                        |
-| `viewer`         | Read projects, runs and hosts.                                                                                                                                                           |
-| `machine`        | A machine-to-machine identity: viewer reads plus the project sync hook; it cannot trigger runs or manage resources.                                                                                                     |
-| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                             |
-| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
-| `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
+| Role             | Grants                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                   |
+| `viewer`         | Read projects, runs and hosts.                                                                                      |
+| `machine`        | A machine-to-machine identity: viewer reads plus the project sync hook; it cannot trigger runs or manage resources. |
+| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                        |
+| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.               |
+| `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                      |
 
 Resolution takes the **highest** of the default role, the roles mapped for each of the identity's groups and — for a local account — the roles stored with the account itself; a lower mapping never downgrades. Local accounts carry their roles with them (set with `strangsible-server user add --role` / `user update --role`), so `auth.roles.default` is only their fallback. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
 

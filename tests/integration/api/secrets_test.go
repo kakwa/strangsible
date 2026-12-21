@@ -77,8 +77,7 @@ var _ = Describe("Secret CRUD", func() {
 		Expect(list[0].UpdatedAt).ToNot(BeZero())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 
-		// Rotation appends the new value to the secret's list, so the value it
-		// replaces stays masked in run output; the response never carries it.
+		// Rotation appends the new value; the response never carries it.
 		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"values":["s3cr3t-v2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("s3cr3t-v2"))

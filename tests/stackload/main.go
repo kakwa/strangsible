@@ -1,5 +1,5 @@
 // Command stackload prepares the database of the docker-compose test stack:
-// it creates the schema, loads the test dataset (the projects and internal
+// it creates the schema, loads the test dataset (the projects and demo
 // secrets of tests/project.yml) and loads the shared Ed25519 SSH key of
 // docker-compose/ssh/ into every project. It goes through the real store
 // APIs (the same ones the server uses at startup), so the generated rows are
@@ -15,8 +15,8 @@
 // Commands:
 //
 //	init     open the database and create the schema (store.Open migrates)
-//	dataset  sync the projects from tests/project.yml and load the internal
-//	         secrets the playbooks declare
+//	dataset  sync the projects from tests/project.yml and load the demo
+//	         secrets of secretsFor
 //	keys     load the Ed25519 private key from docker-compose/ssh/ into every
 //	         project, under the name "deploy"
 //	all      everything above, in order (the default)
@@ -63,15 +63,13 @@ type options struct {
 	Reset   bool
 }
 
-// secretSpec is one internal secret the test dataset loads.
+// secretSpec is one secret the test dataset loads.
 type secretSpec struct {
 	Name  string
 	Value string
 }
 
-// secretsFor lists the internal secrets the test dataset loads per project.
-// stack-multi's playbook declares marker_secret in .strangsible.yml and fails
-// the run before any task starts if it is missing.
+// secretsFor lists the demo secrets loaded per project; the playbooks do not reference them, they feed the Secrets UI and API.
 var secretsFor = map[string][]secretSpec{
 	"stack-multi": {{Name: "marker_secret", Value: "demo-secret-value"}},
 }

@@ -7,12 +7,11 @@
 # directory carries its own .strangsible.yml with its named playbooks. Relative
 # paths resolve against this file's directory (tests/). The projects target
 # the simulated nodes of docker-compose/docker-compose.yml (see
-# docker-compose/README.md); their SSH key and the internal secret are
+# docker-compose/README.md); their SSH key and the demo secret are
 # loaded into the database by the loader tool (go run ./tests/stackload).
 
 projects:
-  # Three hosts (node-1..node-3): an always-changed playbook that also
-  # proves internal-secret injection (strangsible_secrets.marker_secret).
+  # Three hosts (node-1..node-3): an always-changed playbook.
   - name: stack-multi
     path: ./stack-multi
 

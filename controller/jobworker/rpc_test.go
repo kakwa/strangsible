@@ -75,7 +75,7 @@ var _ = Describe("RPCServer", func() {
 
 		Expect(cli.Ping(context.Background())).To(Succeed())
 
-		result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", nil, false, "-m", "debug")
+		result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", false, "-m", "debug")
 		Expect(err).ToNot(HaveOccurred())
 		wantArgs := RunArgs{
 			Project:    "home",
@@ -100,7 +100,7 @@ var _ = Describe("RPCServer", func() {
 			return RunReply{ExitCode: 3, Error: "setup failed", DisplayTail: "ERROR! setup failed"}
 		}})
 
-		result, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false)
+		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("setup failed"))
 		Expect(result.ExitCode).To(Equal(3))
@@ -119,7 +119,7 @@ var _ = Describe("RPCServer", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			_, err := cli.RunPlaybook(ctx, "", "", ".", nil, false)
+			_, err := cli.RunPlaybook(ctx, "", "", ".", false)
 			done <- err
 		}()
 
@@ -170,7 +170,7 @@ var _ = Describe("RPCServer", func() {
 		errs := make(chan error, 2)
 		for i := 0; i < 2; i++ {
 			go func() {
-				_, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false)
+				_, err := cli.RunPlaybook(context.Background(), "", "", ".", false)
 				errs <- err
 			}()
 		}

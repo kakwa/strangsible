@@ -30,14 +30,14 @@ for local. See the setup guides above and the
 
 Roles, in increasing order of privilege:
 
-| Role             | Grants                                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                  |
-| `viewer`         | Read projects, runs and hosts.                                                                                     |
-| `machine`        | Viewer reads plus the project sync hook; it cannot trigger runs or manage resources. |
-| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                       |
-| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.              |
-| `admin`          | Manage projects, users and API tokens, on top of `secret-manager`.                                                 |
+| Role             | Grants                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.     |
+| `viewer`         | Read projects, runs and hosts.                                                                        |
+| `machine`        | Viewer reads plus the project sync hook; it cannot trigger runs or manage resources.                  |
+| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                          |
+| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory. |
+| `admin`          | Manage projects, users and API tokens, on top of `secret-manager`.                                    |
 
 ## Role resolution
 

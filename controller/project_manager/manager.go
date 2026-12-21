@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/project_manager/git"
+	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
@@ -27,6 +29,17 @@ var (
 	ErrNotGit = errors.New("project has no git upstream")
 )
 
+// secretResolveTimeout bounds the store lookups one project load performs to resolve its secrets.
+const secretResolveTimeout = 10 * time.Second
+
+// SecretsStore is the store view the manager renders {{ .Secrets.<name> }} from: a project's stored secrets, values decrypted.
+type SecretsStore interface {
+	// ProjectID resolves a project name to its row ID, or store.ErrNotFound.
+	ProjectID(ctx context.Context, name string) (uint64, error)
+	// ListSecrets returns a project's secrets in name order, values decrypted.
+	ListSecrets(ctx context.Context, projectID uint64) ([]store.SecretRecord, error)
+}
+
 // Manager owns the resolved project configs and the git checkouts of the
 // projects that have an upstream repository.
 type Manager struct {
@@ -35,6 +48,7 @@ type Manager struct {
 	repos    map[string]*git.Repo
 	refs     map[string]string // effective tracked ref per git project
 	locks    map[string]*sync.Mutex
+	secrets  SecretsStore
 	logger   *zap.SugaredLogger
 }
 
@@ -42,13 +56,14 @@ type Manager struct {
 // checkout pinned to their configured ref (branch shorthand honored). keys is
 // the database store SSH remotes read client keys and host key decisions
 // from; managers that never sync git (workers) pass nil, and an SSH sync
-// without a store fails with a clear error instead of falling back.
-func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore) *Manager {
+// without a store fails with a clear error instead of falling back. secrets resolves the stored secret values on every load; nil means any reference fails.
+func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore, secrets SecretsStore) *Manager {
 	m := &Manager{
 		projects: map[string]cfg.ProjectConfig{},
 		repos:    map[string]*git.Repo{},
 		refs:     map[string]string{},
 		locks:    map[string]*sync.Mutex{},
+		secrets:  secrets,
 		logger:   logging.Sugar(logger),
 	}
 	for _, t := range projects {
@@ -194,7 +209,7 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	// file does not roll the checkout back: the old playbook list is kept
 	// and the error is reported, so a bad push is visible but cannot freeze
 	// the project on an empty playbook list.
-	t, err := m.loadTarget(name, m.refOf(name))
+	t, err := m.loadTarget(ctx, name, m.refOf(name))
 	if err != nil {
 		m.logger.Errorw("reload .strangsible.yml after sync failed", "project", name, "error", err)
 		return rev, changed, err
@@ -237,7 +252,9 @@ func (m *Manager) Reload() error {
 	for _, name := range m.gitNames() {
 		lock := m.syncLock(name)
 		lock.Lock()
-		t, err := m.loadTarget(name, m.refOf(name))
+		ctx, cancel := context.WithTimeout(context.Background(), secretResolveTimeout)
+		t, err := m.loadTarget(ctx, name, m.refOf(name))
+		cancel()
 		lock.Unlock()
 		if err != nil {
 			m.logger.Errorw("reload .strangsible.yml failed", "project", name, "error", err)
@@ -253,12 +270,15 @@ func (m *Manager) Reload() error {
 	return firstErr
 }
 
-// loadTarget reads the project's .strangsible.yml from its checkout
-// directory, applying templating ({{ .Branch }} plus the project's vars).
-func (m *Manager) loadTarget(name, ref string) (cfg.ProjectConfig, error) {
+// loadTarget reads the project's .strangsible.yml, applying templating ({{ .Branch }}, {{ .Secrets.<name> }} and the project's vars).
+func (m *Manager) loadTarget(ctx context.Context, name, ref string) (cfg.ProjectConfig, error) {
 	m.mu.RLock()
 	previous := m.projects[name]
 	m.mu.RUnlock()
+	secrets, err := m.resolveSecrets(ctx, name)
+	if err != nil {
+		return cfg.ProjectConfig{}, fmt.Errorf("project %q: resolve secrets: %w", name, err)
+	}
 	spec := cfg.ProjectSpec{
 		Name:        previous.Name,
 		Path:        previous.Path,
@@ -275,5 +295,32 @@ func (m *Manager) loadTarget(name, ref string) (cfg.ProjectConfig, error) {
 	return cfg.LoadProject(spec, previous.Path, map[string]string{
 		"Name":   previous.Name,
 		"Branch": ref,
-	})
+	}, secrets)
+}
+
+// resolveSecrets maps the project's stored secrets to their current values; no store or missing project row renders without secrets.
+func (m *Manager) resolveSecrets(ctx context.Context, name string) (map[string]string, error) {
+	if m.secrets == nil {
+		return nil, nil
+	}
+	id, err := m.secrets.ProjectID(ctx, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	records, err := m.secrets.ListSecrets(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	secrets := make(map[string]string, len(records))
+	for _, rec := range records {
+		if len(rec.Values) > 0 {
+			secrets[rec.Name] = rec.Values[len(rec.Values)-1]
+		} else {
+			secrets[rec.Name] = ""
+		}
+	}
+	return secrets, nil
 }

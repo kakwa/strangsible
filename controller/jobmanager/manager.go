@@ -587,7 +587,7 @@ func (m *Manager) pickSlot(project string) (*slot, *Client) {
 	return nil, nil
 }
 
-func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (ansible.Result, error) {
+func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (ansible.Result, error) {
 	s, cli := m.pickSlot(project)
 	if cli == nil {
 		if m.projects != nil {
@@ -601,7 +601,7 @@ func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir st
 		m.mu.Unlock()
 	}()
 
-	return cli.RunPlaybook(ctx, project, scope, workingDir, secrets, externalFacts, args...)
+	return cli.RunPlaybook(ctx, project, scope, workingDir, externalFacts, args...)
 }
 
 // WorkerStatuses returns one entry per worker slot, with liveness probed

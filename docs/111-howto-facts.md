@@ -25,8 +25,7 @@ one host and consumed from another.
   separate records. Injection (section 2) uses the latest snapshot per host
   name within the project.
 - View them in the UI under the host's _Ansible Facts_ tab, or in the host
-  records returned by `GET /api/v1/projects/{project}/hosts`. Secret values
-  inside facts are masked like other output.
+  records returned by `GET /api/v1/projects/{project}/hosts`.
 
 ## 2. Share facts across runs: `external_facts`
 
@@ -232,5 +231,5 @@ values for hosts playing in the same run.
   `external_facts` option and all other run options.
 - [Set up an Ansible project](./102-howto-project-setup.md) — register the
   project and declare its playbooks.
-- [Manage secrets](./109-howto-secrets.md) — fact values are masked, but
-  never put credentials in facts; store them as secrets instead.
+- [Manage secrets](./109-howto-secrets.md) — never put credentials in facts;
+  store them as secrets and reference them in the project configuration.

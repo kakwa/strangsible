@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -130,7 +131,7 @@ func newFixture(t GinkgoTInterface) (*Manager, string, map[string]string) {
 		WorkingDir: checkoutDir,
 		Vars:       map[string]string{"Environment": "prod"},
 	}}
-	m := New(projects, zap.NewNop(), nil)
+	m := New(projects, zap.NewNop(), nil, nil)
 	return m, origin, revs
 }
 
@@ -139,7 +140,7 @@ var _ = Describe("New", func() {
 		m := New([]cfg.ProjectConfig{
 			{Name: "b", Path: "/b"},
 			{Name: "a", Path: "/a", Git: cfg.GitConfig{URL: "https://example.com/a.git"}},
-		}, zap.NewNop(), nil)
+		}, zap.NewNop(), nil, nil)
 
 		Expect(m.HasGit()).To(BeTrue())
 		got := m.Projects()
@@ -153,7 +154,7 @@ var _ = Describe("New", func() {
 	})
 
 	It("reports HasGit as false when no project has a git upstream", func() {
-		plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop(), nil)
+		plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop(), nil, nil)
 		Expect(plain.HasGit()).To(BeFalse())
 	})
 })
@@ -165,7 +166,7 @@ var _ = Describe("InitialSync", func() {
 		extra := []cfg.ProjectConfig{
 			{Name: "bad", Path: filepath.Join(GinkgoT().TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(GinkgoT().TempDir(), "missing.git"), Branch: "main"}, WorkingDir: GinkgoT().TempDir()},
 		}
-		m = New(append(m.Projects(), extra...), zap.NewNop(), nil)
+		m = New(append(m.Projects(), extra...), zap.NewNop(), nil, nil)
 
 		err := m.InitialSync(context.Background())
 		Expect(err).To(HaveOccurred())
@@ -189,7 +190,7 @@ var _ = Describe("InitialSync", func() {
 var _ = Describe("Sync", func() {
 	It("returns ErrUnknownTarget for an unknown project", func() {
 		m, _, _ := newFixture(GinkgoT())
-		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil)
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil, nil)
 
 		_, _, err := plain.Sync(context.Background(), "ghost", "")
 		Expect(errors.Is(err, ErrUnknownTarget)).To(BeTrue())
@@ -197,7 +198,7 @@ var _ = Describe("Sync", func() {
 
 	It("returns ErrNotGit for a project without git", func() {
 		m, _, _ := newFixture(GinkgoT())
-		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil)
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil, nil)
 
 		_, _, err := plain.Sync(context.Background(), "local", "")
 		Expect(errors.Is(err, ErrNotGit)).To(BeTrue())
@@ -314,5 +315,124 @@ playbooks:
 		tgt, _ = m.Project("one")
 		Expect(tgt.Playbooks).To(HaveLen(1))
 		Expect(tgt.Playbooks[0].Name).To(Equal("site"))
+	})
+})
+
+// fakeSecretsStore is an in-memory SecretsStore resolving every name to the same row with a fixed record list.
+type fakeSecretsStore struct {
+	notFound bool
+	records  []store.SecretRecord
+}
+
+func (f *fakeSecretsStore) ProjectID(context.Context, string) (uint64, error) {
+	if f.notFound {
+		return 0, store.ErrNotFound
+	}
+	return 7, nil
+}
+
+func (f *fakeSecretsStore) ListSecrets(context.Context, uint64) ([]store.SecretRecord, error) {
+	return f.records, nil
+}
+
+// newSecretFixture builds the git fixture with a Manager given the SecretsStore (nil for no store).
+func newSecretFixture(t GinkgoTInterface, st SecretsStore) *Manager {
+	t.Helper()
+	origin, _ := newOrigin(t)
+	checkoutDir := filepath.Join(t.TempDir(), "checkout")
+	projects := []cfg.ProjectConfig{{
+		Name:       "one",
+		Path:       checkoutDir,
+		Git:        cfg.GitConfig{URL: origin, Branch: "main"},
+		WorkingDir: checkoutDir,
+		Vars:       map[string]string{"Environment": "prod"},
+	}}
+	return New(projects, zap.NewNop(), nil, st)
+}
+
+// writeTemplatedConfig replaces the checkout's .strangsible.yml so the next load renders the given body.
+func writeTemplatedConfig(t GinkgoTInterface, m *Manager, body string) {
+	t.Helper()
+	tgt, ok := m.Project("one")
+	Expect(ok).To(BeTrue())
+	Expect(os.WriteFile(filepath.Join(tgt.Path, ".strangsible.yml"), []byte(body), 0o644)).To(Succeed())
+}
+
+var _ = Describe("Secret templating", func() {
+	It("renders the stored secrets of the project and picks up rotations on reload", func() {
+		st := &fakeSecretsStore{records: []store.SecretRecord{
+			{Name: "db", Values: []string{"old", "current"}},
+			{Name: "empty"},
+		}}
+		m := newSecretFixture(GinkgoT(), st)
+		Expect(m.InitialSync(context.Background())).To(Succeed())
+
+		writeTemplatedConfig(GinkgoT(), m, `
+playbooks:
+  - name: site
+    playbook: "site-{{ .Secrets.db }}.yml"
+    inventory: "{{ .Secrets.empty }}.ini"
+`)
+		Expect(m.Reload()).To(Succeed())
+		tgt, _ := m.Project("one")
+		Expect(tgt.Playbooks).To(HaveLen(1))
+		// The last value is the current one; an empty list renders as "".
+		Expect(tgt.Playbooks[0].Playbook).To(Equal("site-current.yml"))
+		Expect(tgt.Playbooks[0].Inventory).To(Equal(".ini"))
+
+		// Rotation appends a value; the next reload renders the new last one.
+		st.records[0].Values = append(st.records[0].Values, "newer")
+		Expect(m.Reload()).To(Succeed())
+		tgt, _ = m.Project("one")
+		Expect(tgt.Playbooks[0].Playbook).To(Equal("site-newer.yml"))
+	})
+
+	It("renders without secrets while the project row does not exist yet", func() {
+		st := &fakeSecretsStore{notFound: true}
+		m := newSecretFixture(GinkgoT(), st)
+		Expect(m.InitialSync(context.Background())).To(Succeed())
+
+		writeTemplatedConfig(GinkgoT(), m, `
+playbooks:
+  - name: site
+    playbook: "site-{{ .Secrets.db }}.yml"
+    inventory: inventory.ini
+`)
+		// A missing secret is a load error; the previous config is kept.
+		Expect(m.Reload()).To(HaveOccurred())
+		tgt, _ := m.Project("one")
+		Expect(tgt.Playbooks[0].Playbook).To(Equal("site.yml"))
+
+		// Once the row exists, the next reload renders the secret.
+		st.notFound = false
+		st.records = []store.SecretRecord{{Name: "db", Values: []string{"v1"}}}
+		Expect(m.Reload()).To(Succeed())
+		tgt, _ = m.Project("one")
+		Expect(tgt.Playbooks[0].Playbook).To(Equal("site-v1.yml"))
+	})
+
+	It("renders without secrets when the manager has no store", func() {
+		m := newSecretFixture(GinkgoT(), nil)
+		Expect(m.InitialSync(context.Background())).To(Succeed())
+
+		// A config without secret references loads fine.
+		writeTemplatedConfig(GinkgoT(), m, `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory.ini
+`)
+		Expect(m.Reload()).To(Succeed())
+
+		// A secret reference fails when the manager has no store.
+		writeTemplatedConfig(GinkgoT(), m, `
+playbooks:
+  - name: site
+    playbook: "site-{{ .Secrets.db }}.yml"
+    inventory: inventory.ini
+`)
+		Expect(m.Reload()).To(HaveOccurred())
+		tgt, _ := m.Project("one")
+		Expect(tgt.Playbooks[0].Playbook).To(Equal("site.yml"))
 	})
 })

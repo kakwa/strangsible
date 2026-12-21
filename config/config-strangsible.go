@@ -101,11 +101,6 @@ type PlaybookSpec struct {
 	// schedule are spread. It overrides the project-level window; 0s
 	// disables jittering for this job.
 	ScheduleJitter string `yaml:"schedule_jitter,omitempty"`
-	// Secrets lists the named secret documents this job needs. Each name
-	// references a secret stored for the project (managed over the API/UI);
-	// the value is injected into the run under the strangsible_secrets variable
-	// at the key of the name.
-	Secrets []string `yaml:"secrets,omitempty"`
 	// ExternalFacts, when true, injects the facts of every host in the
 	// project into the run under the external_fact variable, keyed by host
 	// name. One playbook can then consume another host's facts (for example
@@ -198,10 +193,6 @@ type PlaybookConfig struct {
 	// window; 0s disables jittering.
 	Schedule       string
 	ScheduleJitter *time.Duration
-	// Secrets are the named secret documents this job declares. The worker
-	// resolves their values from the store at run time and injects them under
-	// the strangsible_secrets variable.
-	Secrets []string
 	// ExternalFacts, when true, makes the worker inject the facts of every
 	// project host into the run under the external_fact variable, keyed by
 	// host name.
@@ -356,7 +347,8 @@ type SSHConfig struct {
 // project.yml (spec.Vars), the built-in Name (the project name) and Branch
 // (the tracked ref, passed in vars when the project is reloaded after a sync
 // of its git checkout), e.g. `inventory: inventories/{{ .Branch }}.ini`.
-func LoadProject(spec ProjectSpec, path string, vars map[string]string) (ProjectConfig, error) {
+// secrets maps the project's stored secret values ({{ .Secrets.<name> }}); nil or empty makes any reference a load error.
+func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string) (ProjectConfig, error) {
 	cfgPath := filepath.Join(path, ".strangsible.yml")
 	//nolint:gosec // G304: path is the configured project directory
 	data, err := os.ReadFile(cfgPath)
@@ -373,7 +365,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		return ProjectConfig{}, fmt.Errorf("project %q: playbooks is required (non-empty list of named jobs)", spec.Name)
 	}
 
-	td := newTemplateData(spec, vars)
+	td := newTemplateData(spec, vars, secrets)
 	if wd, err := td.render(file.WorkingDir); err != nil {
 		return ProjectConfig{}, fmt.Errorf("project %q: working_dir: %w", spec.Name, err)
 	} else {
@@ -426,11 +418,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 			return ProjectConfig{}, fmt.Errorf("project %q: duplicate playbook name %q", spec.Name, ps.Name)
 		}
 		seen[ps.Name] = struct{}{}
-		for _, secret := range ps.Secrets {
-			if !ValidSecretName(secret) {
-				return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: invalid secret name %q (use letters, digits, '.', '_' or '-')", spec.Name, ps.Name, secret)
-			}
-		}
+
 		if ps.Playbook, err = td.render(ps.Playbook); err != nil {
 			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: playbook: %w", spec.Name, ps.Name, err)
 		}
@@ -483,7 +471,6 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 			Schedule:       pbSchedule,
 			ScheduleJitter: pbJitter,
 			WorkingDir:     t.WorkingDir,
-			Secrets:        ps.Secrets,
 			ExternalFacts:  ps.ExternalFacts,
 			Options:        options,
 		})
@@ -493,15 +480,15 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 
 // templateData holds the template variables available in the .strangsible.yml
 // fields of a project: the vars declared for the project in project.yml,
-// plus the built-in Name and Branch.
-type templateData map[string]string
+// plus the built-in Name, Branch and the stored secrets ({{ .Secrets.<name> }}).
+type templateData map[string]any
 
 // newTemplateData builds the template data for one project load: the
 // project's vars from project.yml first, then the runtime vars (such as the
 // tracked ref) and finally the built-in Name, so the dynamic values win.
 // Branch is always present so projects without a tracked ref still render
-// it (as empty), keeping the pre-vars behavior of the built-ins.
-func newTemplateData(spec ProjectSpec, vars map[string]string) templateData {
+// it (as empty), keeping the pre-vars behavior of the built-ins. secrets is always present, so an unstored {{ .Secrets.<name> }} fails with missingkey, not a panic.
+func newTemplateData(spec ProjectSpec, vars, secrets map[string]string) templateData {
 	td := templateData{"Branch": ""}
 	for k, v := range spec.Vars {
 		td[k] = v
@@ -510,6 +497,10 @@ func newTemplateData(spec ProjectSpec, vars map[string]string) templateData {
 		td[k] = v
 	}
 	td["Name"] = spec.Name
+	if secrets == nil {
+		secrets = map[string]string{}
+	}
+	td["Secrets"] = secrets
 	return td
 }
 
@@ -586,9 +577,7 @@ func validPlaybookName(name string) bool {
 	return name != ""
 }
 
-// ValidSecretName reports whether name is safe as a secret name: it is used as
-// a strangsible_secrets key in Ansible, a URL path segment and a database key, so
-// it follows the same rules as a playbook name.
+// ValidSecretName reports whether name is safe as a {{ .Secrets.<name> }} key, a URL path segment and a database key.
 func ValidSecretName(name string) bool {
 	for i, r := range name {
 		switch {

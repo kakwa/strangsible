@@ -52,8 +52,7 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   └── src/                          React source
 └── utils/              shared helpers
     ├── cipher/                       AES-GCM at-rest encryption (`strangsible:` prefix)
-    ├── logging/                      zap logger and GORM logger
-    └── redact/                       secret masking
+    └── logging/                      zap logger and GORM logger
 ```
 
 Responsibilities:

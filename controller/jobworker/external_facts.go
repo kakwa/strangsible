@@ -16,9 +16,9 @@ import (
 const factsVariable = "external_fact"
 
 // ExternalFactsProvider lists the stored hosts and their facts so the worker
-// can inject another host's facts into a run. Like SecretProvider it is
-// resolved at run time in the worker, so no fact material crosses the
-// master/worker wire. store.Store satisfies it.
+// can inject another host's facts into a run. It is resolved at run time in
+// the worker, so no fact material crosses the master/worker wire.
+// store.Store satisfies it.
 type ExternalFactsProvider interface {
 	ListHosts(ctx context.Context) ([]store.HostRecord, error)
 }

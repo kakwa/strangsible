@@ -35,7 +35,7 @@ var _ = Describe("Ansible", func() {
 		executed := make(chan string, 4)
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("zeta", GinkgoT().TempDir()), namedTarget("alpha", GinkgoT().TempDir())},
-			executorFunc(func(_ context.Context, project, _ string, _ string, _ []string, _ bool, _ ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(_ context.Context, project, _ string, _ string, _ bool, _ ...string) (ansible_playbook_wrapper.Result, error) {
 				executed <- project
 				return ansible_playbook_wrapper.Result{
 					Hosts: []ansible_playbook_wrapper.HostSummary{{
@@ -68,7 +68,7 @@ var _ = Describe("Ansible", func() {
 		var stateDuringRun string
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("prod", GinkgoT().TempDir())},
-			executorFunc(func(ctx context.Context, _, _, _ string, _ []string, _ bool, _ ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(ctx context.Context, _, _, _ string, _ bool, _ ...string) (ansible_playbook_wrapper.Result, error) {
 				record, err := st.Run(ctx, id)
 				Expect(err).ToNot(HaveOccurred())
 				stateDuringRun = record.State
@@ -103,7 +103,7 @@ var _ = Describe("Ansible", func() {
 		runCtx, cancel := context.WithCancel(ansible_playbook_wrapper.WithRunID(ctx, id))
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("prod", GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				cancel()
 				return ansible_playbook_wrapper.Result{}, nil
 			}),
@@ -122,7 +122,7 @@ var _ = Describe("Ansible", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier")
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("prod", GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return ansible_playbook_wrapper.Result{
 					Hosts: []ansible_playbook_wrapper.HostSummary{
 						{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}},

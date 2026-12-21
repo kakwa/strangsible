@@ -39,7 +39,6 @@ project → server precedence.
 | `inventory`       | —                         | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
 | `schedule`        | project `schedule`        | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
 | `schedule_jitter` | project `schedule_jitter` | `10m`                 | Job jitter window; `0s` disables; templated.                                                                                                                                         |
-| `secrets`         | `[]`                      | `[db_creds]`          | Named secrets injected at run time as `{{ strangsible_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).       |
 | `external_facts`  | `false`                   | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
 | `options`         | —                         | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
@@ -71,20 +70,24 @@ the fields it names.
 
 `working_dir`, `playbook`, `inventory`, `schedule` and `schedule_jitter` are Go templates:
 
-| Variable        | Value                                              |
-| --------------- | -------------------------------------------------- |
-| `{{ .Branch }}` | tracked ref (git-backed projects; empty otherwise) |
-| `{{ .Name }}`   | project name                                       |
-| `{{ .<var> }}`  | value of a `vars` entry in `project.yml`           |
+| Variable           | Value                                              |
+| ------------------ | -------------------------------------------------- |
+| `{{ .Branch }}`    | tracked ref (git-backed projects; empty otherwise) |
+| `{{ .Name }}`      | project name                                       |
+| `{{ .Secrets.x }}` | current value of the project's stored secret `x`   |
+| `{{ .<var> }}`     | value of a `vars` entry in `project.yml`           |
 
 ```yaml
 # .strangsible.yml
 inventory: inventories/{{ .Branch }}-{{ .environment }}.ini
 ```
 
-Unknown variables are a load error. Paths and run options apply immediately;
-SSH settings are frozen at worker start, so changing them requires a master
-restart.
+Unknown variables are a load error, including `{{ .Secrets.x }}` when the
+project has no secret named `x`. Secret values are resolved from the database
+when the configuration is loaded or reloaded; see
+[Manage secrets](./109-howto-secrets.md). Paths and run options apply
+immediately; SSH settings are frozen at worker start, so changing them
+requires a master restart.
 
 ## Example
 
@@ -159,10 +162,6 @@ playbooks:
     # schedule: '@daily'
     # Job jitter window, overriding the project one; 0s disables. Templated.
     # schedule_jitter: 10m
-    # Named secrets injected at run time as {{ strangsible_secrets.<name> }};
-    # a missing secret fails the run before any task starts.
-    # secrets:
-    #   - db_creds
     # Inject the stored facts of every project host as external_fact, keyed by
     # host name.
     # external_facts: true

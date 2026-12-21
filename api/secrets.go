@@ -13,7 +13,7 @@ import (
 
 // Secret management endpoints. The API never returns secret values: every
 // response carries only the secret's identity, its settings and its update
-// time, and the worker resolves declared names from the store at run time.
+// time. Projects reference stored secrets as {{ .Secrets.<name> }}, resolved from the store at config load.
 
 type secretInfo struct {
 	Name      string          `json:"name"`
@@ -27,8 +27,8 @@ type secretListResponse struct {
 }
 
 type secretCreateRequest struct {
-	Name   string          `json:"name"`
-	Values []string        `json:"values"`
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
 	// Settings is optional free-form JSON configuration stored with the
 	// secret as jsonb. The store never interprets it.
 	Settings json.RawMessage `json:"settings,omitempty"`
@@ -176,7 +176,7 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 	}
 	secret := store.SecretRecord{
 		ProjectID: id, Name: req.Name,
-		Settings: json.RawMessage(req.Settings), Values: req.Values,
+		Settings: req.Settings, Values: req.Values,
 	}
 	if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 		if errors.Is(err, store.ErrSecretExists) {
@@ -230,9 +230,7 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		return errInternal(err)
 	}
 	name := c.Param("name")
-	// The store appends the values to the secret's list, so the values the
-	// rotation replaces stay masked in run output. Settings are replaced
-	// only when the request carries them.
+	// Update appends the values to the secret's and replaces settings only when carried.
 	var settings []byte
 	if len(req.Settings) > 0 {
 		settings = []byte(req.Settings)

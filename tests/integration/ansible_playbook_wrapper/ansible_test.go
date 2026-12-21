@@ -24,10 +24,10 @@ func TestAnsiblePlaybookWrapperIntegration(t *testing.T) {
 	RunSpecs(t, "AnsiblePlaybookWrapper Integration Suite")
 }
 
-type executorFunc func(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error)
+type executorFunc func(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error)
 
-func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error) {
-	return f(ctx, project, scope, workingDir, secrets, externalFacts, args...)
+func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error) {
+	return f(ctx, project, scope, workingDir, externalFacts, args...)
 }
 
 // writeInventory creates the inventory file test targets point at, so their
@@ -59,7 +59,7 @@ var _ = Describe("Ansible", func() {
 		var gotArgs []string
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(_ context.Context, _, _, _ string, _ []string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(_ context.Context, _, _, _ string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
 				gotArgs = args
 				return ansible_playbook_wrapper.Result{}, nil
 			}),
@@ -84,7 +84,7 @@ var _ = Describe("Ansible", func() {
 		var gotArgs []string
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(_ context.Context, _, _, _ string, _ []string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(_ context.Context, _, _, _ string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
 				gotArgs = args
 				return ansible_playbook_wrapper.Result{}, nil
 			}),
@@ -104,7 +104,7 @@ var _ = Describe("Ansible", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier-run-error")
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return ansible_playbook_wrapper.Result{
 					ExitCode:    4,
 					DisplayTail: "ERROR! the playbook could not be found",
@@ -136,7 +136,7 @@ var _ = Describe("Ansible", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier-missing-inventory")
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{target},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				// Ansible no-ops on a missing -i path and exits 0.
 				return ansible_playbook_wrapper.Result{ExitCode: 0}, nil
 			}),
@@ -166,7 +166,7 @@ var _ = Describe("Ansible", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier-inline-inventory")
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{target},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return ansible_playbook_wrapper.Result{
 					Hosts: []ansible_playbook_wrapper.HostSummary{{Host: "sun.kakwalab.ovh"}},
 				}, nil
@@ -197,7 +197,7 @@ var _ = Describe("Ansible", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier")
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return result, nil
 			}),
 			st, zap.NewNop(),
@@ -243,7 +243,7 @@ var _ = Describe("Ansible", func() {
 		}
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(dir)},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return result, nil
 			}),
 			st, zap.New(core),
@@ -340,7 +340,7 @@ var _ = Describe("Ansible", func() {
 		facts := result.Facts
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return result, nil
 			}),
 			st, zap.NewNop(),
@@ -358,7 +358,7 @@ var _ = Describe("Ansible", func() {
 		// A later run without facts must not erase the last known blob.
 		apr = ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
-			executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 				return ansible_playbook_wrapper.Result{}, nil
 			}),
 			st, zap.NewNop(),

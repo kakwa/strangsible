@@ -629,7 +629,7 @@ playbooks:
     playbook: site.yml
     inventory: inventory
 `)).To(Succeed())
-		tr, err := LoadProject(spec, dir, nil)
+		tr, err := LoadProject(spec, dir, nil, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tr.ScheduleJitter).NotTo(BeNil())
 		Expect(*tr.ScheduleJitter).To(Equal(90 * time.Second))
@@ -740,7 +740,7 @@ playbooks:
     playbook: "{{ .Name }}.yml"
     inventory: inventories/{{ .Branch }}.ini
 `)).To(Succeed())
-		tr, err := LoadProject(spec, dir, map[string]string{"Name": "one", "Branch": "main"})
+		tr, err := LoadProject(spec, dir, map[string]string{"Name": "one", "Branch": "main"}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tr.WorkingDir).To(Equal(filepath.Join(dir, "work", "main")))
 		pb := tr.Playbooks[0]
@@ -753,7 +753,7 @@ playbooks:
 		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), strangsibleMinimal)).To(Succeed())
-		tr, err := LoadProject(spec, dir, nil)
+		tr, err := LoadProject(spec, dir, nil, nil)
 		Expect(err).NotTo(HaveOccurred())
 		pb := tr.Playbooks[0]
 		Expect(pb.Playbook).To(Equal("site.yml"))
@@ -770,7 +770,7 @@ playbooks:
     playbook: site.yml
     inventory: inventories/{{ .Environment }}.ini
 `)).To(Succeed())
-		tr, err := LoadProject(spec, dir, nil)
+		tr, err := LoadProject(spec, dir, nil, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tr.Vars).To(HaveKeyWithValue("Environment", "prod"))
 		pb := tr.Playbooks[0]
@@ -804,7 +804,7 @@ playbooks:
     playbook: site.yml
     inventory: "{{ .Branch }}"
 `)).To(Succeed())
-		_, err := LoadProject(spec, dir, nil)
+		_, err := LoadProject(spec, dir, nil, nil)
 		// The template resolves (Branch renders empty); the empty inventory
 		// is rejected by the usual validation, not by the template engine.
 		Expect(err).To(HaveOccurred())
@@ -821,7 +821,7 @@ playbooks:
     playbook: site.yml
     inventory: "{{ .Nope }}.ini"
 `)).To(Succeed())
-		_, err := LoadProject(spec, dir, map[string]string{"Branch": "main"})
+		_, err := LoadProject(spec, dir, map[string]string{"Branch": "main"}, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("inventory"))
 	})
@@ -836,40 +836,82 @@ playbooks:
     playbook: site.yml
     inventory: "{{ .Branch }}"
 `)).To(Succeed())
-		_, err := LoadProject(spec, dir, map[string]string{"Branch": ""})
+		_, err := LoadProject(spec, dir, map[string]string{"Branch": ""}, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("needs an inventory"))
 	})
 })
 
-var _ = Describe("TestLoadProjectSecrets", func() {
-	It("parses a per-playbook secrets list", func() {
+var _ = Describe("TestLoadProjectSecretTemplating", func() {
+	It("renders {{ .Secrets.<name> }} in the templated fields", func() {
 		dir := GinkgoT().TempDir()
 		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
 playbooks:
   - name: site
-    playbook: site.yml
-    inventory: inventory
-    secrets: [db_creds, api-token, cert.1]
+    playbook: "{{ .Secrets.playbook }}.yml"
+    inventory: "inventories/{{ .Secrets.env }}.ini"
 `)).To(Succeed())
-		tr, err := LoadProject(spec, dir, nil)
+		tr, err := LoadProject(spec, dir, nil, map[string]string{
+			"playbook": "site", "env": "prod",
+		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tr.Playbooks[0].Secrets).To(Equal([]string{"db_creds", "api-token", "cert.1"}))
+		Expect(tr.Playbooks[0].Playbook).To(Equal("site.yml"))
+		Expect(tr.Playbooks[0].Inventory).To(Equal("inventories/prod.ini"))
 	})
 
-	It("leaves Secrets empty when none are declared", func() {
+	It("renders secrets in working_dir and schedule", func() {
 		dir := GinkgoT().TempDir()
 		spec := ProjectSpec{Name: "one", Path: dir}
 
-		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), strangsibleMinimal)).To(Succeed())
-		tr, err := LoadProject(spec, dir, nil)
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+working_dir: "{{ .Secrets.wd }}"
+schedule: "{{ .Secrets.cron }}"
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)).To(Succeed())
+		tr, err := LoadProject(spec, dir, nil, map[string]string{
+			"wd": "playbooks", "cron": "0 5 * * *",
+		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tr.Playbooks[0].Secrets).To(BeEmpty())
+		Expect(tr.WorkingDir).To(Equal(filepath.Join(dir, "playbooks")))
+		Expect(tr.Schedule).To(Equal("0 5 * * *"))
 	})
 
-	It("rejects an invalid secret name", func() {
+	It("fails when the project has no stored secrets", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+playbooks:
+  - name: site
+    playbook: "{{ .Secrets.db }}.yml"
+    inventory: inventory
+`)).To(Succeed())
+		_, err := LoadProject(spec, dir, nil, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no entry for key"))
+	})
+
+	It("fails when the referenced secret is not stored", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+playbooks:
+  - name: site
+    playbook: "{{ .Secrets.db }}.yml"
+    inventory: inventory
+`)).To(Succeed())
+		_, err := LoadProject(spec, dir, nil, map[string]string{"other": "x"})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no entry for key"))
+	})
+
+	It("rejects the removed secrets: declaration", func() {
 		dir := GinkgoT().TempDir()
 		spec := ProjectSpec{Name: "one", Path: dir}
 
@@ -878,27 +920,10 @@ playbooks:
   - name: site
     playbook: site.yml
     inventory: inventory
-    secrets: ["bad name"]
+    secrets: [db]
 `)).To(Succeed())
-		_, err := LoadProject(spec, dir, nil)
+		_, err := LoadProject(spec, dir, nil, nil)
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("invalid secret name"))
-	})
-
-	It("rejects an empty secret name", func() {
-		dir := GinkgoT().TempDir()
-		spec := ProjectSpec{Name: "one", Path: dir}
-
-		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
-playbooks:
-  - name: site
-    playbook: site.yml
-    inventory: inventory
-    secrets: [""]
-`)).To(Succeed())
-		_, err := LoadProject(spec, dir, nil)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("invalid secret name"))
 	})
 })
 
@@ -2160,7 +2185,7 @@ projects:
 var _ = Describe("TestProjectPathContainment", func() {
 	load := func(dir, body string) (ProjectConfig, error) {
 		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), body)).To(Succeed())
-		return LoadProject(ProjectSpec{Name: "one", Path: dir}, dir, nil)
+		return LoadProject(ProjectSpec{Name: "one", Path: dir}, dir, nil, nil)
 	}
 
 	It("rejects an absolute working_dir outside the checkout", func() {

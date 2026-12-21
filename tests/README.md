@@ -45,8 +45,7 @@ containers and the shared SSH key are documented in
 
 - [`stack-multi/`](stack-multi) — project with **three hosts** (node-1..3).
   Its `apply` playbook always reports **changed** (it rewrites a marker file
-  with the current time) and uses the internal secret `marker_secret` through
-  `{{ strangsible_secrets.marker_secret }}`.
+  with the current time).
 - [`stack-single/`](stack-single) — project with **one host** (node-4). Its
   `apply` playbook always **fails**, so the run history has a failure to show.
 - [`stackload/`](stackload/main.go) — a small Go tool that prepares the
@@ -56,7 +55,7 @@ containers and the shared SSH key are documented in
   | Command   | Effect                                                        |
   |-----------|---------------------------------------------------------------|
   | `init`    | open the store and create the schema (migrations)             |
-  | `dataset` | sync the two projects from `project.yml`, load the `marker_secret` internal secret |
+  | `dataset` | sync the two projects from `project.yml` and load the demo secret `marker_secret` |
   | `keys`    | load the Ed25519 key from `docker-compose/ssh/id_ed25519` into every project (name `deploy`) |
   | `all`     | all of the above, in order (the default)                      |
 
@@ -91,9 +90,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/projects/stack-single/playbooks/app
 
 `GET /api/v1/projects/{p}/runs/{id}` shows the per-host task results. A
 successful `stack-multi` run leaves `/tmp/strangsible-marker.txt` on nodes 1–3
-containing `secret=demo-secret-value` (the value of the `marker_secret`
-internal secret, injected as `strangsible_secrets.marker_secret`); the value is
-redacted in the persisted run output. `stack-single` ends with a genuine
+with the run timestamp. `stack-single` ends with a genuine
 `fail` task on node-4 (`failed_hosts: 1`, `unreachable_hosts: 0`).
 
 The test database is disposable. With the default PostgreSQL, stop the

@@ -34,8 +34,8 @@ information, and an understanding of how Strangsible works under the hood.
   password auth.
 - [Set up SSH short-lived certificates](108-howto-ssh-short-lived-certificates.md) - user certificates
   from an internal CA.
-- [Manage secrets](./109-howto-secrets.md) — store and consume
-  secrets from playbooks.
+- [Manage secrets](./109-howto-secrets.md) — store secrets and reference
+  them in project configuration.
 - [Leverage playbook facts](./111-howto-facts.md) — share stored per-host
   facts across runs with `external_facts`, with worked examples.
 - [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md) — Landlock

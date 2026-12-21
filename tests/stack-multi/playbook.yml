@@ -1,7 +1,6 @@
 # Always-changes playbook for the stack-multi demo: the marker file is
 # rewritten on every run (now() changes each run), so the run always
-# reports changed. The marker also proves secret injection: the value of
-# the internal secret loaded by the loader tool (go run ./tests/stackload).
+# reports changed.
 ---
 - name: Stack multi (always changes)
   hosts: all
@@ -12,5 +11,4 @@
         content: |
           strangsible stack-multi
           run at {{ now() }}
-          secret={{ strangsible_secrets.marker_secret }}
         dest: /tmp/strangsible-marker.txt

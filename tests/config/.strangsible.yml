@@ -26,12 +26,12 @@ playbooks:
     playbook: ./hypervisor.yml
     inventory: ./inventory/hypervisor.yml
     # schedule: "0 3 * * 1"   # overrides the project-level schedule above
-    # Secret names this job uses, resolved at run time into the
-    # `strangsible_secrets` variable: {{ strangsible_secrets.db_creds }}.
-    # Values are managed per project (API or the *Secrets* UI), not in this
-    # file: they live in the database.
-    # A missing secret fails the run before any task starts.
-    # secrets: [db_creds, api_token]
+    # Templated fields (working_dir, playbook, inventory, schedule and
+    # schedule_jitter) can reference the project's stored secrets as
+    # {{ .Secrets.<name> }}. Values live in the database (API or the
+    # *Secrets* UI), not in this file, and are resolved when the
+    # configuration is loaded or reloaded; a missing secret fails the load.
+    # playbook: "{{ .Secrets.playbook }}.yml"
     options:
       user: kakwa
       become: true

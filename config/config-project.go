@@ -838,7 +838,8 @@ func Load(serverPath, projectPath string) (Config, error) {
 			})
 			continue
 		}
-		t, err := LoadProject(*spec, path, nil)
+		// Non-git projects render here with no secret store: any {{ .Secrets.* }} reference is a load error.
+		t, err := LoadProject(*spec, path, nil, nil)
 		if err != nil {
 			return Config{}, err
 		}

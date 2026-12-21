@@ -17,8 +17,3 @@ playbooks:
   - name: apply
     playbook: playbook.yml
     inventory: inventory.ini
-    # Resolved at run time into the strangsible_secrets variable, used as
-    # {{ strangsible_secrets.marker_secret }}. The internal secret is loaded
-    # into the database by the loader tool (go run ./tests/stackload); a
-    # missing secret fails the run before any task starts.
-    secrets: [marker_secret]

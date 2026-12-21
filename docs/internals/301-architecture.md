@@ -47,13 +47,12 @@ Housekeeping prunes finished runs and stale hosts with per-project overrides. Gi
 
 ## Secrets
 
-Only secret names cross the master→worker RPC path. The workflow resolves them from the project's store, writes a per-run `0600` file, passes it to Ansible and then deletes it. A missing name fails the run before any task starts. Ansible receives one `strangsible_secrets` dictionary; JSON objects/arrays are passed structured.
-
-Because `--diff` is always on, the worker anonymizes every value of every
-resolved secret — the current one and the ones a rotation replaced — and each
-string leaf of structured values before replying. Masking covers task
-diffs/errors, facts and the 4 KiB failure tail; the full transcript is never
-retained. Secret values are always encrypted at rest.
+Secrets are resolved when a project configuration is loaded or reloaded:
+`{{ .Secrets.<name> }}` in the templated fields of `.strangsible.yml`
+substitutes the secret's current value from the store. A missing secret is a
+load error. Both the master and the worker resolve them from the store on
+their side; values never cross the master→worker RPC path and are not written
+to disk by the run workflow. Secret values are always encrypted at rest.
 
 ## Shutdown
 

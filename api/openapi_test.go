@@ -52,7 +52,7 @@ var echoParamPattern = regexp.MustCompile(`:([\w]+)`)
 
 type openAPIExecutor struct{}
 
-func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
+func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 	return ansible_playbook_wrapper.Result{}, nil
 }
 

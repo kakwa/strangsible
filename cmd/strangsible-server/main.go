@@ -198,8 +198,8 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Git-backed projects are cloned into their configured path and pinned
 	// to their tracked ref. A failure is reported, not fatal: the project
-	// can be synced later through the project hook endpoint.
-	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar(), d)
+	// can be synced later through the project hook endpoint. The store also resolves the project's secrets.
+	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar(), d, d)
 
 	// project.yml is the source of truth for projects. Replace their
 	// database rows first so IDs, options and the stored key pool match
@@ -601,16 +601,6 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// The worker shares the master's checkouts: resolve the playbooks of
-	// git-backed projects from disk so its SSH managers match what the
-	// master will dispatch. Reload does not touch git.
-	// Workers never sync git, so they need no key store; SSH repos built
-	// here fail with a clear error if anything ever tries to sync them.
-	projectMgr := project_manager.New(conf.Projects, workerBase, nil)
-	if err := projectMgr.Reload(); err != nil {
-		workerLG.Warnw("failed to resolve projects at startup; will retry when a run needs them", "error", err)
-	}
-
 	// The worker's managers consult the project's stored private keys on
 	// every dial, so the store is opened before the transport is built. The
 	// project rows themselves are resolved lazily per dial: the master's
@@ -631,6 +621,12 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
 	defer func() { _ = keyStore.Close() }()
+
+	// The worker shares the master's checkouts and secrets store; it never syncs git, so it passes no key store.
+	projectMgr := project_manager.New(conf.Projects, workerBase, nil, keyStore)
+	if err := projectMgr.Reload(); err != nil {
+		workerLG.Warnw("failed to resolve projects at startup; will retry when a run needs them", "error", err)
+	}
 
 	buildProviders := func() map[string]ssh.SignerProvider {
 		providers := map[string]ssh.SignerProvider{}
@@ -690,14 +686,10 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer runner.Close()
 
-	// The worker resolves the values of a run's declared secrets from the
-	// store at run time (only the names cross the wire) and writes the
-	// per-run secrets file to its private workdir.
-	secretProvider := jobworker.NewStoredSecretProvider(keyStore)
 	// The store resolves the stored facts of every project host for runs
 	// that opt into external facts (only the flag crosses the wire; the
 	// facts themselves stay in this process).
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
