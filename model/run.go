@@ -2,15 +2,12 @@ package store
 
 import "time"
 
-// RunRecord is one playbook execution. It is both the row of the aggregate
-// runs table and the record the Store exposes; the aggregate is kept for the
-// run listing APIs. Per-host results live in host_runs and the ordered per-run
-// task outcomes in task_run_results.
+// RunRecord is one playbook execution: the runs-table row and the Store record.
+// Per-host results live in host_runs; ordered task outcomes in task_run_results.
 type RunRecord struct {
 	ID uint64 `gorm:"primaryKey" json:"id"`
-	// ProjectID links the run to its project so deleting a project
-	// removes its run history with it. It is filled in by CreateRun and
-	// SaveRun through ensureProject. ProjectRef is the associated row.
+	// ProjectID links the run to its project so deleting a project removes its
+	// history; filled by CreateRun and SaveRun. ProjectRef is the associated row.
 	ProjectID    *uint64   `gorm:"index"`
 	ProjectRef   *Project  `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	Project      string    `gorm:"size:255;index" json:"project"`
@@ -23,10 +20,8 @@ type RunRecord struct {
 	Hosts        int       `json:"hosts"`
 	ChangedHosts int       `json:"changed_hosts"`
 	FailedHosts  int       `json:"failed_hosts"`
-	// UnreachableHosts counts the hosts of this run that ansible could not
-	// reach at all (unreachable recap lines). Ansible exits 4 for them, so
-	// they are never part of a successful run, but they are not failed
-	// hosts either: the connection failed before any task could run.
+	// UnreachableHosts counts hosts ansible could not reach at all; ansible exits 4
+	// for them, so they are never part of a successful run nor failed hosts.
 	UnreachableHosts int    `json:"unreachable_hosts"`
 	State            string `gorm:"size:32;index" json:"state,omitempty"`
 	// Canceled records when cancellation was requested for the run.
@@ -43,10 +38,8 @@ type RunRecord struct {
 	// Inventory is the inventory file/path used by this run. Together with
 	// Project and Playbook it identifies a host's context.
 	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
-	// ErrorMessage explains why the run failed, including the tail of the
-	// captured Ansible output when available. It is empty for successful
-	// runs and survives the run's per-task rows, so a failure that produced
-	// no task result (e.g. a playbook parser error) is still diagnosable.
+	// ErrorMessage explains the failure, with the captured output tail when available;
+	// it survives per-task rows so result-less failures stay diagnosable.
 	ErrorMessage string `gorm:"column:error_message;type:text" json:"error,omitempty"`
 }
 

@@ -2,8 +2,10 @@ package jobworker
 
 import (
 	"context"
+
 	"encoding/json"
 	"fmt"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,10 +22,10 @@ import (
 type Client = jobmanager.Client
 
 type testHandler struct {
-	run func(RunArgs) RunReply
+	run func(jobprotocol.RunArgs) jobprotocol.RunReply
 }
 
-func (h testHandler) RunPlaybook(args RunArgs) RunReply {
+func (h testHandler) RunPlaybook(args jobprotocol.RunArgs) jobprotocol.RunReply {
 	return h.run(args)
 }
 
@@ -61,15 +63,15 @@ func startServer(t GinkgoTInterface, h Handler) *Client {
 
 var _ = Describe("RPCServer", func() {
 	It("round-trips a playbook run between client and server", func() {
-		var got RunArgs
-		cli := startServer(GinkgoT(), testHandler{run: func(args RunArgs) RunReply {
+		var got jobprotocol.RunArgs
+		cli := startServer(GinkgoT(), testHandler{run: func(args jobprotocol.RunArgs) jobprotocol.RunReply {
 			got = args
-			return RunReply{
+			return jobprotocol.RunReply{
 				ExitCode:    7,
 				DisplayTail: "ERROR! the playbook could not be found",
 				Facts:       map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
-				Hosts:       []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
-				Tasks:       []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+				Hosts:       []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
+				Tasks:       []jobprotocol.TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
 			}
 		}})
 
@@ -77,7 +79,7 @@ var _ = Describe("RPCServer", func() {
 
 		result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", false, "-m", "debug")
 		Expect(err).ToNot(HaveOccurred())
-		wantArgs := RunArgs{
+		wantArgs := jobprotocol.RunArgs{
 			Project:    "home",
 			Scope:      "home/ping",
 			WorkingDir: "/work",
@@ -96,8 +98,8 @@ var _ = Describe("RPCServer", func() {
 	})
 
 	It("propagates a handler error to the client", func() {
-		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
-			return RunReply{ExitCode: 3, Error: "setup failed", DisplayTail: "ERROR! setup failed"}
+		cli := startServer(GinkgoT(), testHandler{run: func(jobprotocol.RunArgs) jobprotocol.RunReply {
+			return jobprotocol.RunReply{ExitCode: 3, Error: "setup failed", DisplayTail: "ERROR! setup failed"}
 		}})
 
 		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false)
@@ -110,10 +112,10 @@ var _ = Describe("RPCServer", func() {
 	It("cancels an in-flight run and keeps the connection usable", func() {
 		started := make(chan struct{})
 		release := make(chan struct{})
-		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
+		cli := startServer(GinkgoT(), testHandler{run: func(jobprotocol.RunArgs) jobprotocol.RunReply {
 			close(started)
 			<-release
-			return RunReply{}
+			return jobprotocol.RunReply{}
 		}})
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -155,7 +157,7 @@ var _ = Describe("RPCServer", func() {
 		bothStarted := make(chan struct{})
 		var mu sync.Mutex
 		started := 0
-		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
+		cli := startServer(GinkgoT(), testHandler{run: func(jobprotocol.RunArgs) jobprotocol.RunReply {
 			mu.Lock()
 			started++
 			n := started
@@ -164,7 +166,7 @@ var _ = Describe("RPCServer", func() {
 				close(bothStarted)
 			}
 			<-bothStarted
-			return RunReply{}
+			return jobprotocol.RunReply{}
 		}})
 
 		errs := make(chan error, 2)

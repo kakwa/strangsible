@@ -53,14 +53,21 @@ func (t *Task) Once(ctx context.Context) {
 // Start runs task in the background and returns a channel closed when it
 // exits. A nil task yields an already-closed channel.
 func Start(ctx context.Context, task *Task) <-chan struct{} {
-	done := make(chan struct{})
 	if task == nil {
+		done := make(chan struct{})
 		close(done)
 		return done
 	}
+	return startBackground(func() { task.Run(ctx) })
+}
+
+// startBackground runs fn in the background and returns a channel closed
+// when fn exits.
+func startBackground(fn func()) <-chan struct{} {
+	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		task.Run(ctx)
+		fn()
 	}()
 	return done
 }

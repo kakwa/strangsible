@@ -76,9 +76,8 @@ func (r Role) AtLeast(other Role) bool {
 	return r.rank() >= other.rank()
 }
 
-// RoleSettings maps identities to roles: global resolution takes the highest
-// of the default role and the user's group roles. Project mappings (Projects)
-// only ever raise the role for that one project (see ResolveFor).
+// RoleSettings maps identities to roles: global resolution takes the highest of default and group
+// roles; project mappings (Projects) only raise the role for that one project (see ResolveFor).
 type RoleSettings struct {
 	Default  Role
 	Groups   map[string]Role
@@ -133,9 +132,8 @@ func (rs *RoleSettings) Resolve(username string, groups []string) Role {
 	return role
 }
 
-// ResolveFor returns the role username holds in one project: the highest of
-// the global resolution and the project's own group mappings, which only ever
-// raise the global role.
+// ResolveFor returns the role username holds in one project: the highest of the
+// global resolution and the project's group mappings, which only ever raise it.
 func (rs *RoleSettings) ResolveFor(username string, groups []string, project string) Role {
 	if rs == nil {
 		return RoleAdmin
@@ -153,9 +151,8 @@ func (rs *RoleSettings) ResolveFor(username string, groups []string, project str
 	return role
 }
 
-// ResolveLocal returns the role for a local account: the highest of what the
-// settings resolve and the roles stored with the account itself. Unknown
-// stored role names are skipped.
+// ResolveLocal returns the role for a local account: the highest of what settings
+// resolve and the roles stored with the account; unknown names are skipped.
 func (rs *RoleSettings) ResolveLocal(username string, roles []string) Role {
 	role := rs.Resolve(username, nil)
 	for _, raw := range roles {
@@ -168,12 +165,4 @@ func (rs *RoleSettings) ResolveLocal(username string, roles []string) Role {
 		}
 	}
 	return role
-}
-
-// Require reports an error when role does not grant at least min.
-func (role Role) Require(min Role) error {
-	if role.AtLeast(min) {
-		return nil
-	}
-	return fmt.Errorf("auth: role %q cannot perform this action (requires %q)", role, min)
 }

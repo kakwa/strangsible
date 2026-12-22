@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kakwa/strangsible/controller"
 	"github.com/kakwa/strangsible/controller/jobqueue"
 	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
@@ -47,9 +47,8 @@ func bindRunTrigger(c *echo.Context) (runTriggerRequest, error) {
 	return req, nil
 }
 
-// triggerRun creates the run record before enqueueing its job, so a worker can
-// mark that exact record as running. limit is normally empty; a host-scoped
-// trigger passes the host from the URL.
+// triggerRun creates the run record before enqueuing its job, so a worker marks
+// that exact record; limit is normally empty (host-scoped triggers pass the host).
 func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	if err := s.requirePlaybook(c); err != nil {
 		return err
@@ -72,41 +71,15 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	}
 
 	project, playbook := c.Param("project"), c.Param("playbook")
-	record := store.RunRecord{
-		Project:  project,
-		Playbook: playbook,
-		Comment:  req.Comment,
-		Limit:    req.Limit,
-		Check:    req.Check,
-		State:    store.RunStateQueued,
-	}
-	// Link the run to its project row so deleting the project removes
-	// the run history. The scope check above guarantees the pair is
-	// configured; if the row is missing (sync not run yet) CreateRun falls
-	// back to creating it.
-	if id, err := s.ctl.Store.ProjectID(c.Request().Context(), project); err == nil {
-		record.ProjectID = &id
-	}
-	if err := s.ctl.Store.CreateRun(c.Request().Context(), &record); err != nil {
-		return errInternal(err)
-	}
-	jobID, err := s.ctl.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
+	record, err := controller.TriggerRun(c.Request().Context(), s.ctl.Store, s.ctl.Enqueuer,
+		controller.RunRequest{Project: project, Playbook: playbook,
+			Comment: req.Comment, Limit: req.Limit, Check: req.Check},
+		s.logger)
 	if err != nil {
 		if errors.Is(err, jobqueue.ErrRunInFlight) {
-			// The record was reserved for a job that will never run. Drop
-			// it: retention pruning keeps queued runs forever, so leaving
-			// it would pollute the run history.
-			s.dropOrphanedRun(c.Request().Context(), record.ID)
 			return errConflict(fmt.Sprintf("a run of %s/%s is already in flight", project, playbook))
 		}
 		return errInternal(err)
-	}
-	record.JobID = jobID
-	if err := s.ctl.Store.UpdateRun(c.Request().Context(), record); err != nil {
-		if s.logger != nil {
-			s.logger.Warnw("failed to store job ID for manual run",
-				"run", record.ID, "error", err)
-		}
 	}
 
 	return c.JSON(http.StatusAccepted, runTriggerResponse{
@@ -120,21 +93,8 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	})
 }
 
-// dropOrphanedRun removes a run record whose queue job was never inserted.
-// A failure here only leaves a queued record behind; it must not mask the
-// error the caller is answering with.
-func (s *Server) dropOrphanedRun(ctx context.Context, runID uint64) {
-	if err := s.ctl.Store.DeleteRun(ctx, runID); err != nil && !errors.Is(err, store.ErrNotFound) {
-		if s.logger != nil {
-			s.logger.Warnw("failed to drop run record of a rejected run",
-				"run", runID, "error", err)
-		}
-	}
-}
-
-// scopedRunDetail loads one run and checks that it belongs to the current
-// project/playbook. When host is set, the run must also have a per-host
-// result for that host.
+// scopedRunDetail loads one run, checks it belongs to the current project/playbook,
+// and — when host is set — requires a per-host result for that host.
 func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
 	if err := s.requirePlaybook(c); err != nil {
 		return store.RunRecord{}, err
@@ -181,9 +141,8 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 	return run, nil
 }
 
-// runDetailResponse is the full payload of one run: the run metadata plus the
-// per-task results recorded while it ran. Tasks is never nil; runs without
-// results (queued, or nothing recorded) carry an empty list.
+// runDetailResponse is one run's full payload: metadata plus per-task results.
+// Tasks is never nil; runs without results carry an empty list.
 type runDetailResponse struct {
 	ID               uint64                `json:"id"`
 	Project          string                `json:"project"`
@@ -207,9 +166,8 @@ type runDetailResponse struct {
 	Tasks            []store.TaskRunRecord `json:"tasks"`
 }
 
-// tasksForHost keeps only the tasks recorded for host. An empty host keeps all
-// tasks; that is what the playbook-scoped URLs use. The run's tasks are stored
-// for every host it touched, so host-scoped URLs must filter them here.
+// tasksForHost keeps only tasks recorded for host (empty host keeps all, as the
+// playbook-scoped URLs use); runs store tasks for every host they touched.
 func tasksForHost(tasks []store.TaskRunRecord, host string) []store.TaskRunRecord {
 	if host == "" {
 		return tasks
@@ -301,6 +259,12 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 	if err := s.requirePlaybook(c); err != nil {
 		return err
 	}
+	return s.listRuns(c, c.Param("project"), c.Param("playbook"))
+}
+
+// listRuns returns the paginated run history of one project, optionally
+// restricted to one playbook, newest first.
+func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 	if s.ctl.Store == nil {
 		return errRunHistoryStoreUnavailable()
 	}
@@ -308,10 +272,9 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 	if err != nil {
 		return errInternal(err)
 	}
-	project, playbook := c.Param("project"), c.Param("playbook")
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
-		if run.Project != project || run.Playbook != playbook {
+		if run.Project != project || (playbook != "" && run.Playbook != playbook) {
 			continue
 		}
 		infos = append(infos, newRunInfo(run))
@@ -418,15 +381,13 @@ type taskRunListResponse struct {
 // runTasks lists the per-task results of one run after verifying the scope of
 // the run detail URL.
 func (s *Server) runTasks(c *echo.Context, host string) error {
-	if _, err := s.scopedRunDetail(c, host); err != nil {
+	run, err := s.scopedRunDetail(c, host)
+	if err != nil {
 		return err
 	}
-	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), numericIDFrom(c))
+	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownRun(fmt.Sprintf("unknown run %d", numericIDFrom(c)))
-		}
-		return errInternal(err)
+		return err
 	}
 	tasks = tasksForHost(tasks, host)
 	if tasks == nil {
@@ -438,13 +399,6 @@ func (s *Server) runTasks(c *echo.Context, host string) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, taskRunListResponse(page))
-}
-
-// numericIDFrom parses the run ID of a scoped run URL. scopedRunDetail has
-// already validated it before this helper is used.
-func numericIDFrom(c *echo.Context) uint64 {
-	id, _ := strconv.ParseUint(c.Param("run"), 10, 64)
-	return id
 }
 
 // PlaybookRunTasks godoc

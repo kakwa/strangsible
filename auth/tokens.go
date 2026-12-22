@@ -2,16 +2,12 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"time"
 )
 
-// Token is one API credential owned by a user. Tokens are global: a token
-// works against every project. The raw value is returned exactly once, at
-// creation; afterwards only its hash is known.
+// Token is one user-owned API credential; tokens are global across projects. The raw value is
+// returned only at creation; afterwards only its hash is known.
 type Token struct {
 	Owner      string     `json:"-"` // the user the token belongs to
 	Name       string     `json:"name"`
@@ -21,21 +17,17 @@ type Token struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
-// TokenStore stores API tokens. Implementations must be safe for concurrent
-// use and must never store or return the raw token value. The production
-// implementation is db.TokenStore on PostgreSQL.
+// TokenStore stores API tokens; implementations must be concurrency-safe and must
+// never store or return the raw value. Production implementation: db.TokenStore.
 type TokenStore interface {
-	// Create generates a new token for owner under the given name and
-	// returns the raw value (shown once) and the stored record. ttl <= 0
-	// means the token never expires. It fails if the owner already has a
-	// token with that name.
+	// Create generates a token for owner under the given name, returning the raw value (shown
+	// once) and the record; ttl <= 0 never expires. Fails on a duplicate name for the owner.
 	Create(ctx context.Context, owner, name string, ttl time.Duration) (string, *Token, error)
 	// Lookup validates a raw token (from an Authorization header, say) and
 	// returns its record, or ErrNotFound. It records the use.
 	Lookup(ctx context.Context, raw string) (*Token, error)
-	// List returns owner's tokens sorted by name. An empty owner lists
-	// the ownerless tokens, created when token management ran without a
-	// user identity.
+	// List returns owner's tokens by name; empty owner lists the ownerless
+	// tokens, created when management ran without a user identity.
 	List(ctx context.Context, owner string) ([]*Token, error)
 	// Remove deletes owner's token with the given name, or ErrNotFound.
 	Remove(ctx context.Context, owner, name string) error
@@ -49,18 +41,14 @@ const (
 	TokenRandomSize = 32
 )
 
-// TokenKey is the stored form of a raw token: its SHA-256 hex digest. Stores
-// keep only the key, never the raw value.
-func TokenKey(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
-}
+// TokenKey is the stored form of a raw token.
+func TokenKey(raw string) string { return digest(raw) }
 
 // NewTokenValue returns a fresh raw token.
 func NewTokenValue() (string, error) {
-	b := make([]byte, TokenRandomSize)
-	if _, err := rand.Read(b); err != nil {
+	raw, err := randomHex(TokenRandomSize)
+	if err != nil {
 		return "", fmt.Errorf("auth: generate token: %w", err)
 	}
-	return TokenPrefix + hex.EncodeToString(b), nil
+	return TokenPrefix + raw, nil
 }

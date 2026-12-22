@@ -104,7 +104,6 @@ var _ = Describe("Decrypt", func() {
 		c := newTestCipher(GinkgoT())
 		_, err := c.Decrypt("plaintext")
 		Expect(err).To(MatchError(ErrNotEncrypted))
-		Expect(c.Encrypted("plaintext")).To(BeFalse())
 	})
 
 	It("fails with the wrong key", func() {

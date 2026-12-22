@@ -14,39 +14,29 @@ import (
 // its loop forever.
 const pullTimeout = 5 * time.Minute
 
-// GitSync keeps git-backed projects' checkouts current between the startup
-// sync and hook requests: every project with a positive git.sync_interval is
-// pulled to its tracked ref on that interval. After a pull changed the
-// checkout, refresh reloads the derived state (the database rows and the
-// applier's project view) so playbooks match the fresh checkout.
+// GitSync keeps git-backed projects' checkouts current between the startup sync and hook requests: every project with
+// a positive git.sync_interval is pulled to its tracked ref on that interval, and refresh reloads derived state after.
 type GitSync struct {
 	syncer  project_manager.Syncer
 	refresh func(context.Context) error
 	logger  *zap.SugaredLogger
 }
 
-// NewGitSync returns the periodic git sync pass. syncer resolves the projects
-// and moves their checkouts; refresh reloads derived state after a checkout
-// changed. Projects without a positive git.sync_interval are not pulled.
+// NewGitSync returns the periodic git sync pass: syncer resolves projects and moves their checkouts, refresh reloads
+// derived state after a change; projects without a positive git.sync_interval are not pulled.
 func NewGitSync(syncer project_manager.Syncer, refresh func(context.Context) error, logger *zap.Logger) *GitSync {
 	return &GitSync{syncer: syncer, refresh: refresh, logger: logging.Sugar(logger)}
 }
 
-// Start runs the pull loops in the background and returns a channel closed
-// when they all exit. A nil GitSync yields an already-closed channel. The
-// startup sync ran before this started, so the first periodic pull happens
-// one interval in.
+// Start runs the pull loops in the background, returning a channel closed when they all exit; a nil GitSync yields an
+// already-closed channel. The startup sync ran earlier, so the first periodic pull happens one interval in.
 func (g *GitSync) Start(ctx context.Context) <-chan struct{} {
-	done := make(chan struct{})
 	if g == nil {
+		done := make(chan struct{})
 		close(done)
 		return done
 	}
-	go func() {
-		defer close(done)
-		g.Run(ctx)
-	}()
-	return done
+	return startBackground(func() { g.Run(ctx) })
 }
 
 // Run starts one pull loop per project with a positive git.sync_interval and
@@ -83,9 +73,8 @@ func (g *GitSync) loop(ctx context.Context, name string, interval time.Duration)
 	}
 }
 
-// pull syncs one project and refreshes the derived state when the checkout
-// moved. Sync and refresh failures are logged and do not stop the loop: the
-// next tick tries again.
+// pull syncs one project and refreshes derived state when the checkout moved; failures are logged and do not stop the
+// loop — the next tick tries again.
 func (g *GitSync) pull(ctx context.Context, name string) {
 	sctx, cancel := context.WithTimeout(ctx, pullTimeout)
 	defer cancel()

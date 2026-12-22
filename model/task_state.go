@@ -3,8 +3,7 @@ package store
 import "time"
 
 // TaskState is the latest known state of one task on one host. LastRunID is
-// nullable: pruning or deleting a run clears it (ON DELETE SET NULL) so the
-// latest-state row survives the history it summarizes.
+// nullable: pruning a run clears it (SET NULL), so the row survives its history.
 type TaskState struct {
 	ID            uint64 `gorm:"primaryKey"`
 	HostID        uint64 `gorm:"uniqueIndex:idx_taskstate_host_task"`

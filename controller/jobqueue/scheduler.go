@@ -1,13 +1,5 @@
-// Package queue starts playbook runs on their schedules and executes them
-// through a postgres-backed River job queue.
-//
-// Schedules use robfig/cron v3's standard format. A job with an explicit
-// schedule fires on that schedule; a job without one uses server.yml's
-// fallback schedule. Jobs with neither are manual-only. Runs sharing a
-// schedule are spread across a jitter window so identically scheduled jobs
-// do not all fire at the same instant. The live project list is
-// reconciled periodically, so a git sync can add, remove or reschedule jobs
-// without a restart.
+// Package queue runs playbook jobs on their schedules through a postgres-backed River queue: explicit schedules
+// (robfig/cron v3) or server.yml's fallback, spread across a jitter window; the project list is reconciled periodically.
 package jobqueue
 
 import (
@@ -24,9 +16,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Job is one scheduled (project, playbook) pair. An empty Schedule means the
-// server-level fallback schedule applies. Jitter is the window over which
-// runs sharing the same schedule are spread; zero disables jittering.
+// Job is one scheduled (project, playbook) pair; an empty Schedule means the server-level fallback applies. Jitter is
+// the window runs sharing a schedule are spread over; zero disables jittering.
 type Job struct {
 	Project  string
 	Playbook string
@@ -107,7 +98,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 	}
 	desired := make(map[string]Job)
 	for _, job := range s.provider() {
-		key := jobKey(job)
+		key := runKey(job.Project, job.Playbook)
 		if _, duplicate := desired[key]; duplicate {
 			s.logger.Warnw("duplicate scheduled job ignored",
 				"project", job.Project, "playbook", job.Playbook)
@@ -167,17 +158,12 @@ func (s *Scheduler) resolve(spec string) (cron.Schedule, error) {
 	return parsed, nil
 }
 
-// jitterMaxFraction caps the jitter window relative to the schedule period:
-// a shift can never move a run further than a fraction of its own cadence,
-// so a long window on a short schedule cannot look like missed runs.
+// jitterMaxFraction caps the jitter window relative to the schedule period, so a shift never moves a run further than a
+// fraction of its own cadence and a long window cannot look like missed runs.
 const jitterMaxFraction = 4
 
-// withJitter wraps inner so its occurrences fire spread across a window of
-// at most jitter, capped to 1/jitterMaxFraction of the schedule period. The
-// per-job offset comes from an FNV hash of the job key, so it is stable
-// across restarts: jobs sharing a schedule keep their offsets while jobs
-// with different keys spread across the window. A non-positive jitter
-// returns inner unchanged.
+// withJitter wraps inner so its occurrences fire spread across a window of at most jitter (capped to 1/jitterMaxFraction
+// of the period); the per-job FNV-hash offset is stable across restarts. A non-positive jitter returns inner unchanged.
 func withJitter(inner cron.Schedule, key string, jitter time.Duration) cron.Schedule {
 	if jitter <= 0 {
 		return inner
@@ -208,9 +194,8 @@ func schedulePeriod(sch cron.Schedule) time.Duration {
 	return second.Sub(first)
 }
 
-// jitterSchedule shifts the occurrences of inner by a fixed offset, so jobs
-// sharing a schedule fire spread across the jitter window instead of at the
-// same instant. The offset is stable for the lifetime of one job entry.
+// jitterSchedule shifts inner's occurrences by a fixed offset, so jobs sharing a schedule fire spread across the jitter
+// window; the offset is stable for the lifetime of one job entry.
 type jitterSchedule struct {
 	inner cron.Schedule
 	// offset shifts the first occurrence of a relative schedule.
@@ -232,9 +217,8 @@ func (j *jitterSchedule) Next(t time.Time) time.Time {
 		}
 		return j.inner.Next(t)
 	}
-	// An absolute schedule (cron) fires at wall-clock times: shift every
-	// occurrence. Subtracting the offset from the query time and adding it
-	// back keeps the sequence strictly increasing and period-preserving.
+	// An absolute (cron) schedule fires at wall-clock times: shift every occurrence. Subtracting the offset from the
+	// query time and adding it back keeps the sequence strictly increasing and period-preserving.
 	return j.inner.Next(t.Add(-j.offset)).Add(j.offset)
 }
 
@@ -297,8 +281,6 @@ func (s *Scheduler) stopAll() {
 		e.cancel()
 	}
 }
-
-func jobKey(job Job) string { return job.Project + "/" + job.Playbook }
 
 func scheduleLabel(spec string) string {
 	if spec == "" {

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 
 	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
 
@@ -35,9 +37,8 @@ func (s *Server) projectByName(name string) (cfg.ProjectConfig, bool) {
 	return s.ctl.Applier.Project(name)
 }
 
-// requireProject resolves the project named in the route's {project}
-// parameter, answering a 404 status error for an unknown name. Every
-// registered project route carries the parameter.
+// requireProject resolves the route's {project} parameter, answering a 404 status
+// error for an unknown name; every project route carries the parameter.
 func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 	name := c.Param("project")
 	t, ok := s.projectByName(name)
@@ -45,6 +46,23 @@ func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 		return cfg.ProjectConfig{}, errUnknownProject(name)
 	}
 	return t, nil
+}
+
+// requireProjectID resolves the project named in the route's {project}
+// parameter to its store row ID, answering 404 for an unknown name or row.
+func (s *Server) requireProjectID(c *echo.Context) (uint64, error) {
+	if _, err := s.requireProject(c); err != nil {
+		return 0, err
+	}
+	name := c.Param("project")
+	id, err := s.ctl.Store.ProjectID(c.Request().Context(), name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, errUnknownProject(name)
+		}
+		return 0, errInternal(err)
+	}
+	return id, nil
 }
 
 // visibleProjects returns all projects as a flat list.

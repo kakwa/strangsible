@@ -11,9 +11,8 @@ import (
 	"strings"
 )
 
-// Every list endpoint answers with the same envelope: an array of records and
-// a small set of links describing how to walk the list. Cursors are opaque to
-// clients; they encode the key of an item and the direction of travel.
+// Every list endpoint answers with the same envelope: records plus links for walking the list.
+// Cursors are opaque; they encode an item's key and the direction of travel.
 const (
 	defaultListLimit = 50
 	maxListLimit     = 200
@@ -44,9 +43,8 @@ func (k cursorKey) equal(other cursorKey) bool {
 	return k.numeric == other.numeric && k.text == other.text
 }
 
-// listLinks is the `_links` object of every list response. next/prev are empty
-// strings when that page does not exist; the corresponding *_qs maps are empty
-// in that case, so the JSON shape never changes from page to page.
+// listLinks is the `_links` object of every list response; next/prev and *_qs stay
+// empty for pages that do not exist, so the JSON shape never changes per page.
 type listLinks struct {
 	Limit   int               `json:"limit"`
 	HasMore bool              `json:"has_more"`
@@ -64,10 +62,8 @@ type listPage[T any] struct {
 	Links listLinks `json:"_links"`
 }
 
-// matchFilter reports whether any of the supplied values matches the
-// case-insensitive substring filter carried by the `match` query parameter.
-// An absent or blank filter matches everything. Applying the filter before
-// pagination keeps cursors stable and lets clients search the full list.
+// matchFilter reports whether any value matches the case-insensitive `match` substring filter
+// (absent/blank matches all); applied before pagination so cursors stay stable.
 func matchFilter(r *http.Request, values ...string) bool {
 	needle := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("match")))
 	if needle == "" {
@@ -173,9 +169,8 @@ func indexOfKey[T any](items []T, key func(T) cursorKey, want cursorKey) int {
 	return -1
 }
 
-// paginate slices an already-sorted, already-filtered list according to the
-// request's limit and cursor, and builds the links for the surrounding pages.
-// It validates the query before touching the data so bad input gets a 400.
+// paginate slices an already-sorted, filtered list by limit and cursor, building links
+// for surrounding pages; it validates the query first so bad input gets a 400.
 func paginate[T any](r *http.Request, items []T, defLimit int, key func(T) cursorKey) (listPage[T], error) {
 	limit, err := pageLimit(r, defLimit)
 	if err != nil {

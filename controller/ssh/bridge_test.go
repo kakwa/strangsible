@@ -49,8 +49,7 @@ var _ = Describe("Bridge", func() {
 		ts = newTestServer(GinkgoT())
 		mgr, endpoint := newTestManager(GinkgoT(), ts)
 		var err error
-		multi, err = NewMulti(map[string]*Manager{"site": mgr})
-		Expect(err).ToNot(HaveOccurred())
+		multi = NewMulti(map[string]*Manager{"site": mgr})
 		Expect(multi.SetActive("site")).To(Succeed())
 		ep = endpoint
 		bridge, err = NewBridge(multi, GinkgoT().TempDir())

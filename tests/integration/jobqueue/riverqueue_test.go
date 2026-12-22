@@ -52,10 +52,6 @@ var _ = Describe("PlaybookWorker", func() {
 		var gotRunID uint64
 		var gotCheck bool
 		w := &jobqueue.PlaybookWorker{
-			Run: func(_ context.Context, project, playbook string) error {
-				gotTarget, gotPlaybook = project, playbook
-				return nil
-			},
 			RunWithID: func(_ context.Context, project, playbook string, runID uint64, check bool) error {
 				gotTarget, gotPlaybook, gotRunID, gotCheck = project, playbook, runID, check
 				return nil
@@ -73,7 +69,7 @@ var _ = Describe("PlaybookWorker", func() {
 
 	It("propagates errors from the run function so River can retry", func() {
 		boom := errors.New("boom")
-		w := &jobqueue.PlaybookWorker{Run: func(context.Context, string, string) error { return boom }}
+		w := &jobqueue.PlaybookWorker{RunWithID: func(context.Context, string, string, uint64, bool) error { return boom }}
 		job := &river.Job[jobqueue.PlaybookRunArgs]{Args: jobqueue.PlaybookRunArgs{
 			Project: "home", Playbook: "site.yml", RunID: 7, Check: true,
 		}}

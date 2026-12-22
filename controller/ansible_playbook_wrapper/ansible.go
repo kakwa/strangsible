@@ -1,6 +1,5 @@
-// Package ansible_playbook_wrapper runs Ansible playbooks on a schedule and
-// records their results: run metadata, per-host recap lines and per-task
-// change traces.
+// Package ansible_playbook_wrapper runs Ansible playbooks and records their
+// results: run metadata, per-host recap lines and per-task change traces.
 package ansible_playbook_wrapper
 
 import (
@@ -20,13 +19,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Executor runs one playbook and reports its outcome: the ansible-playbook
-// exit code, the structured results recorded by the callbacks (per-host recap,
-// per-task results and facts) and an error for failures outside the
-// interpreter (setup, transport or a closed worker). The master's worker pool
-// implements it; tests can provide their own. externalFacts makes the worker
-// inject the stored facts of every project host into the run under the
-// external_fact variable.
+// Executor runs one playbook and reports its outcome: exit code, callback
+// results and errors. externalFacts injects stored host facts into the run.
 type Executor interface {
 	RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (Result, error)
 }
@@ -142,9 +136,8 @@ func (a *Ansible) KnownPlaybook(project, name string) bool {
 	return found
 }
 
-// RunCycle runs every playbook of every project, in order, and records the
-// results. It returns the first error encountered; playbooks after a failure
-// still run.
+// RunCycle runs every playbook of every project in order and records the
+// results. It returns the first error; later playbooks still run.
 func (a *Ansible) RunCycle(ctx context.Context) error {
 	a.mu.RLock()
 	projects := make([]cfg.ProjectConfig, 0, len(a.projects))
@@ -169,9 +162,8 @@ func (a *Ansible) RunCycle(ctx context.Context) error {
 	return firstErr
 }
 
-// Trigger runs one named job of a project now. It blocks until the run
-// finishes. Runs dispatched through different workers may overlap with an
-// in-progress cycle.
+// Trigger runs one named job now, blocking until it finishes. Runs dispatched
+// through different workers may overlap with an in-progress cycle.
 func (a *Ansible) Trigger(ctx context.Context, project, name string) error {
 	a.mu.RLock()
 	t, ok := a.projects[project]
@@ -186,10 +178,8 @@ func (a *Ansible) Trigger(ctx context.Context, project, name string) error {
 	return a.runTarget(ctx, t, pb)
 }
 
-// runTarget runs the given project's playbooks (or just one, when specified)
-// and records the results. The project is a snapshot, safe to run without
-// holding a.mu. It returns the first error encountered; playbooks after a
-// failure still run.
+// runTarget runs the project's playbooks (or one, when specified) on a
+// snapshot safe without a.mu; returns the first error, later playbooks run.
 func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cfg.PlaybookConfig) error {
 	playbooks := t.Playbooks
 	if len(only) > 0 {
@@ -201,9 +191,8 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cf
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// The worker's bridge carries no scope information, so tell it which
-		// SSH manager should serve this job. Every playbook runs through the
-		// strangsible_ssh connection, so every job has a scope.
+		// The bridge carries no scope information, so mark which SSH
+		// manager serves this job; every job runs through strangsible_ssh.
 		sshScope := pb.SSHKey()
 		a.logger.Infow("running playbook",
 			"project", t.Name,
@@ -224,9 +213,8 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cf
 	return targetErr
 }
 
-// runPlaybook dispatches one playbook to the worker pool and persists the
-// structured results it returns. The tail of the display output is kept only
-// to explain failures; it is never parsed for recap lines or task outcomes.
+// runPlaybook dispatches one playbook and persists its structured results.
+// The display tail only explains failures; it is never parsed for results.
 func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb cfg.PlaybookConfig, sshScope string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -234,9 +222,8 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 
 	id := runIDFrom(ctx)
 	started := time.Now().UTC()
-	a.markRunning(ctx, id, started)
+	limit := a.prepareRun(ctx, id, started)
 	check := checkFrom(ctx)
-	limit := a.storedRunLimit(ctx, id)
 	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ExternalFacts, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
@@ -341,32 +328,26 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	return nil
 }
 
-// runFailure renders the reason a run failed, or nil when it succeeded. The
-// message is both returned to the queue and persisted on the run record, so it
-// carries the display tail that explains failures without a task result.
+// runFailure renders why a run failed, or nil on success; the message is
+// returned and persisted, carrying the display tail that explains failures.
 func runFailure(result Result, runErr error) error {
-	if runErr != nil {
-		err := withDisplayTail(runErr, result.DisplayTail)
-		if isSSHConnectionFailure(result) {
-			return fmt.Errorf("%w: %v", ErrSSHConnection, err)
-		}
-		return err
-	}
-	if result.ExitCode == 0 {
+	var err error
+	switch {
+	case runErr != nil:
+		err = withDisplayTail(runErr, result.DisplayTail)
+	case result.ExitCode == 0:
 		return nil
+	default:
+		err = playbookError(result)
 	}
-	err := playbookError(result)
 	if isSSHConnectionFailure(result) {
 		return fmt.Errorf("%w: %v", ErrSSHConnection, err)
 	}
 	return err
 }
 
-// inventoryFailure adds a missing-inventory diagnosis to a run failure. An
-// Ansible inventory passed to -i may be a path (file, directory or executable
-// script) or an inline comma-separated host list; only a path that does not
-// exist is a strangsible-side error. Ansible silently falls back to implicit
-// localhost in that case, which makes a misconfigured run look successful.
+// inventoryFailure adds a missing-inventory diagnosis to a run failure: a
+// nonexistent -i path makes Ansible silently fall back to implicit localhost.
 func inventoryFailure(pb cfg.PlaybookConfig, result Result, failure error) error {
 	inv := strings.TrimSpace(pb.Inventory)
 	if inv == "" || strings.Contains(inv, ",") {
@@ -387,9 +368,8 @@ func inventoryFailure(pb cfg.PlaybookConfig, result Result, failure error) error
 	return withDisplayTail(fmt.Errorf("%v; %w", invErr, failure), result.DisplayTail)
 }
 
-// withDisplayTail appends a run's captured output to a transport/setup error
-// when it is not already part of the message. Runs that die inside Ansible can
-// return a generic error while the explanation is only in the display output.
+// withDisplayTail appends the run's captured output to a transport/setup error
+// when not already present; the explanation may only be in the display tail.
 func withDisplayTail(err error, tail string) error {
 	tail = strings.TrimSpace(tail)
 	if tail == "" || strings.Contains(err.Error(), tail) {
@@ -406,10 +386,8 @@ func failureMessage(err error) string {
 	return err.Error()
 }
 
-// playbookError renders a non-zero exit code together with the tail of the
-// display output, so the failure is diagnosable from the returned error
-// alone. The tail is empty when nothing was displayed (e.g. the run died
-// before producing output).
+// playbookError renders a non-zero exit code with the display tail so the
+// failure is diagnosable from the error alone; the tail may be empty.
 func playbookError(result Result) error {
 	tail := strings.TrimSpace(result.DisplayTail)
 	if tail == "" {
@@ -418,12 +396,8 @@ func playbookError(result Result) error {
 	return fmt.Errorf("ansible-playbook exited with code %d; last output:\n%s", result.ExitCode, tail)
 }
 
-// logTaskEvents emits one structured event per task. Ansible reports one
-// result per host/task, so the results are grouped by task and each host keeps
-// its own status (with diff/error where relevant) inside the hosts array.
-// inventory and playbook_file are absolute paths; `playbook` stays the job
-// name. `run` is the store run ID, matching other run logs. Failures
-// additionally carry Ansible's play-level error log.
+// logTaskEvents emits one structured event per task, grouping Ansible's
+// per-host results by task; failures additionally carry the play-level log.
 func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []TaskResult, errs []store.PlaybookLog) {
 	baseFields := []any{
 		"run", runID,
@@ -487,36 +461,21 @@ func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []Tas
 	}
 }
 
-// markRunning updates the store record created when the run was enqueued so
-// the API can show it as running. A missing record or store error is only
-// logged: the run itself still proceeds.
-func (a *Ansible) markRunning(ctx context.Context, id uint64, started time.Time) {
+// prepareRun marks the enqueued run as running and returns its host pattern;
+// a missing record or store error is only logged, the run still proceeds.
+func (a *Ansible) prepareRun(ctx context.Context, id uint64, started time.Time) string {
 	if id == 0 || a.store == nil {
-		return
+		return ""
 	}
 	record, err := a.store.Run(ctx, id)
 	if err != nil {
 		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
-		return
+		return ""
 	}
 	record.State = store.RunStateRunning
 	record.StartedAt = started
 	if err := a.store.UpdateRun(ctx, record); err != nil {
 		a.dbLogger.Warnw("failed to mark run as running", "run", id, "error", err)
-	}
-}
-
-// storedRunLimit reads the host pattern saved when a manual run was queued.
-// The queue payload intentionally stays small, so the worker looks it up by
-// run ID instead of carrying mutable run metadata through River.
-func (a *Ansible) storedRunLimit(ctx context.Context, id uint64) string {
-	if id == 0 || a.store == nil {
-		return ""
-	}
-	record, err := a.store.Run(ctx, id)
-	if err != nil {
-		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
-		return ""
 	}
 	return record.Limit
 }

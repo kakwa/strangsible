@@ -1,15 +1,11 @@
-// Package version carries the build information of the strangsible server.
-// Version is statically declared below and is the single source of truth for
-// the current release: the Makefile's tag target reads it from this file to
-// name the release tag, and `make build` stamps it into the binary via
-// -ldflags. Nothing is derived from git.
+// Package version carries the build information of the strangsible server;
+// Version is the single source of truth read by the Makefile and `make build`.
 package version
 
 import "fmt"
 
-// Version is the release version of this tree, e.g. "0.1.0" (no "v" prefix).
-// Bump it together with the CHANGELOG entry when cutting a release; `make
-// tag` reads the value from here.
+// Version is the release version of this tree, e.g. "0.1.0" (no "v" prefix);
+// bump it with the CHANGELOG entry when cutting a release; `make tag` reads it.
 var Version = "0.1.0"
 
 // Date is the build timestamp, RFC 3339 in UTC. It is stamped into the

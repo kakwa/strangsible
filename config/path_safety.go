@@ -7,16 +7,8 @@ import (
 	"strings"
 )
 
-// CheckedProjectPath resolves a path declared in .strangsible.yml against base
-// and verifies that it stays inside the project's checkout directory. It
-// rejects absolute paths pointing outside the checkout, ".." components and
-// symlinks whose target escapes it. Missing trailing components are allowed:
-// a git checkout may not contain the file until a later sync.
-//
-// The returned path is the cleaned absolute path. Symlink targets are checked
-// but not substituted, so relative paths keep working with Ansible's working
-// directory. Callers that open the path should still confine the open (see
-// api.PlaybookFile) to close the gap between validation and use.
+// CheckedProjectPath resolves a path against base, verifying it stays inside the project checkout and rejecting escapes, ".."
+// and escaping symlinks (missing trailing components allowed). Callers should still confine the open (see api.PlaybookFile).
 func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if configured == "" {
 		return "", fmt.Errorf("%s: empty path", field)
@@ -24,9 +16,8 @@ func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if strings.ContainsRune(configured, 0) {
 		return "", fmt.Errorf("%s: path contains a NUL byte", field)
 	}
-	// Clean resolves ".." lexically, which is not what the OS does when a
-	// symlink precedes it. Reject it outright instead of checking a different
-	// path than the one that will be opened.
+	// Clean resolves ".." lexically, unlike the OS when a symlink precedes it, so reject ".." outright
+	// instead of checking a different path than the one that will be opened.
 	for _, part := range strings.Split(filepath.ToSlash(configured), "/") {
 		if part == ".." {
 			return "", fmt.Errorf("%s: path %q must not contain '..'", field, configured)
@@ -70,9 +61,8 @@ func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if !pathWithin(rootReal, canonical) {
 		return "", fmt.Errorf("%s: path %q escapes project checkout through a symlink", field, configured)
 	}
-	// os.Root (used when the API opens the file) refuses absolute symlinks
-	// even when they point back inside. Reject them at load time so the
-	// configuration cannot pass validation but fail at read time.
+	// os.Root refuses absolute symlinks even when they point back inside, so reject them at load time:
+	// the configuration cannot pass validation but fail at read time.
 	if err := checkNoAbsoluteSymlink(rootAbs, candidate); err != nil {
 		return "", fmt.Errorf("%s: path %q: %w", field, configured, err)
 	}
@@ -107,9 +97,8 @@ func checkNoAbsoluteSymlink(root, path string) error {
 	return nil
 }
 
-// canonicalExistingPrefix resolves symlinks in the longest existing prefix of
-// path and appends the missing tail lexically. This validates paths whose
-// files do not exist yet without letting a symlinked parent directory escape.
+// canonicalExistingPrefix resolves symlinks in path's longest existing prefix and appends the missing tail lexically, validating
+// paths whose files do not exist yet without letting a symlinked parent escape.
 func canonicalExistingPrefix(path string) (string, error) {
 	current := filepath.Clean(path)
 	var tail []string

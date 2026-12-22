@@ -20,14 +20,11 @@ type SecretRecord struct {
 	ProjectID uint64  `gorm:"not null;index;uniqueIndex:idx_secrets_project_name,priority:1"`
 	Project   Project `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	Name      string  `gorm:"size:255;not null;uniqueIndex:idx_secrets_project_name,priority:2"`
-	// Settings is free-form JSON configuration supplied with the secret and
-	// stored as jsonb. The store never interprets it; it exists for callers
-	// that want to keep their own metadata next to the secret.
+	// Settings is free-form JSON stored as jsonb; the store never interprets it,
+	// it exists for callers keeping their own metadata next to the secret.
 	Settings []byte `gorm:"type:jsonb"`
-	// Value holds the encrypted JSON array of the secret's values, oldest
-	// first; the last entry is the current value. The whole blob is encrypted
-	// at rest, so past values stay available for masking without a companion
-	// record.
+	// Value holds the encrypted JSON array of the secret's values, oldest first;
+	// the last entry is current. Encrypted at rest, so past values stay maskable.
 	Value string `gorm:"type:text;not null"`
 	// Values is the decrypted value list. The read paths fill it; it is not a
 	// column.
@@ -54,9 +51,8 @@ func (d *DB) encodeValues(values []string) (string, error) {
 	return d.encValue(string(encoded))
 }
 
-// decodeValues decrypts the stored blob and parses the value list. A blob
-// that does not parse as a JSON array is treated as a single value: records
-// stored before values became a list hold one plaintext value.
+// decodeValues decrypts the stored blob and parses the value list. A blob that
+// is not a JSON array is one value: pre-list records hold one plaintext value.
 func (d *DB) decodeValues(stored string) ([]string, error) {
 	raw, err := d.decValue(stored)
 	if err != nil {
@@ -98,9 +94,8 @@ func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord,
 	return secrets, nil
 }
 
-// Secret returns one secret by name from a project, with its value list
-// decrypted into Values. It returns ErrNotFound when the project has no
-// secret of that name.
+// Secret returns one secret by name from a project, value list decrypted into
+// Values; ErrNotFound when the project has no secret of that name.
 func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
 	var secret SecretRecord
 	err := d.gdb.WithContext(ctx).
@@ -120,10 +115,8 @@ func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretR
 	return secret, nil
 }
 
-// AddSecret stores a new secret for a project. It fails with ErrSecretExists
-// when the project already has a secret of that name. The value list must
-// hold at least one value; only the most recent MaxSecretValues entries are
-// kept.
+// AddSecret stores a new secret for a project; ErrSecretExists on name conflict.
+// Needs at least one value; only the most recent MaxSecretValues are kept.
 func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if secret.ProjectID == 0 {
 		return errors.New("secret requires a project")
@@ -147,13 +140,8 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	return nil
 }
 
-// UpdateSecret rotates a secret: the new values are appended to the secret's
-// value list, so the values it loses stay in the list and keep being masked
-// in run output. A value already current is not appended again, so repeating
-// a rotation does not grow the history. Only the most recent
-// MaxSecretValues entries are kept, the oldest being evicted first. Settings,
-// when non-nil, replaces the secret's settings; nil leaves them untouched.
-// It returns ErrNotFound when the project has no secret of that name.
+// UpdateSecret rotates a secret: new values are appended unless already current,
+// so dropped values stay masked; the list is bounded to MaxSecretValues entries.
 func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, settings []byte, values []string) (SecretRecord, error) {
 	if len(values) == 0 {
 		return SecretRecord{}, errors.New("secret requires a value")
@@ -194,9 +182,8 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 	return secret, nil
 }
 
-// DeleteSecret removes one secret by name from a project, together with its
-// whole value history. It returns ErrNotFound when the project has no secret
-// of that name.
+// DeleteSecret removes one secret by name from a project with its whole value
+// history; ErrNotFound when the project has no secret of that name.
 func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
 	res := d.gdb.WithContext(ctx).
 		Where("project_id = ? AND name = ?", projectID, name).

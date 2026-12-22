@@ -14,8 +14,7 @@ import (
 )
 
 // SignerProvider supplies SSH user signers for one dial. The returned time is
-// the moment a connection authenticated with those signers must be dropped and
-// re-established; the zero value means the credentials do not expire.
+// when a connection must be dropped and re-established; zero means never.
 type SignerProvider interface {
 	Signers(Endpoint) ([]ssh.Signer, time.Time, error)
 	Close() error
@@ -32,16 +31,6 @@ func (p *staticSignerProvider) Signers(Endpoint) ([]ssh.Signer, time.Time, error
 }
 
 func (p *staticSignerProvider) Close() error { return nil }
-
-func newSignerProvider(conf cfg.SSHConfig, static []ssh.Signer) (SignerProvider, error) {
-	if conf.Certificate == nil {
-		return &staticSignerProvider{signers: static}, nil
-	}
-	// Certificate mode uses an ephemeral subject keypair generated per
-	// refresh. The private key stays in memory; only the public key is
-	// signed by the CA.
-	return newInternalCAProvider(conf)
-}
 
 // certPrincipals always includes the actual login user, even when the config
 // only lists shared principal names.
@@ -74,9 +63,8 @@ func renewalDeadline(validBefore time.Time, ttl time.Duration) time.Time {
 	return deadline
 }
 
-// internalCAProvider signs short-lived user certificates with a local CA key.
-// A fresh ephemeral subject keypair is generated on each refresh; only the
-// public key is signed, and the private key never leaves memory.
+// internalCAProvider signs short-lived user certificates with a local CA key;
+// each refresh uses a fresh ephemeral keypair whose private key stays in memory.
 type internalCAProvider struct {
 	authority   ssh.Signer
 	principals  []string

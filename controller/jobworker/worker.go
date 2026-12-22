@@ -1,6 +1,5 @@
-// Package jobworker is the worker side of playbook execution: each process
-// owns one embedded interpreter and serves playbook runs over JSON-RPC to the
-// master's jobmanager.
+// Package jobworker is the worker side of playbook execution: each process owns one embedded interpreter and serves
+// playbook runs over JSON-RPC to the master's jobmanager.
 package jobworker
 
 import (
@@ -18,41 +17,31 @@ import (
 // Server implements the worker side of the JSON-RPC protocol. It owns the
 // embedded Ansible interpreter and the SSH managers.
 type Server struct {
-	// mu serializes runs: each worker owns exactly one embedded
-	// interpreter, and the SSH scope (SetActive) must stay fixed for the
-	// whole run, so scope selection and execution are one critical section.
+	// mu serializes runs: each worker owns exactly one embedded interpreter, and the SSH scope (SetActive) must stay
+	// fixed for the whole run, so scope selection and execution are one critical section.
 	mu     sync.Mutex
 	runner *ansible_playbook_wrapper.Runner
 	multi  *ssh.Multi
-	// facts lists the stored hosts and their facts for runs that opt into
-	// external facts; it is nil when the worker has no store, in which case
-	// no playbook may request external facts.
+	// facts lists the stored hosts and their facts for runs opting into external facts; nil when the worker has no
+	// store, in which case no playbook may request external facts.
 	facts ExternalFactsProvider
 	// scratch is the worker's private directory, where the per-run extra
 	// files (such as the external facts file) are created and removed.
 	scratch string
-	// refresh re-resolves the worker's projects and swaps in SSH managers
-	// for playbooks that appeared after startup (e.g. a .strangsible.yml that
-	// arrived via a git sync while this process was starting). It is nil
-	// when the worker cannot rebuild its transport, in which case a run
-	// for an unknown scope fails instead of being healed.
+	// refresh re-resolves projects and swaps in SSH managers for playbooks that appeared after startup (e.g. via a git
+	// sync); nil when the transport cannot be rebuilt, so unknown-scope runs then fail instead of being healed.
 	refresh func() error
 	logger  *zap.SugaredLogger
 }
 
-// NewServer returns the worker service backed by the given runner. multi may
-// be nil when no playbook uses the Go-managed SSH transport. scratch is the
-// worker's private directory (used for the per-run extra files) and may be
-// empty when the system temp dir is used.
+// NewServer returns the worker service backed by the given runner; multi may be nil when no playbook uses the
+// Go-managed SSH transport. scratch is the worker's private per-run directory and may be empty (system temp dir).
 func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, scratch string, logger *zap.Logger) *Server {
 	if scratch == "" {
 		scratch = os.TempDir()
 	}
-	// The runner chdirs into the playbook's directory before invoking
-	// ansible, so the per-run extra files are referenced from there. They
-	// must therefore be addressed by an absolute path, otherwise the
-	// relative scratch path resolves against the playbook directory and is
-	// not found.
+	// The runner chdirs into the playbook's directory before invoking ansible, so per-run extra files must be
+	// addressed by an absolute path; a relative scratch path would resolve against the playbook directory.
 	if abs, err := filepath.Abs(scratch); err == nil {
 		scratch = abs
 	}
@@ -64,28 +53,23 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, scratc
 	}
 }
 
-// WithExternalFacts sets the provider that resolves a run's external facts
-// (the stored facts of every project host). It is a setter rather than a
-// NewServer parameter because most workers never serve a run that needs it;
-// with no provider a run that requests external facts fails.
+// WithExternalFacts sets the provider resolving a run's external facts (the stored facts of every project host); it is
+// a setter because most workers never need it, and without a provider runs requesting external facts fail.
 func (s *Server) WithExternalFacts(p ExternalFactsProvider) *Server {
 	s.facts = p
 	return s
 }
 
-// WithRefresh sets the callback that re-resolves the worker's projects and
-// rebuilds its SSH managers. It is invoked once, transparently, when a run
-// arrives for a scope the worker does not know — typically a playbook whose
-// .strangsible.yml was synced into the checkout after this worker started.
+// WithRefresh sets the callback re-resolving the worker's projects and rebuilding its SSH managers; it is invoked once,
+// transparently, when a run arrives for an unknown scope — typically a playbook synced in after this worker started.
 func (s *Server) WithRefresh(refresh func() error) *Server {
 	s.refresh = refresh
 	return s
 }
 
-// RunPlaybook executes one playbook and returns its exit code, structured
-// results and per-host facts. net/rpc runs each call in its own goroutine;
-// the mutex keeps runs on this worker from overlapping.
-func (s *Server) RunPlaybook(req RunArgs) RunReply {
+// RunPlaybook executes one playbook, returning its exit code, structured results and per-host facts. net/rpc runs
+// each call in its own goroutine; the mutex keeps runs on this worker from overlapping.
+func (s *Server) RunPlaybook(req jobprotocol.RunArgs) jobprotocol.RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -104,7 +88,7 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 				"project", req.Project,
 				"error", err,
 			)
-			return RunReply{Error: err.Error()}
+			return jobprotocol.RunReply{Error: err.Error()}
 		}
 	}
 
@@ -116,51 +100,19 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 
 	// The bridge carries no scope information, so point the SSH dispatcher
 	// at this job's manager for the duration of the run.
-	if s.multi != nil {
-		if req.Scope != "" {
-			if err := s.multi.SetActive(req.Scope); err != nil {
-				// The scope may name a playbook that appeared after this
-				// worker started (its .strangsible.yml arrived via a git sync
-				// while the process was coming up). Re-resolve the projects
-				// and rebuild the managers once before giving up.
-				if s.refresh == nil {
-					s.logger.Errorw("worker SSH scope failed",
-						"scope", req.Scope, "error", err)
-					return RunReply{Error: err.Error()}
-				}
-				s.logger.Warnw("worker SSH scope unknown; refreshing projects",
-					"scope", req.Scope, "error", err)
-				if rerr := s.refresh(); rerr != nil {
-					s.logger.Errorw("worker project refresh failed",
-						"scope", req.Scope, "error", rerr)
-					return RunReply{Error: err.Error()}
-				}
-				if err := s.multi.SetActive(req.Scope); err != nil {
-					s.logger.Errorw("worker SSH scope failed",
-						"scope", req.Scope, "error", err)
-					return RunReply{Error: err.Error()}
-				}
-			}
-		} else {
-			s.multi.ClearActive()
-		}
+	if err := s.selectScope(req.Scope); err != nil {
+		return jobprotocol.RunReply{Error: err.Error()}
 	}
 
 	result, err := s.runner.RunDir(req.WorkingDir, args...)
-	reply := RunReply{
+	reply := jobprotocol.RunReply{
 		ExitCode:    result.ExitCode,
 		Error:       errorString(err),
 		DisplayTail: result.DisplayTail,
 		Facts:       result.Facts,
 		Errors:      result.Errors,
-	}
-	for _, h := range result.Hosts {
-		reply.Hosts = append(reply.Hosts, jobprotocol.HostCounters{Host: h.Host, TaskCounters: h.TaskCounters})
-	}
-	for _, ts := range result.Tasks {
-		reply.Tasks = append(reply.Tasks, jobprotocol.TaskOutcome{
-			Task: ts.Task, Host: ts.Host, Status: ts.Status, Diff: ts.Diff, Error: ts.Error,
-		})
+		Hosts:       result.Hosts,
+		Tasks:       result.Tasks,
 	}
 
 	fields := []any{
@@ -181,6 +133,37 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 		s.logger.Infow("worker playbook finished", fields...)
 	}
 	return reply
+}
+
+// selectScope points the SSH dispatcher at this job's manager for the run's duration. An unknown scope may name a
+// playbook that arrived via git sync during startup, so refresh once before giving up; called with s.mu held.
+func (s *Server) selectScope(scope string) error {
+	if s.multi == nil {
+		return nil
+	}
+	if scope == "" {
+		s.multi.ClearActive()
+		return nil
+	}
+	err := s.multi.SetActive(scope)
+	if err == nil {
+		return nil
+	}
+	if s.refresh == nil {
+		s.logger.Errorw("worker SSH scope failed", "scope", scope, "error", err)
+		return err
+	}
+	s.logger.Warnw("worker SSH scope unknown; refreshing projects",
+		"scope", scope, "error", err)
+	if rerr := s.refresh(); rerr != nil {
+		s.logger.Errorw("worker project refresh failed", "scope", scope, "error", rerr)
+		return err
+	}
+	if err := s.multi.SetActive(scope); err != nil {
+		s.logger.Errorw("worker SSH scope failed", "scope", scope, "error", err)
+		return err
+	}
+	return nil
 }
 
 func errorString(err error) string {

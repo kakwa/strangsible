@@ -1,6 +1,5 @@
 // Package store implements the Store interface on PostgreSQL or SQLite via
-// gorm. The flavor is selected from the DSN at Open time (see dialectorFor),
-// so a single build serves either backend.
+// gorm; the flavor comes from the DSN at Open time, so one build serves either.
 package store
 
 import (
@@ -42,25 +41,20 @@ func WithLogger(logger *zap.Logger) OpenOption {
 	return func(c *openConfig) { c.logger = logger }
 }
 
-// WithQueryLogger makes the store route gorm's SQL statements and errors
-// through the given logger, at a level that is independent of the store's own
-// component logs. The default is a silent gorm logger.
+// WithQueryLogger routes gorm's SQL statements and errors through the given
+// logger, independent of the store's own logs; default is gorm's silent logger.
 func WithQueryLogger(logger *zap.Logger) OpenOption {
 	return func(c *openConfig) { c.queryLogger = logger }
 }
 
-// WithCipher enables symmetric at-rest encryption for secret values and SSH
-// private keys stored by the handle. Values written through the store are
-// encrypted; reads decrypt them. Values written before encryption was
-// enabled (no "strangsible:" prefix) are still readable. The default is no
-// encryption.
+// WithCipher enables symmetric at-rest encryption of secret values and SSH
+// keys: writes encrypt, reads decrypt; values written before it stay readable.
 func WithCipher(c *cipher.Cipher) OpenOption {
 	return func(cfg *openConfig) { cfg.cipher = c }
 }
 
-// queryLoggerFor returns the gorm logger to install: a zap-backed logger when
-// a query logger was configured, otherwise gorm's silent default so stores
-// opened without one (tests, the CLI) log nothing.
+// queryLoggerFor returns the configured zap-backed gorm logger, or gorm's
+// silent default so stores opened without one (tests, the CLI) log nothing.
 func queryLoggerFor(conf openConfig) gormlogger.Interface {
 	if conf.queryLogger == nil {
 		return gormlogger.Default.LogMode(gormlogger.Silent)
@@ -68,10 +62,8 @@ func queryLoggerFor(conf openConfig) gormlogger.Interface {
 	return logging.NewGormLogger(conf.queryLogger)
 }
 
-// Connection retry tuning for Open. A transient database outage (for example
-// the server is restarting while workers are starting) is retried with a
-// growing pause between attempts instead of failing immediately. The context
-// bounds the total retry time.
+// Connection retry tuning for Open: a transient outage is retried with a
+// growing pause instead of failing immediately; the context bounds retries.
 const (
 	connectTimeout     = 5 * time.Second
 	connectBackoff     = 100 * time.Millisecond
@@ -79,10 +71,8 @@ const (
 	connectMaxAttempts = 10
 )
 
-// Open connects to the database described by dsn and migrates the schema.
-// The backend is chosen from the DSN: a postgres:// (or postgresql://) URI
-// opens PostgreSQL, anything else (a file path, a file: URI, or a
-// sqlite:// URI) opens SQLite.
+// Open connects to the database described by dsn and migrates the schema; the
+// backend comes from the DSN: postgres:// means PostgreSQL, else SQLite.
 func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	conf := openConfig{}
 	for _, opt := range opts {
@@ -94,15 +84,12 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve database dialect: %w", err)
 	}
-	// The gorm SQL logger is fixed for the lifetime of the handle: it
-	// reflects the separately configured database_logs level, or stays silent
-	// when no query logger was provided.
+	// The gorm SQL logger is fixed for the handle's lifetime: it reflects the
+	// configured database_logs level, or stays silent without a query logger.
 	gl := queryLoggerFor(conf)
 
-	// Open with backoff: a transient database outage must not immediately
-	// fail startup. Each attempt opens a fresh pool and pings it; on failure
-	// the pool is closed and the next attempt waits longer before retrying.
-	// The context bounds the total time spent retrying.
+	// Open with backoff: a transient outage must not fail startup, so each attempt
+	// opens and pings a fresh pool, closing it on failure; the context bounds retries.
 	var gdb *gorm.DB
 	var lastErr error
 	backoff := connectBackoff
@@ -128,11 +115,8 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 		return nil, lastErr
 	}
 
-	// Users, projects and context-scoped hosts are migrated with their
-	// associations. Runs, per-host recaps, task history, secrets and the
-	// SSH tables all carry foreign keys to projects, hosts or runs, so
-	// deleting a project removes its key material, stored secrets, host-key
-	// trust decisions and run history with it.
+	// Runs, recaps, task history, secrets and SSH tables carry foreign keys to
+	// projects, hosts or runs, so deleting a project removes all of its data.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
@@ -149,10 +133,8 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	return &DB{gdb: gdb, logger: lg, cipher: conf.cipher}, nil
 }
 
-// openOnce makes a single attempt to open the database and ping it. On failure
-// any resources acquired by the attempt are released so the next attempt
-// starts from a clean state. gl is the gorm SQL logger to install on the
-// handle.
+// openOnce makes one attempt to open the database and ping it, releasing any
+// acquired resources on failure. gl is the gorm SQL logger for the handle.
 func openOnce(ctx context.Context, d dialect, gl gormlogger.Interface) (*gorm.DB, error) {
 	gdb, err := gorm.Open(d.open, &gorm.Config{
 		Logger:         gl,
@@ -212,9 +194,8 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 	if in.State == "" {
 		in.State = RunStateQueued
 	}
-	// The foreign key to projects requires a project row before the run
-	// can be inserted; create the placeholder when the startup sync has not
-	// run yet (tests, ad-hoc projects).
+	// The FK to projects requires a project row first; create the placeholder when
+	// the startup sync has not run yet (tests, ad-hoc projects).
 	if in.ProjectID == nil {
 		id, err := ensureProject(d.gdb.WithContext(ctx), in.Project)
 		if err != nil {
@@ -254,47 +235,46 @@ func (d *DB) UpdateRun(ctx context.Context, in RunRecord) error {
 	return nil
 }
 
-func (d *DB) DeleteRun(ctx context.Context, id uint64) error {
-	tx := d.gdb.WithContext(ctx).Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	rollback := func(err error) error {
-		tx.Rollback()
-		return err
-	}
-	// The foreign keys cascade on PostgreSQL, but SQLite does not enforce
-	// them, so the child rows are removed explicitly, as PruneRuns does.
-	// Task-state rows survive the run and keep the latest state: clear their
-	// link to this run instead of deleting them (the foreign key is ON DELETE
-	// SET NULL).
-	if err := tx.Model(&TaskState{}).Where("last_run_id = ?", id).
+// deleteRuns removes the runs and their dependent rows explicitly (SQLite does
+// not enforce FKs): task-state links are cleared, host runs and results deleted.
+func deleteRuns(tx *gorm.DB, ids []uint64) (hostRuns, taskResults, runs int64, err error) {
+	if err := tx.Model(&TaskState{}).Where("last_run_id IN ?", ids).
 		Update("last_run_id", nil).Error; err != nil {
-		return rollback(fmt.Errorf("clear task state run links: %w", err))
+		return 0, 0, 0, fmt.Errorf("clear task state run links: %w", err)
 	}
-	if err := tx.Where("run_id = ?", id).Delete(&HostRun{}).Error; err != nil {
-		return rollback(fmt.Errorf("delete host run history: %w", err))
-	}
-	if err := tx.Where("run_id = ?", id).Delete(&TaskRunResult{}).Error; err != nil {
-		return rollback(fmt.Errorf("delete task results: %w", err))
-	}
-	res := tx.Where("id = ?", id).Delete(&RunRecord{})
+	res := tx.Where("run_id IN ?", ids).Delete(&HostRun{})
 	if res.Error != nil {
-		return rollback(fmt.Errorf("delete run: %w", res.Error))
+		return 0, 0, 0, fmt.Errorf("delete host run history: %w", res.Error)
 	}
-	if res.RowsAffected == 0 {
-		return rollback(ErrNotFound)
+	hostRuns = res.RowsAffected
+	res = tx.Where("run_id IN ?", ids).Delete(&TaskRunResult{})
+	if res.Error != nil {
+		return 0, 0, 0, fmt.Errorf("delete task results: %w", res.Error)
 	}
-	if err := tx.Commit().Error; err != nil {
-		return fmt.Errorf("commit run deletion: %w", err)
+	taskResults = res.RowsAffected
+	res = tx.Where("id IN ?", ids).Delete(&RunRecord{})
+	if res.Error != nil {
+		return 0, 0, 0, fmt.Errorf("delete run: %w", res.Error)
 	}
-	return nil
+	return hostRuns, taskResults, res.RowsAffected, nil
+}
+
+func (d *DB) DeleteRun(ctx context.Context, id uint64) error {
+	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		_, _, runs, err := deleteRuns(tx, []uint64{id})
+		if err != nil {
+			return err
+		}
+		if runs == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
-	// A run normally gets its ID from CreateRun before its queue job is
-	// inserted. Allocate one here too so inserting a completed run directly
-	// cannot collide with IDs assigned earlier in the same database.
+	// Allocate an ID here too so inserting a completed run directly cannot collide
+	// with IDs assigned earlier in the same database.
 	if in.Run.ID == 0 {
 		in.Run.ID = runIDCounter.Add(1)
 	}
@@ -314,11 +294,8 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			return err
 		}
 
-		// A job is retried when the playbook fails, and its results are saved
-		// before the failure is returned. Finalizing the same run ID again
-		// must replace the earlier attempt's per-run rows: host_runs and
-		// task_run_results are keyed by run ID, so a plain insert collides.
-		// Task states are the latest-view table and are updated in place below.
+		// A retried job reuses the run ID, so replace its per-run rows first; they
+		// are keyed by run ID. Task states are the latest view, updated below.
 		for _, model := range []any{&HostRun{}, &TaskRunResult{}} {
 			if err := tx.Where("run_id = ?", run.ID).Delete(model).Error; err != nil {
 				return fmt.Errorf("clear previous run results: %w", err)
@@ -350,9 +327,8 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	return nil
 }
 
-// finalizeRun updates a run already created for a queue job, or inserts one
-// when the run was saved directly. It preserves the enqueuer's job ID and any
-// cancellation recorded while the job was in flight.
+// finalizeRun updates a run already created for a queue job or inserts a
+// directly saved one, preserving the job ID and any in-flight cancellation.
 func finalizeRun(tx *gorm.DB, run RunRecord) (RunRecord, error) {
 	var existing RunRecord
 	switch err := tx.Where("id = ?", run.ID).First(&existing).Error; {
@@ -362,9 +338,8 @@ func finalizeRun(tx *gorm.DB, run RunRecord) (RunRecord, error) {
 		if run.JobID == "" {
 			run.JobID = existing.JobID
 		}
-		// Comment and host limit are set when the run is queued. The worker
-		// builds a fresh RunRecord for the result, so keep the original values
-		// unless a caller explicitly supplies new ones.
+		// Comment and host limit are set at queue time; the worker builds a fresh
+		// RunRecord, so keep the originals unless the caller supplies new ones.
 		if run.Comment == "" {
 			run.Comment = existing.Comment
 		}
@@ -405,9 +380,8 @@ func runHostNames(in RunInput) []string {
 	return out
 }
 
-// ensureRunHosts resolves the hosts of one run by project, name, playbook
-// and inventory, creating the missing ones. Host identity includes all four
-// fields, so the same hostname in another context stays a distinct row.
+// ensureRunHosts resolves one run's hosts by project, name, playbook and
+// inventory, creating the missing ones; identity spans all four fields.
 func ensureRunHosts(tx *gorm.DB, projectID uint64, run RunRecord, names []string, seenAt time.Time) (map[string]uint64, error) {
 	ids := map[string]uint64{}
 	if len(names) == 0 {
@@ -438,9 +412,8 @@ func ensureRunHosts(tx *gorm.DB, projectID uint64, run RunRecord, names []string
 	return ids, nil
 }
 
-// saveHostRecaps writes the per-host recap row and refreshes each host's
-// latest appearance and facts. Per-task history is written separately by
-// saveTaskResults.
+// saveHostRecaps writes the per-host recap row, refreshing each host's latest
+// appearance and facts; per-task history is written by saveTaskResults.
 func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]uint64) error {
 	for _, h := range in.Hosts {
 		status := "ok"
@@ -464,7 +437,7 @@ func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]u
 		if err := tx.Model(&Host{}).Where("id = ?", hostID).Updates(updates).Error; err != nil {
 			return err
 		}
-		hr := toHostRunModel(runID, hostID, h)
+		hr := HostRun{RunID: runID, HostID: hostID, Status: h.Status, TaskCounters: h.TaskCounters}
 		if err := tx.Create(&hr).Error; err != nil {
 			return fmt.Errorf("insert host run: %w", err)
 		}
@@ -567,13 +540,8 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 		RunIgnored     *int       `gorm:"column:last_run_ignored"`
 	}
 	var rows []hostWithRunRow
-	// The same hostname can have one row per playbook/inventory context; the
-	// host view only shows its latest appearance per project. ROW_NUMBER is
-	// used instead of PostgreSQL's SELECT DISTINCT ON so the query is portable
-	// to SQLite. (last_run_at IS NULL) DESC mirrors PostgreSQL's default
-	// NULLS-FIRST ordering for a DESC column. The second CTE picks the newest
-	// recap per playbook in one query, so listing hosts never needs a follow-up
-	// request per host to learn about its runs.
+	// Show only each hostname's latest recap per project; ROW_NUMBER (not
+	// DISTINCT ON) keeps the query portable to SQLite.
 	if err := d.gdb.WithContext(ctx).
 		Raw(`WITH latest_hosts AS (
 				SELECT * FROM (
@@ -693,9 +661,8 @@ func (d *DB) HostRuns(ctx context.Context, host string, limit int) ([]HostRunRec
 		Success    bool      `gorm:"column:success"`
 	}
 	var rows []row
-	// host_runs is keyed by (run_id, host_id), so a given host name has at
-	// most one row per run; no dedup is needed. A plain SELECT (rather than
-	// PostgreSQL's DISTINCT ON (r.id)) keeps the query portable to SQLite.
+	// host_runs is keyed by (run_id, host_id): a host name has at most one
+	// row per run; a plain SELECT (not DISTINCT ON) is portable to SQLite.
 	q := d.gdb.WithContext(ctx).Model(&HostRun{}).
 		Joins("JOIN hosts h ON h.id = host_runs.host_id").
 		Joins("JOIN projects c ON c.id = h.project_id").
@@ -818,12 +785,8 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 	return out, nil
 }
 
-// PruneRuns removes finished runs of one project that exceed the policy.
-// Queued and running runs are kept so an in-flight River job cannot recreate
-// a purged record when it finishes. Child rows are removed in the same
-// transaction; the foreign keys cascade the same, and the ON DELETE SET NULL
-// on task_states.last_run_id clears the run link of surviving latest-state
-// rows.
+// PruneRuns removes finished runs of one project beyond the policy, keeping
+// queued and running ones so an in-flight job cannot recreate a purged record.
 func (d *DB) PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error) {
 	var out PruneResult
 	if !policy.Enabled() {
@@ -870,45 +833,22 @@ func (d *DB) PruneRuns(ctx context.Context, project string, policy RetentionPoli
 		return out, nil
 	}
 
-	tx := d.gdb.WithContext(ctx).Begin()
-	if tx.Error != nil {
-		return out, fmt.Errorf("begin retention transaction: %w", tx.Error)
-	}
-	// Latest-state rows are kept, but must not link to a deleted run. The
-	// foreign key is ON DELETE SET NULL, so clearing the reference to NULL
-	// (0 is no longer a valid run ID) keeps them consistent.
-	if err := tx.Model(&TaskState{}).Where("last_run_id IN ?", ids).
-		Update("last_run_id", nil).Error; err != nil {
-		tx.Rollback()
-		return out, fmt.Errorf("clear task state run links: %w", err)
-	}
-	remove := func(name string, model any, where string) (int64, error) {
-		res := tx.Where(where, ids).Delete(model)
-		if res.Error != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("delete %s: %w", name, res.Error)
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var hostRuns, taskResults, runs int64
+		var err error
+		if hostRuns, taskResults, runs, err = deleteRuns(tx, ids); err != nil {
+			return err
 		}
-		return res.RowsAffected, nil
-	}
-	var err error
-	if out.HostRuns, err = remove("host run history", &HostRun{}, "run_id IN ?"); err != nil {
+		out.HostRuns, out.TaskResults, out.Runs = hostRuns, taskResults, runs
+		return nil
+	}); err != nil {
 		return out, err
-	}
-	if out.TaskResults, err = remove("task results", &TaskRunResult{}, "run_id IN ?"); err != nil {
-		return out, err
-	}
-	if out.Runs, err = remove("runs", &RunRecord{}, "id IN ?"); err != nil {
-		return out, err
-	}
-	if err := tx.Commit().Error; err != nil {
-		return out, fmt.Errorf("commit retention transaction: %w", err)
 	}
 	return out, nil
 }
 
-// PruneHosts removes hosts of one project whose last sight in a playbook
-// recap is older than delay. Per-host history is deleted in the same
-// transaction as the host rows.
+// PruneHosts removes hosts of one project last seen in a playbook recap older
+// than delay, deleting their per-host history in the same transaction.
 func (d *DB) PruneHosts(ctx context.Context, project string, delay time.Duration) (int64, error) {
 	if delay <= 0 {
 		return 0, nil
@@ -942,32 +882,30 @@ func (d *DB) PruneHosts(ctx context.Context, project string, delay time.Duration
 		return 0, nil
 	}
 
-	tx := d.gdb.WithContext(ctx).Begin()
-	if tx.Error != nil {
-		return 0, fmt.Errorf("begin host cleanup transaction: %w", tx.Error)
-	}
-	for _, table := range []struct {
-		name  string
-		model any
-	}{
-		{"host runs", &HostRun{}},
-		{"task results", &TaskRunResult{}},
-		{"task states", &TaskState{}},
-	} {
-		if err := tx.Where("host_id IN ?", ids).Delete(table.model).Error; err != nil {
-			tx.Rollback()
-			return 0, fmt.Errorf("delete %s: %w", table.name, err)
+	var affected int64
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, table := range []struct {
+			name  string
+			model any
+		}{
+			{"host runs", &HostRun{}},
+			{"task results", &TaskRunResult{}},
+			{"task states", &TaskState{}},
+		} {
+			if err := tx.Where("host_id IN ?", ids).Delete(table.model).Error; err != nil {
+				return fmt.Errorf("delete %s: %w", table.name, err)
+			}
 		}
+		res := tx.Where("id IN ?", ids).Delete(&Host{})
+		if res.Error != nil {
+			return fmt.Errorf("delete hosts: %w", res.Error)
+		}
+		affected = res.RowsAffected
+		return nil
+	}); err != nil {
+		return 0, err
 	}
-	res := tx.Where("id IN ?", ids).Delete(&Host{})
-	if res.Error != nil {
-		tx.Rollback()
-		return 0, fmt.Errorf("delete hosts: %w", res.Error)
-	}
-	if err := tx.Commit().Error; err != nil {
-		return 0, fmt.Errorf("commit host cleanup transaction: %w", err)
-	}
-	return res.RowsAffected, nil
+	return affected, nil
 }
 
 func (d *DB) Close() error {
@@ -976,10 +914,6 @@ func (d *DB) Close() error {
 		return err
 	}
 	return sqlDB.Close()
-}
-
-func toHostRunModel(runID, hostID uint64, h HostRunRecord) HostRun {
-	return HostRun{RunID: runID, HostID: hostID, Status: h.Status, TaskCounters: h.TaskCounters}
 }
 
 func fromHostModel(h Host, project string) HostRecord {

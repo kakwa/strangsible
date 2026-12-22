@@ -1,6 +1,5 @@
 // This file implements the in-process executor: it drives Ansible through an
-// embedded CPython interpreter that calls the Ansible Python API, so no
-// ansible-playbook process is spawned.
+// embedded CPython interpreter, so no ansible-playbook process is spawned.
 package ansible_playbook_wrapper
 
 import (
@@ -19,16 +18,8 @@ import (
 	"github.com/kakwa/strangsible/controller/ssh"
 )
 
-// setupScript defines the helpers used for capturing Python output and for
-// clearing the global state that prevents Ansible's CLI from being run twice
-// in the same interpreter.
-//
-// It also installs a guard around signal.signal. Ansible's TaskQueueManager
-// replaces the process-wide SIGINT/SIGTERM handlers with its own during a
-// run, clobbering the C-level handlers the host runtime (Go's os/signal)
-// installed for signal delivery, and the Python API cannot restore arbitrary
-// C handlers afterwards. Refusing to install handlers for those signals keeps
-// SIGINT/SIGTERM delivery working for the life of the process.
+// setupScript captures Python output, clears state that blocks a second CLI
+// run, and guards signal.signal so Ansible cannot clobber Go's SIGINT/SIGTERM handlers.
 const setupScript = `
 import io as _strangsible_io
 import signal as _strangsible_signal
@@ -132,9 +123,8 @@ type response struct {
 //go:embed plugins/connection/*.py plugins/callback/*.py plugins/action/*.py
 var pluginFS embed.FS
 
-// installPlugins materializes the embedded Ansible plugins into dir so the
-// plugin loader can find them, and returns dir. It contains the connection/,
-// callback/ and action/ subdirectories.
+// installPlugins materializes the embedded Ansible plugins (connection/,
+// callback/, action/) into dir so the plugin loader can find them.
 func installPlugins(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -168,9 +158,8 @@ func installPlugins(dir string) (string, error) {
 	return dir, nil
 }
 
-// Runner owns a dedicated OS thread with an embedded CPython interpreter.
-// All Python API calls happen on that thread, so the GIL never has to be
-// handed between Go goroutines.
+// Runner owns a dedicated OS thread with an embedded CPython interpreter; all
+// Python calls happen there, so the GIL is never handed between goroutines.
 type Runner struct {
 	requests  chan request
 	closed    chan struct{}
@@ -180,15 +169,8 @@ type Runner struct {
 	pluginDir string
 }
 
-// NewRunner initializes the embedded interpreter and starts its worker thread.
-// workdir holds this process's runtime files (the embedded Ansible plugins
-// and, when multi is non-nil, the SSH bridge lock file); it must exist and be
-// writable by the process and by every worker it forks. A non-nil dispatcher
-// enables the Go-managed SSH connection plugin.
-//
-// The paths handed to the embedded Python (plugin directories, bridge lock)
-// are always absolute: each run chdirs into the playbook's directory, so a
-// relative path would resolve against it in the forked workers.
+// NewRunner starts the embedded interpreter's worker thread; workdir must exist
+// and be writable. Paths given to Python are absolute: runs chdir per playbook.
 func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 	abs, err := filepath.Abs(workdir)
 	if err != nil {
@@ -233,13 +215,8 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		}
 	}
 
-	// Captured output (task diffs, log tails) is stored and displayed
-	// verbatim, so force plain text regardless of ansible.cfg or the
-	// inherited environment: NOCOLOR disables ANSI coloring and
-	// FORCE_COLOR=0 overrides a config that would re-enable it, and
-	// NOCOWS skips the cow banner even when ansible.cfg enables it.
-	// Environment variables take precedence over ansible.cfg, and these
-	// are set before the embedded interpreter imports ansible.
+	// Captured output is stored verbatim, so force plain text: NOCOLOR,
+	// FORCE_COLOR=0 and NOCOWS override ansible.cfg, set before import.
 	for _, setting := range [][2]string{
 		{"ANSIBLE_NOCOLOR", "1"},
 		{"ANSIBLE_FORCE_COLOR", "0"},
@@ -303,10 +280,8 @@ func (r *Runner) Run(args ...string) (Result, error) {
 	return r.RunDir("", args...)
 }
 
-// RunDir is like Run but changes the working directory of the embedded
-// interpreter for the duration of the call. Ansible resolves ansible.cfg,
-// relative playbook paths and roles relative to the working directory, so
-// runs of a project's playbooks should use that project's directory.
+// RunDir is like Run but chdirs the interpreter for the call; Ansible resolves
+// ansible.cfg, relative playbooks and roles against the working directory.
 func (r *Runner) RunDir(dir string, args ...string) (Result, error) {
 	if len(args) == 0 {
 		return Result{}, errors.New("ansible: no arguments given")
@@ -356,9 +331,8 @@ func run(dir string, args []string) (result Result, err error) {
 		}()
 	}
 
-	// The ansible CLI parses sys.argv[1:] and treats sys.argv[0] as the
-	// program name, so the list must start with one; otherwise the first
-	// real argument (e.g. --diff) is silently dropped.
+	// The ansible CLI treats sys.argv[0] as the program name, so the list
+	// must start with one; otherwise the first real argument is dropped.
 	argv := cpy.PyList_New(len(args) + 1)
 	defer argv.DecRef()
 	for i, arg := range append([]string{"ansible-playbook"}, args...) {
@@ -430,9 +404,8 @@ func run(dir string, args []string) (result Result, err error) {
 		ret.DecRef()
 	}
 
-	// All structured data comes from the callback modules: reading it while
-	// the interpreter is still on this thread keeps the objects alive for
-	// the conversion and avoids any dependency on the display output.
+	// Read structured data while the interpreter is still on this thread,
+	// keeping the callback objects alive for conversion.
 	result.Hosts, result.Tasks, result.Errors = readResults()
 	result.Facts = readFacts()
 	result.DisplayTail = displayTail(buf)
@@ -440,9 +413,8 @@ func run(dir string, args []string) (result Result, err error) {
 	return result, err
 }
 
-// displayTail returns the last 4 KiB of the run's display output, as captured
-// by the buffer installed over sys.stdout/sys.stderr. It is used only to
-// explain failed runs: the full transcript is never retained.
+// displayTail returns the last 4 KiB of the run's display output, used only to
+// explain failed runs; the full transcript is never retained.
 func displayTail(buf *cpy.PyObject) string {
 	if buf == nil {
 		return ""

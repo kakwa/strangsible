@@ -69,7 +69,7 @@ var _ = Describe("Scheduler.reconcile", func() {
 		spec := func() string {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if e, ok := s.entries["changing/pb"]; ok {
+			if e, ok := s.entries[runKey("changing", "pb")]; ok {
 				return e.spec
 			}
 			return ""
@@ -107,7 +107,7 @@ var _ = Describe("Scheduler.reconcile", func() {
 		entryJitter := func() (time.Duration, bool) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			e, ok := s.entries["jittering/pb"]
+			e, ok := s.entries[runKey("jittering", "pb")]
 			if !ok {
 				return 0, false
 			}

@@ -213,3 +213,11 @@ var _ = Describe("ResolveFor", func() {
 		Expect(rs.ResolveFor("alice", []string{"ops"}, "web")).To(Equal(RoleAdmin))
 	})
 })
+
+// Require reports an error when role does not grant at least min.
+func (role Role) Require(min Role) error {
+	if role.AtLeast(min) {
+		return nil
+	}
+	return fmt.Errorf("auth: role %q cannot perform this action (requires %q)", role, min)
+}

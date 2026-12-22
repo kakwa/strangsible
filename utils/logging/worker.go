@@ -13,10 +13,8 @@ const (
 	PIDKey      = "pid"
 )
 
-// WithWorker returns a logger that tags every entry with the worker's stable
-// slot id and its current OS pid. It is meant to be applied once at worker
-// startup and passed to every component created inside that process. A nil
-// logger yields a no-op logger.
+// WithWorker tags every entry with the worker's stable slot id and OS pid; apply
+// it once at worker startup. A nil logger yields a no-op logger.
 func WithWorker(logger *zap.Logger, workerID int) *zap.Logger {
 	if logger == nil {
 		return zap.NewNop()

@@ -1,10 +1,5 @@
-// Package cipher provides the symmetric at-rest encryption strangsible uses to
-// protect secret values and SSH private keys stored in the database.
-//
-// Values are encrypted with AES-GCM using a key from server.yml. Every
-// non-empty encrypted value carries a "strangsible:" prefix; Decrypt rejects
-// values without it, since strangsible never stores sensitive material in
-// clear.
+// Package cipher provides the symmetric at-rest AES-GCM encryption strangsible
+// uses for secrets and SSH keys; encrypted values carry a "strangsible:" prefix.
 package cipher
 
 import (
@@ -22,9 +17,7 @@ import (
 const prefix = "strangsible:"
 
 // ErrNotEncrypted is returned by Decrypt for a non-empty value without the
-// encrypted prefix. strangsible never stores sensitive values in clear, so such
-// a value is not something this server wrote (for example a row from a
-// database created before encryption was enabled).
+// encrypted prefix: strangsible never stores clear values, so it is not ours.
 var ErrNotEncrypted = errors.New(`cipher: value is not encrypted (missing "strangsible:" prefix)`)
 
 // ErrDecrypt is returned when a value with the encrypted prefix cannot be
@@ -33,7 +26,7 @@ var ErrDecrypt = errors.New("cipher: value is encrypted but could not be decrypt
 
 // Cipher encrypts and decrypts values with AES-GCM.
 type Cipher struct {
-	block cipher.Block
+	aead cipher.AEAD
 }
 
 // New creates a Cipher from a raw 16, 24, or 32 byte key.
@@ -42,7 +35,11 @@ func New(key []byte) (*Cipher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cipher: new AES cipher: %w", err)
 	}
-	return &Cipher{block: block}, nil
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("cipher: new GCM: %w", err)
+	}
+	return &Cipher{aead: aead}, nil
 }
 
 // NewFromBase64 decodes a standard base64 key and creates a Cipher.
@@ -60,46 +57,33 @@ func (c *Cipher) Encrypt(v string) (string, error) {
 	if v == "" {
 		return "", nil
 	}
-	gcm, err := cipher.NewGCM(c.block)
-	if err != nil {
-		return "", fmt.Errorf("cipher: new GCM: %w", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
+	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", fmt.Errorf("cipher: generate nonce: %w", err)
 	}
-	return prefix + base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(v), nil)), nil
+	return prefix + base64.StdEncoding.EncodeToString(c.aead.Seal(nonce, nonce, []byte(v), nil)), nil
 }
 
-// Decrypt restores a value produced by Encrypt. Empty values are returned
-// unchanged; a non-empty value without the encrypted prefix is an error,
-// since strangsible never stores sensitive values in clear.
+// Decrypt restores a value produced by Encrypt. Empty values pass through;
+// a non-empty value without the encrypted prefix is an error.
 func (c *Cipher) Decrypt(v string) (string, error) {
 	if v == "" {
 		return "", nil
 	}
-	if !strings.HasPrefix(v, prefix) {
+	body, ok := strings.CutPrefix(v, prefix)
+	if !ok {
 		return "", ErrNotEncrypted
 	}
-	raw, err := base64.StdEncoding.DecodeString(v[len(prefix):])
+	raw, err := base64.StdEncoding.DecodeString(body)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrDecrypt, err)
 	}
-	gcm, err := cipher.NewGCM(c.block)
-	if err != nil {
-		return "", fmt.Errorf("cipher: new GCM: %w", err)
-	}
-	if len(raw) < gcm.NonceSize() {
+	if len(raw) < c.aead.NonceSize() {
 		return "", ErrDecrypt
 	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
+	plain, err := c.aead.Open(nil, raw[:c.aead.NonceSize()], raw[c.aead.NonceSize():], nil)
 	if err != nil {
 		return "", ErrDecrypt
 	}
 	return string(plain), nil
-}
-
-// Encrypted reports whether v is in the encrypted representation.
-func (c *Cipher) Encrypted(v string) bool {
-	return strings.HasPrefix(v, prefix)
 }

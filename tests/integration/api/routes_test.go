@@ -144,10 +144,10 @@ var _ = Describe("Project Hook Errors", func() {
 	})
 })
 
-func newSSHServerWithStore(t GinkgoTInterface, st *store.DB, pool *ssh.Multi) *api.Server {
+func newSSHServerWithStore(t GinkgoTInterface, st *store.DB) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st, SSH: pool}, nil, zap.NewNop())
+	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 // hostKeysPath is the project-scoped list of keys awaiting a decision.
@@ -160,37 +160,15 @@ func hostKeyPath(host string) string {
 	return "/api/v1/projects/home/hosts/" + host
 }
 
-// hostKeyServer builds a server with a live SSH pool and the seeded pending
-// host keys of the home project.
-func hostKeyServer(t GinkgoTInterface, st *store.DB) *api.Server {
-	t.Helper()
-	conf := cfg.SSHConfig{
-		Enabled:       true,
-		Password:      "secret",
-		HostKeyPolicy: cfg.PolicyAPI,
-	}
-	mgr, err := ssh.New(conf, ssh.WithHostKeys(st, "home"))
-	if err != nil {
-		t.Fatalf("ssh.New: %v", err)
-	}
-	pool, err := ssh.NewMulti(map[string]*ssh.Manager{"home/site": mgr})
-	if err != nil {
-		t.Fatalf("ssh.NewMulti: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return newSSHServerWithStore(t, st, pool)
-}
-
-var _ = Describe("Host Keys Without SSH", func() {
-	It("lists no keys and refuses the patch while SSH is disabled", func() {
-		// No SSH pool; the project row still exists, as it does after a
-		// server start.
+var _ = Describe("Host Keys Without Pending Keys", func() {
+	It("lists no keys and answers 404 for a host with no pending key", func() {
+		// The project row still exists, as it does after a server start.
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "hostkeynossh")
 		Expect(st.SyncProjects(ctx, []cfg.ProjectConfig{{
 			Name: "home", Path: "/tmp/home",
 		}})).To(Succeed())
-		s := newSSHServerWithStore(GinkgoT(), st, nil)
+		s := newSSHServerWithStore(GinkgoT(), st)
 
 		rec := doGet(GinkgoT(), s, hostKeysPath())
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
@@ -198,7 +176,7 @@ var _ = Describe("Host Keys Without SSH", func() {
 		Expect(keys).To(BeEmpty())
 
 		patch := `[{"op":"replace","path":"/status","value":"approved"}]`
-		Expect(patchJSON(GinkgoT(), s, hostKeyPath("web1"), patch, nil).Code).To(Equal(http.StatusBadRequest))
+		Expect(patchJSON(GinkgoT(), s, hostKeyPath("web1"), patch, nil).Code).To(Equal(http.StatusNotFound))
 	})
 })
 
@@ -217,7 +195,7 @@ var _ = Describe("Host Key Approval Via New API", func() {
 		} {
 			Expect(st.SaveHostKey(ctx, key)).To(Succeed())
 		}
-		s := hostKeyServer(GinkgoT(), st)
+		s := newSSHServerWithStore(GinkgoT(), st)
 
 		// The list is project-scoped: every key awaiting a decision, in host
 		// order ("10.0.0.10" sorts before "10.0.0.9" as a string).
@@ -264,10 +242,8 @@ var _ = Describe("Host Key Patch Validation", func() {
 	var s *api.Server
 
 	BeforeEach(func() {
-		// A live pool so the 404 checks reach the project lookup instead of
-		// the "SSH approval is not enabled" 400.
 		st := testutil.OpenDB(GinkgoT(), "hostkeypatch")
-		s = hostKeyServer(GinkgoT(), st)
+		s = newSSHServerWithStore(GinkgoT(), st)
 	})
 
 	for _, body := range []string{

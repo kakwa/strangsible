@@ -11,9 +11,8 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-// Secret management endpoints. The API never returns secret values: every
-// response carries only the secret's identity, its settings and its update
-// time. Projects reference stored secrets as {{ .Secrets.<name> }}, resolved from the store at config load.
+// Secret management endpoints; the API never returns secret values — only identity, settings
+// and update time. Projects reference secrets as {{ .Secrets.<name> }} resolved at config load.
 
 type secretInfo struct {
 	Name      string          `json:"name"`
@@ -34,9 +33,8 @@ type secretCreateRequest struct {
 	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
-// secretDetailResponse is the response of the single-secret endpoints. The
-// API never returns secret values: the response carries the secret's
-// identity, its settings and its update time.
+// secretDetailResponse is the response of the single-secret endpoint: identity,
+// settings and update time; never the secret value.
 type secretDetailResponse struct {
 	Name      string          `json:"name"`
 	Settings  json.RawMessage `json:"settings,omitempty"`
@@ -61,15 +59,9 @@ type secretDetailResponse struct {
 // @Router  /api/v1/projects/{project}/secrets [get]
 func (s *Server) ListSecrets(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	secrets, err := s.ctl.Store.ListSecrets(r.Context(), id)
 	if err != nil {
@@ -105,15 +97,9 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/secrets/{name} [get]
 func (s *Server) GetSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	name := c.Param("name")
 	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
@@ -167,12 +153,9 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 	if len(req.Values) == 0 {
 		return errInvalidRequest("at least one value is required")
 	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	secret := store.SecretRecord{
 		ProjectID: id, Name: req.Name,
@@ -222,12 +205,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	if len(req.Values) == 0 {
 		return errInvalidRequest("at least one value is required")
 	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	name := c.Param("name")
 	// Update appends the values to the secret's and replaces settings only when carried.
@@ -268,15 +248,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/secrets/{name} [delete]
 func (s *Server) DeleteSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	if err := s.ctl.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

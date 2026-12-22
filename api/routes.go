@@ -12,12 +12,8 @@ const apiVersion = "v1"
 // apiPrefix is the versioned prefix of every API route.
 const apiPrefix = "/api/" + apiVersion
 
-// Role gates for the routes. Reading is granted at the viewer level, so
-// userRORoles admits every role. The lists below are shared by the global
-// gates and the project-scoped gates: project-scoped routes resolve the
-// caller's role for the route's project (a project's own role mappings in
-// project.yml can raise it), while the global gates use the role fixed at
-// login.
+// Role gates; reading is viewer-level, so userRORoles admits every role. Project-scoped gates
+// resolve the role for the route's project (project.yml can raise it); global gates use login-time.
 var (
 	// userRORoles admits every role: reading is granted at the viewer level.
 	userRORoles = []auth.Role{auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
@@ -35,12 +31,8 @@ var (
 	asAdmin  = requireRole(adminRoles...)
 )
 
-// registerAPIRoutes wires the complete versioned route table. Handler
-// implementations (and their swaggo annotations) live in this package; this
-// file is the single source of truth for the URL layout. Each route carries
-// its own admission: no middleware means the route is public, requireAuth
-// demands a session user, and a role gate on top restricts which roles may
-// call.
+// registerAPIRoutes wires the versioned route table — the single source of truth for URLs.
+// Admission is per route: no middleware is public; requireAuth needs a session; role gates restrict.
 func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	// --- system / authentication (no session required) ---------------------
 	e.GET(apiPrefix+"/health", s.Health)
@@ -56,16 +48,14 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
 
 	// --- API tokens --------------------------------------------------------
-	// Tokens are global credentials of their owner: they work against every
-	// project, so the routes are not nested under one.
+	// Owner-global credentials working against every project, so routes aren't project-nested.
 	tokens := e.Group(apiPrefix + "/tokens")
 	tokens.GET("", s.ListTokens, s.requireAuth, asUserRO)
 	tokens.POST("", s.CreateToken, s.requireAuth, asAdmin)
 	tokens.DELETE("/:name", s.DeleteToken, s.requireAuth, asAdmin)
 
-	// Project-scoped gates: the caller's role is resolved for the route's
-	// project, so a project's own role mappings (project.yml) can raise it
-	// above the global role fixed at login.
+	// Project-scoped gates resolve the caller's role for the route's project, so
+	// project.yml mappings can raise it above the login-time global role.
 	projRO := s.projectRole(userRORoles...)
 	projRW := s.projectRole(userRWRoles...)
 	projSecretManager := s.projectRole(secretManagerRoles...)
@@ -94,8 +84,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, projSecretManager)
 	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, projSecretManager)
 	// --- host key resources -------------------------------------------------
-	// Host keys are stored per project: the pending/rejected list and the
-	// approve/reject patch live on the project, not on a playbook.
+	// Stored per project, not per playbook: the list and approve/reject patch live on it.
 	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
 	host.PATCH("", s.PatchHost, s.requireAuth, projRW)
 	project.GET("/hostkeys", s.ListHostKeys, s.requireAuth, projRO)

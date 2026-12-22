@@ -10,9 +10,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Host key statuses stored in host_keys. Pending and rejected rows are both
-// awaiting an operator decision; "rejected" marks a key that replaced a
-// previously approved one.
+// Host key statuses in host_keys: pending and rejected both await an operator
+// decision; "rejected" marks a key that replaced a previously approved one.
 const (
 	HostKeyApproved = "approved"
 	HostKeyPending  = "pending"
@@ -27,9 +26,8 @@ var ErrNoPendingHostKey = errors.New("no pending host key")
 // does not match the pending key.
 var ErrHostKeyFingerprintMismatch = errors.New("host key fingerprint mismatch")
 
-// HostKeyRecord is one SSH host key trusted (or awaiting trust) for a
-// project. There is at most one row per project and host: a changed key
-// replaces the previous record and must be approved again.
+// HostKeyRecord is one SSH host key trusted (or awaiting trust) for a project:
+// at most one row per project and host; a changed key replaces the old record.
 type HostKeyRecord struct {
 	ID          uint64  `gorm:"primaryKey"`
 	ProjectID   uint64  `gorm:"not null;index;uniqueIndex:idx_host_keys_project_host,priority:1"`
@@ -55,9 +53,8 @@ func (d *DB) ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecor
 	return keys, err
 }
 
-// SaveHostKey inserts or replaces the record of one host in a project.
-// The conflict key is (project_id, host), so a changed key supersedes the
-// previous trust decision.
+// SaveHostKey inserts or replaces the record of one host in a project; the
+// (project_id, host) conflict key makes a changed key supersede the old one.
 func (d *DB) SaveHostKey(ctx context.Context, key HostKeyRecord) error {
 	if key.ProjectID == 0 || key.Host == "" {
 		return errors.New("host key requires a project and a host")

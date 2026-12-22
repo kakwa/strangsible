@@ -26,9 +26,8 @@ func (entry playbookLogObject) MarshalLogObject(enc zapcore.ObjectEncoder) error
 	return nil
 }
 
-// taskHostResult is one host's outcome for a task. Ansible records one result
-// per loop item; Items records how many of those results were folded together
-// so a host appears only once per task in the log.
+// taskHostResult is one host's outcome for a task. Items counts how many
+// per-loop-item results were folded so a host appears once per task.
 type taskHostResult struct {
 	Host   string
 	Status string
@@ -67,9 +66,8 @@ func (result taskHostObject) MarshalLogObject(enc zapcore.ObjectEncoder) error {
 	return nil
 }
 
-// aggregateTaskHosts folds the per-item results of a task into one outcome per
-// host, keeping host order. A failure wins over changed, then ok, then skipped,
-// so a loop where any item failed is reported as failed for that host.
+// aggregateTaskHosts folds per-item results into one outcome per host, keeping
+// order; failure wins over changed, then ok, then skipped.
 func aggregateTaskHosts(results []TaskResult) taskHostArray {
 	out := make(taskHostArray, 0, len(results))
 	byHost := make(map[string]int, len(results))

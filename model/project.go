@@ -12,12 +12,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Project is the database counterpart of one project.yml entry. Its
-// content is replaced from the YAML at startup, so the file stays the source
-// of truth while the API and foreign keys can refer to stable numeric IDs.
-// Options, Playbooks and Settings are jsonb columns mirroring the YAML.
-// Project names are globally unique: a project is addressed by its
-// name alone.
+// Project is the database counterpart of one project.yml entry, replaced from
+// the YAML at startup; the file stays the source of truth. Names are unique.
 type Project struct {
 	ID        uint64 `gorm:"primaryKey"`
 	Name      string `gorm:"size:255;not null;uniqueIndex"`
@@ -31,10 +27,8 @@ type Project struct {
 
 func (Project) TableName() string { return "projects" }
 
-// SyncProjects replaces the projects table with the contents of the
-// loaded project.yml. Called at startup (after any git checkout has been
-// refreshed), so the file remains the source of truth while the database gets
-// stable IDs and foreign keys for hosts and runs.
+// SyncProjects replaces the projects table with the loaded project.yml at
+// startup, so the file stays the source of truth while the DB gets stable IDs.
 func (d *DB) SyncProjects(ctx context.Context, projects []cfg.ProjectConfig) error {
 	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		kept := make(map[string]struct{}, len(projects))
@@ -97,11 +91,8 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	return d.syncGitHostKeys(tx, project.ID, t.Git.HostKeys)
 }
 
-// syncGitHostKeys stores the host keys of a project's git server that are
-// declared trusted in project.yml as approved records, like syncSSHKeys does
-// for client keys. The file stays the source of truth: a declared key
-// supersedes any stored decision for the same host, while keys decided
-// through the API for other hosts are untouched.
+// syncGitHostKeys stores the git server keys declared trusted in project.yml
+// as approved, like syncSSHKeys; API decisions for other hosts are untouched.
 func (d *DB) syncGitHostKeys(tx *gorm.DB, projectID uint64, keys []cfg.GitHostKeySpec) error {
 	for _, key := range keys {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey))
@@ -137,38 +128,17 @@ func deleteStaleProjects(tx *gorm.DB, kept map[string]struct{}) error {
 		if _, ok := kept[project.Name]; ok {
 			continue
 		}
-		if err := deleteProject(tx, project.ID); err != nil {
+		// Foreign keys cascade to hosts, runs, per-host history and SSH key
+		// material, so the project row is all that needs deleting.
+		if err := tx.Delete(&Project{}, "id = ?", project.ID).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// deleteProject removes one project; the foreign keys cascade to its
-// hosts, runs, per-host history and SSH key material, so the project row
-// itself is all that needs deleting.
-func deleteProject(tx *gorm.DB, id uint64) error {
-	return tx.Delete(&Project{}, "id = ?", id).Error
-}
-
-// ProjectName resolves a project ID to its name; it returns ErrNotFound when
-// no project has that ID.
-func (d *DB) ProjectName(ctx context.Context, projectID uint64) (string, error) {
-	var project Project
-	if err := d.gdb.WithContext(ctx).
-		Where("id = ?", projectID).
-		First(&project).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", fmt.Errorf("project %d: %w", projectID, ErrNotFound)
-		}
-		return "", err
-	}
-	return project.Name, nil
-}
-
 // ensureProject returns the project ID for a run's project, creating a
-// placeholder project when a run arrives before the startup sync (as in
-// tests and for ad-hoc projects).
+// placeholder when a run arrives before the startup sync (tests, ad-hoc).
 func ensureProject(tx *gorm.DB, name string) (uint64, error) {
 	var project Project
 	err := tx.Where("name = ?", name).First(&project).Error

@@ -1,6 +1,5 @@
-// This file holds the structured results of a playbook run and maps the
-// Python objects recorded by the callbacks into Go values. No output text is
-// parsed or retained.
+// This file holds a playbook run's structured results, mapping the Python
+// objects recorded by the callbacks into Go values; no output text is parsed.
 package ansible_playbook_wrapper
 
 import (
@@ -8,6 +7,7 @@ import (
 
 	cpy "go.nhat.io/cpy/v3"
 
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"github.com/kakwa/strangsible/model"
 )
 
@@ -17,26 +17,15 @@ const (
 	maxPyMappingDepth  = 32
 )
 
-// TaskResult is the outcome of one task on one host.
-type TaskResult struct {
-	Task   string `json:"task"`
-	Host   string `json:"host"`
-	Status string `json:"status"`
-	Diff   string `json:"diff,omitempty"`
-	Error  string `json:"error,omitempty"`
-}
+// TaskResult and HostSummary are the worker-side names of the jobprotocol
+// wire types; the aliases keep the RPC schema from drifting between sides.
+type (
+	TaskResult  = jobprotocol.TaskOutcome
+	HostSummary = jobprotocol.HostCounters
+)
 
-// HostSummary is a host's recap counters; the counters are the model's shared
-// TaskCounters.
-type HostSummary struct {
-	Host string `json:"host"`
-	store.TaskCounters
-}
-
-// Result is the outcome of a playbook run. ExitCode comes from the process;
-// Hosts, Tasks, Errors and Facts come from Python objects recorded by the
-// callbacks. DisplayTail holds the tail of the display output so a failed
-// run can be diagnosed without the full transcript.
+// Result is a playbook run's outcome: ExitCode from the process, Hosts/Tasks/
+// Errors/Facts from callback objects, DisplayTail for diagnosing failures.
 type Result struct {
 	ExitCode    int                        `json:"exit_code"`
 	DisplayTail string                     `json:"display_tail,omitempty"`
@@ -47,9 +36,7 @@ type Result struct {
 }
 
 // readResults converts the task results, per-host recap and playbook-level
-// errors recorded by the strangsible_results callback into Go structs. Missing
-// or malformed fields are skipped: a callback problem must not fail an
-// otherwise successful run.
+// errors recorded by the strangsible_results callback into Go structs.
 func readResults() (hosts []HostSummary, tasks []TaskResult, errs []store.PlaybookLog) {
 	module := importStore(resultsStoreModule)
 	if module == nil {
@@ -57,83 +44,62 @@ func readResults() (hosts []HostSummary, tasks []TaskResult, errs []store.Playbo
 	}
 	defer module.DecRef()
 
-	if summary := moduleAttr(module, "summary"); summary != nil {
-		if cpy.PyList_Check(summary) {
-			hosts = make([]HostSummary, 0, cpy.PyList_Size(summary))
-			for i := 0; i < cpy.PyList_Size(summary); i++ {
-				entry := cpy.PyList_GetItem(summary, i) // borrowed
-				if !cpy.PyDict_Check(entry) {
-					continue
-				}
-				hosts = append(hosts, HostSummary{
-					Host: dictString(entry, "host"),
-					TaskCounters: store.TaskCounters{
-						Ok:          dictInt(entry, "ok"),
-						Changed:     dictInt(entry, "changed"),
-						Unreachable: dictInt(entry, "unreachable"),
-						Failed:      dictInt(entry, "failed"),
-						Skipped:     dictInt(entry, "skipped"),
-						Rescued:     dictInt(entry, "rescued"),
-						Ignored:     dictInt(entry, "ignored"),
-					},
-				})
-			}
+	hosts = readDictList(module, "summary", func(e *cpy.PyObject) HostSummary {
+		return HostSummary{
+			Host: dictString(e, "host"),
+			TaskCounters: store.TaskCounters{
+				Ok:          dictInt(e, "ok"),
+				Changed:     dictInt(e, "changed"),
+				Unreachable: dictInt(e, "unreachable"),
+				Failed:      dictInt(e, "failed"),
+				Skipped:     dictInt(e, "skipped"),
+				Rescued:     dictInt(e, "rescued"),
+				Ignored:     dictInt(e, "ignored"),
+			},
 		}
-		summary.DecRef()
-	}
-
-	if recorded := moduleAttr(module, "results"); recorded != nil {
-		if cpy.PyList_Check(recorded) {
-			tasks = make([]TaskResult, 0, cpy.PyList_Size(recorded))
-			for i := 0; i < cpy.PyList_Size(recorded); i++ {
-				entry := cpy.PyList_GetItem(recorded, i) // borrowed
-				if !cpy.PyDict_Check(entry) {
-					continue
-				}
-				tasks = append(tasks, TaskResult{
-					Task:   dictString(entry, "task"),
-					Host:   dictString(entry, "host"),
-					Status: dictString(entry, "status"),
-					Diff:   dictString(entry, "diff"),
-					Error:  dictString(entry, "error"),
-				})
-			}
+	})
+	tasks = readDictList(module, "results", func(e *cpy.PyObject) TaskResult {
+		return TaskResult{
+			Task:   dictString(e, "task"),
+			Host:   dictString(e, "host"),
+			Status: dictString(e, "status"),
+			Diff:   dictString(e, "diff"),
+			Error:  dictString(e, "error"),
 		}
-		recorded.DecRef()
-	}
-
-	errs = readPlaybookLogs(module, "errors")
+	})
+	errs = readDictList(module, "errors", func(e *cpy.PyObject) store.PlaybookLog {
+		return store.PlaybookLog{
+			Event:   dictString(e, "event"),
+			Message: dictString(e, "message"),
+		}
+	})
 	return hosts, tasks, errs
 }
 
-// readPlaybookLogs converts one of the callback's play-level message lists to
-// store records. Each entry has an event name and the emitted text.
-func readPlaybookLogs(module *cpy.PyObject, attr string) []store.PlaybookLog {
-	entries := moduleAttr(module, attr)
-	if entries == nil {
+// readDictList converts the callback's list of dicts under attr into Go
+// values, skipping malformed entries so a callback problem cannot fail a run.
+func readDictList[T any](module *cpy.PyObject, attr string, convert func(*cpy.PyObject) T) []T {
+	list := moduleAttr(module, attr)
+	if list == nil {
 		return nil
 	}
-	defer entries.DecRef()
-	if !cpy.PyList_Check(entries) {
+	defer list.DecRef()
+	if !cpy.PyList_Check(list) {
 		return nil
 	}
-	out := make([]store.PlaybookLog, 0, cpy.PyList_Size(entries))
-	for i := 0; i < cpy.PyList_Size(entries); i++ {
-		entry := cpy.PyList_GetItem(entries, i) // borrowed
+	out := make([]T, 0, cpy.PyList_Size(list))
+	for i := 0; i < cpy.PyList_Size(list); i++ {
+		entry := cpy.PyList_GetItem(list, i) // borrowed
 		if !cpy.PyDict_Check(entry) {
 			continue
 		}
-		out = append(out, store.PlaybookLog{
-			Event:   dictString(entry, "event"),
-			Message: dictString(entry, "message"),
-		})
+		out = append(out, convert(entry))
 	}
 	return out
 }
 
-// readFacts converts the facts dict collected by the strangsible_facts callback
-// into JSON blobs. Errors are non-fatal: a playbook still succeeds even if a
-// fact value cannot be represented.
+// readFacts converts the strangsible_facts callback's facts dict into JSON
+// blobs; errors are non-fatal, a playbook still succeeds.
 func readFacts() map[string]json.RawMessage {
 	module := importStore(factsStoreModule)
 	if module == nil {
@@ -236,9 +202,8 @@ func pyText(obj *cpy.PyObject) string {
 	return cpy.PyUnicode_AsUTF8(text)
 }
 
-// pyValue recursively maps Python values to JSON-representable Go values.
-// Sequences and mappings from Ansible results are ordinary Python objects, so
-// reading them directly avoids a JSON round-trip on the Python side.
+// pyValue recursively maps Python values to JSON-representable Go values,
+// reading sequences and mappings directly to avoid a JSON round-trip.
 func pyValue(obj *cpy.PyObject, depth int) (any, bool) {
 	switch {
 	case obj == nil || obj == cpy.Py_None:

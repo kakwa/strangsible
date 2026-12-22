@@ -55,6 +55,62 @@ func newHostKeyTestDB(t GinkgoTInterface, names ...string) *store.DB {
 	return db
 }
 
+// pendingKeys lists the host keys of a project that still need a decision;
+// it replaces the removed HostKeyStore.Pending helper.
+func pendingKeys(t GinkgoTInterface, db *store.DB, project string) []store.HostKeyRecord {
+	t.Helper()
+	ctx := context.Background()
+	id, err := db.ProjectID(ctx, project)
+	if err != nil {
+		Fail(fmt.Sprintf("ProjectID: %v", err))
+	}
+	keys, err := db.ListHostKeys(ctx, id)
+	if err != nil {
+		Fail(fmt.Sprintf("ListHostKeys: %v", err))
+	}
+	out := make([]store.HostKeyRecord, 0, len(keys))
+	for _, key := range keys {
+		if key.Status != store.HostKeyApproved {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// approveHostKey trusts a pending host key; it replaces the removed
+// HostKeyStore.Approve helper.
+func approveHostKey(t GinkgoTInterface, db *store.DB, project, host, fingerprint string) {
+	t.Helper()
+	ctx := context.Background()
+	id, err := db.ProjectID(ctx, project)
+	if err != nil {
+		Fail(fmt.Sprintf("ProjectID: %v", err))
+	}
+	if err := db.ApproveHostKey(ctx, id, host, fingerprint); err != nil {
+		Fail(fmt.Sprintf("ApproveHostKey: %v", err))
+	}
+}
+
+// rejectHostKey removes a pending host key; it replaces the removed
+// HostKeyStore.Reject helper.
+func rejectHostKey(t GinkgoTInterface, db *store.DB, project, host string) {
+	t.Helper()
+	ctx := context.Background()
+	id, err := db.ProjectID(ctx, project)
+	if err != nil {
+		Fail(fmt.Sprintf("ProjectID: %v", err))
+	}
+	if err := db.RejectHostKey(ctx, id, host); err != nil {
+		Fail(fmt.Sprintf("RejectHostKey: %v", err))
+	}
+}
+
+// encodeKey base64-encodes a public key; it replaces the removed EncodeKey
+// helper, which had no production callers.
+func encodeKey(key ssh.PublicKey) string {
+	return base64.StdEncoding.EncodeToString(key.Marshal())
+}
+
 var _ = Describe("HostKeyStore", func() {
 	It("queues a new key for approval, persists approval and rejects a changed key", func() {
 		db := newHostKeyTestDB(GinkgoT(), "home")
@@ -67,15 +123,15 @@ var _ = Describe("HostKeyStore", func() {
 
 		// First connection: key is pending.
 		Expect(keys.Callback()("example.com:22", testAddr("example.com"), key)).To(HaveOccurred())
-		pending := keys.Pending()
+		pending := pendingKeys(GinkgoT(), db, "home")
 		Expect(pending).To(HaveLen(1))
 		Expect(pending[0].Fingerprint).To(Equal(fingerprint))
 		Expect(pending[0].Status).To(Equal(store.HostKeyPending))
 
 		// Approve and reconnect.
-		Expect(keys.Approve("example.com", fingerprint)).To(Succeed())
+		approveHostKey(GinkgoT(), db, "home", "example.com", fingerprint)
 		Expect(keys.Callback()("example.com:22", testAddr("example.com"), key)).To(Succeed())
-		Expect(keys.Pending()).To(BeEmpty())
+		Expect(pendingKeys(GinkgoT(), db, "home")).To(BeEmpty())
 
 		// Persisted across restarts: a new store on the same database sees it.
 		reloaded, err := NewHostKeyStore(conf, db, "home")
@@ -87,7 +143,7 @@ var _ = Describe("HostKeyStore", func() {
 		err = reloaded.Callback()("example.com:22", testAddr("example.com"), other)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("changed"))
-		pending = reloaded.Pending()
+		pending = pendingKeys(GinkgoT(), db, "home")
 		Expect(pending).To(HaveLen(1))
 		Expect(pending[0].Status).To(Equal("rejected"))
 	})
@@ -100,7 +156,7 @@ var _ = Describe("HostKeyStore", func() {
 
 		Expect(store.Callback()("host:22", testAddr("host"), key)).To(Succeed())
 		Expect(store.Callback()("host:22", testAddr("host"), key)).To(Succeed())
-		Expect(store.Pending()).To(BeEmpty())
+		Expect(pendingKeys(GinkgoT(), db, "home")).To(BeEmpty())
 	})
 
 	It("removes a pending key on reject", func() {
@@ -109,8 +165,8 @@ var _ = Describe("HostKeyStore", func() {
 		Expect(err).ToNot(HaveOccurred())
 		_ = store.Callback()("host:22", testAddr("host"), testKey(GinkgoT()))
 
-		Expect(store.Reject("host")).To(Succeed())
-		Expect(store.Pending()).To(BeEmpty())
+		rejectHostKey(GinkgoT(), db, "home", "host")
+		Expect(pendingKeys(GinkgoT(), db, "home")).To(BeEmpty())
 	})
 
 	It("keeps pending decisions independent per project", func() {
@@ -125,10 +181,10 @@ var _ = Describe("HostKeyStore", func() {
 		// The same host in two projects has independent pending decisions.
 		Expect(home.Callback()("host:22", testAddr("host"), key)).To(HaveOccurred())
 		Expect(lab.Callback()("host:22", testAddr("host"), key)).To(HaveOccurred())
-		Expect(home.Approve("host", ssh.FingerprintSHA256(key))).To(Succeed())
+		approveHostKey(GinkgoT(), db, "home", "host", ssh.FingerprintSHA256(key))
 		Expect(home.Callback()("host:22", testAddr("host"), key)).To(Succeed())
 		Expect(lab.Callback()("host:22", testAddr("host"), key)).To(HaveOccurred())
-		Expect(lab.Pending()).To(HaveLen(1))
+		Expect(pendingKeys(GinkgoT(), db, "lab")).To(HaveLen(1))
 	})
 
 	It("builds stores for the file and database policies and rejects invalid ones", func() {
@@ -157,10 +213,10 @@ var _ = Describe("HostKeyStore", func() {
 	})
 })
 
-var _ = Describe("EncodeKey", func() {
+var _ = Describe("encodeKey", func() {
 	It("produces standard base64", func() {
 		key := testKey(GinkgoT())
-		encoded := EncodeKey(key)
+		encoded := encodeKey(key)
 		_, err := base64.StdEncoding.DecodeString(encoded)
 		Expect(err).ToNot(HaveOccurred())
 	})

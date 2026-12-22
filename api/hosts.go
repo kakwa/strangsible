@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -14,10 +15,8 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-// patchOperation is one RFC 6902 operation, the request body model of the
-// host key decision endpoint. The body is an array of these; the patch is
-// applied to a document that only has the `status` and `fingerprint` fields,
-// so a result touching anything else is rejected.
+// patchOperation is one RFC 6902 operation, the request body of the host key decision endpoint.
+// The patch applies to a document with only `status`/`fingerprint`; other results are rejected.
 type patchOperation struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
@@ -46,12 +45,20 @@ type hostKeyListResponse struct {
 	Links listLinks     `json:"_links"`
 }
 
+// successStatus renders a run's success flag as the UI-facing "ok"/"failed".
+func successStatus(success bool) string {
+	if success {
+		return "ok"
+	}
+	return "failed"
+}
+
 // syntheticHostRun represents a host-scoped run that has no per-host recap
 // yet. The run's host limit is the only evidence linking it to the host.
 func syntheticHostRun(run store.RunRecord, host string) store.HostRunRecord {
 	status := run.State
 	if status == "" || status == store.RunStateCompleted {
-		status = map[bool]string{true: "ok", false: "failed"}[run.Success]
+		status = successStatus(run.Success)
 	}
 	return store.HostRunRecord{
 		RunID: run.ID, Project: run.Project, Playbook: run.Playbook,
@@ -113,9 +120,8 @@ func (s *Server) ListHosts(c *echo.Context) error {
 			filtered = append(filtered, h)
 		}
 	}
-	// Host-scoped runs can be visible before their per-host recap is saved.
-	// Fold those into the same last_run payload so clients do not have to
-	// probe every host separately.
+	// Host-scoped runs can be visible before the per-host recap is saved; fold
+	// those into the same last_run payload so clients needn't probe each host.
 	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return errInternal(err)
@@ -150,15 +156,7 @@ func (s *Server) ListHosts(c *echo.Context) error {
 // hostGroupMatch reports whether a host carries the requested inventory
 // group. An empty group (no filter) matches every host.
 func hostGroupMatch(hostGroups []string, group string) bool {
-	if group == "" {
-		return true
-	}
-	for _, g := range hostGroups {
-		if g == group {
-			return true
-		}
-	}
-	return false
+	return group == "" || slices.Contains(hostGroups, group)
 }
 
 // HostRuns godoc
@@ -186,10 +184,8 @@ func (s *Server) HostRuns(c *echo.Context) error {
 		return err
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
-	// The store returns runs of this host across every project, newest
-	// first. Fetch them all, apply the route's scope and paginate afterwards:
-	// a global store limit would hide matching runs behind newer runs of
-	// another project or playbook.
+	// Fetch this host's runs across all projects, then scope and paginate: a global store
+	// limit would hide matching runs behind newer runs of another project or playbook.
 	runs, err := s.ctl.Store.HostRuns(r.Context(), c.Param("host"), 0)
 	if err != nil {
 		return errInternal(err)
@@ -200,9 +196,8 @@ func (s *Server) HostRuns(c *echo.Context) error {
 			filtered = append(filtered, run)
 		}
 	}
-	// A host-scoped manual run has no per-host recap until it finishes, but
-	// its stored limit already identifies the host. Include those queued runs
-	// so the run list and detail endpoint agree as soon as the POST returns.
+	// Host-scoped manual runs lack a recap until finished, but their stored limit identifies
+	// the host; include them so list and detail endpoints agree as soon as the POST returns.
 	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return errInternal(err)
@@ -245,15 +240,9 @@ func (s *Server) HostRuns(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/hostkeys [get]
 func (s *Server) ListHostKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	records, err := s.ctl.Store.ListHostKeys(r.Context(), id)
 	if err != nil {
@@ -294,7 +283,7 @@ func (s *Server) ListHostKeys(c *echo.Context) error {
 // @Param   host path string true "Inventory host name"
 // @Param   request body []patchOperation true "JSON Patch operations on /status and /fingerprint"
 // @Success 200 {object} hostStatusResponse "Updated"
-// @Failure 400 {object} apiError "invalid patch or status, or SSH approval disabled"
+// @Failure 400 {object} apiError "invalid patch or status"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "no pending key or unknown project"
@@ -306,9 +295,8 @@ func (s *Server) PatchHost(c *echo.Context) error {
 	if err != nil {
 		return errInvalidJSONPatch("cannot read request body")
 	}
-	// The body must be the documented request shape: an array of operations
-	// with string op, path and value. The library then enforces the RFC 6902
-	// path and operation rules on the same body.
+	// The body must be the documented shape: an array of operations with string op,
+	// path and value; the library then enforces RFC 6902 rules on it.
 	var ops []patchOperation
 	if err := json.Unmarshal(body, &ops); err != nil {
 		return errInvalidJSONPatch(fmt.Sprintf("invalid JSON Patch: %v", err))
@@ -337,15 +325,9 @@ func (s *Server) PatchHost(c *echo.Context) error {
 	if status != "approved" && status != "rejected" {
 		return errInvalidJSONPatch("status must be \"approved\" or \"rejected\"")
 	}
-	if s.ctl.SSH == nil {
-		return errSSHApprovalDisabled()
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	host := c.Param("host")
 	if status == "approved" {

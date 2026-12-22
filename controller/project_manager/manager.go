@@ -1,8 +1,5 @@
-// Package project_manager manages strangsible's projects and their projects. Git-backed projects
-// are kept cloned into their configured path and pinned to a tracked ref
-// (branch, tag or commit); a sync moves the checkout and reloads the
-// project's .strangsible.yml, so per-branch content (templated paths such as
-// `inventory: inventories/{{ .Branch }}.ini`) takes effect immediately.
+// Package project_manager manages strangsible's projects: git-backed ones stay
+// cloned and pinned to a tracked ref, reloaded from .strangsible.yml on sync.
 package project_manager
 
 import (
@@ -52,11 +49,8 @@ type Manager struct {
 	logger   *zap.SugaredLogger
 }
 
-// New builds a Manager from the resolved projects. Git-backed projects get a
-// checkout pinned to their configured ref (branch shorthand honored). keys is
-// the database store SSH remotes read client keys and host key decisions
-// from; managers that never sync git (workers) pass nil, and an SSH sync
-// without a store fails with a clear error instead of falling back. secrets resolves the stored secret values on every load; nil means any reference fails.
+// New builds a Manager from the resolved projects. keys is the store for SSH
+// client keys/host keys (nil for workers); secrets resolves stored secret values.
 func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore, secrets SecretsStore) *Manager {
 	m := &Manager{
 		projects: map[string]cfg.ProjectConfig{},
@@ -73,10 +67,8 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore, se
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
 			repo := git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
-			// SSH auth is attached for every git project, not only SSH
-			// remotes: ssh:// submodule URLs of an https superproject then
-			// authenticate with the project's stored keys instead of
-			// falling back to the SSH agent.
+			// SSH auth is attached for every git project: ssh:// submodule URLs of
+			// an https superproject then use the project's stored keys, not the agent.
 			repo.SetSSHAuth(git.NewSSHAuth(t.Name, t.Git, keys))
 			repo.SetSubmodulesSync(t.Git.SubmodulesSync)
 			m.repos[t.Name] = repo
@@ -112,40 +104,8 @@ func (m *Manager) Project(name string) (cfg.ProjectConfig, bool) {
 	return t, ok
 }
 
-// GitStatus reports the checkout state of a git-backed project.
-type GitStatus struct {
-	URL    string `json:"url"`
-	Ref    string `json:"ref"`
-	Rev    string `json:"rev,omitempty"`
-	Cloned bool   `json:"cloned"`
-}
-
-// GitStatus returns the checkout state of a git-backed project.
-func (m *Manager) GitStatus(name string) (GitStatus, bool) {
-	m.mu.RLock()
-	repo, ok := m.repos[name]
-	var st GitStatus
-	if ok {
-		st = GitStatus{URL: repo.URL(), Ref: m.refs[name]}
-	}
-	m.mu.RUnlock()
-	if !ok {
-		return GitStatus{}, false
-	}
-	st.Cloned = repo.IsCloned()
-	if st.Cloned {
-		_, rev, err := repo.Status(context.Background())
-		if err == nil {
-			st.Rev = rev
-		}
-	}
-	return st, true
-}
-
-// InitialSync syncs every git-backed project to its tracked ref. A failure on
-// one project does not stop the others; the first error is returned so the
-// caller can report it. Projects whose .strangsible.yml fails to load keep their
-// previous (possibly empty) playbook list.
+// InitialSync syncs every git-backed project to its tracked ref; a failure on
+// one does not stop the others and the first error is returned.
 func (m *Manager) InitialSync(ctx context.Context) error {
 	var firstErr error
 	for _, name := range m.gitNames() {
@@ -172,11 +132,8 @@ func (m *Manager) gitNames() []string {
 	return names
 }
 
-// Sync moves the project's checkout to its tracked ref (or to branch when
-// given, which becomes the new tracked ref) and reloads the project's
-// .strangsible.yml, substituting the template variables (the current ref as
-// {{ .Branch }} plus the project's vars). It returns the new HEAD revision
-// and whether the revision changed.
+// Sync moves the checkout to its tracked ref (or to branch, which becomes the
+// new tracked ref) and reloads .strangsible.yml with template variables.
 func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, error) {
 	m.mu.RLock()
 	repo, ok := m.repos[name]
@@ -205,10 +162,8 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 		return "", false, err
 	}
 
-	// Reload the project's .strangsible.yml from the fresh checkout. A broken
-	// file does not roll the checkout back: the old playbook list is kept
-	// and the error is reported, so a bad push is visible but cannot freeze
-	// the project on an empty playbook list.
+	// Reload .strangsible.yml from the fresh checkout. A broken file does not roll
+	// back: the old playbook list is kept, so a bad push cannot empty the project.
 	t, err := m.loadTarget(ctx, name, m.refOf(name))
 	if err != nil {
 		m.logger.Errorw("reload .strangsible.yml after sync failed", "project", name, "error", err)
@@ -242,11 +197,8 @@ func (m *Manager) refOf(name string) string {
 	return m.refs[name]
 }
 
-// Reload re-reads the .strangsible.yml of every git-backed project from its
-// checkout without touching git. Worker processes, which share the master's
-// checkouts, use it to resolve the playbooks their SSH managers are built
-// from. A project whose file fails to load keeps its previous (possibly
-// empty) playbook list; the first error is returned.
+// Reload re-reads .strangsible.yml of every git-backed project without touching
+// git; workers share the checkouts. Projects failing to load keep their previous list.
 func (m *Manager) Reload() error {
 	var firstErr error
 	for _, name := range m.gitNames() {

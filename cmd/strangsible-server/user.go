@@ -15,30 +15,20 @@ import (
 	"golang.org/x/term"
 )
 
-// userAddPasswordEnv carries the password for `user add` when no
-// --password-stdin line is given; when it is unset too, add prompts on the
-// terminal.
+// userAddPasswordEnv carries the password for the `user add` subcommand when no --password-stdin
+// line is given; when it is unset too, add prompts on the terminal.
 const userAddPasswordEnv = "STRANGSIBLE_USER_ADD_PASSWORD" //nolint:gosec // G101: this is the name of an environment variable, not a credential
 
-// userCmd manages the local UI accounts stored in the database users table:
-//
-//	strangsible-server user add <name> [--role role]...
-//	strangsible-server user update <name> [--role role] [--password-stdin]
-//	strangsible-server user list
-//	strangsible-server user remove <name>
-//
-// Accounts are provisioned out of band, not through the API. Once the first
-// account exists, the web UI requires a login.
+// userCmd manages the local UI accounts in the database users table, provisioned out of band via
+// the add/update/list/remove subcommands; once the first account exists, the web UI requires a login.
 func userCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
 		Short: "Manage local UI accounts (stored in the database users table).",
 	}
 	// The accounts live in the configured database, so the subcommands
-	// need the server file to find the DSN, and the password-stdin flags
-	// bind to these variables.
+	// need the server file to find the DSN.
 	var serverConfigPath string
-	var passwordStdinAdd, passwordStdinUpdate bool
 	cmd.PersistentFlags().StringVarP(&serverConfigPath, "server-config", "s",
 		"", "path to the server configuration file")
 	_ = cmd.MarkPersistentFlagRequired("server-config")
@@ -69,6 +59,7 @@ func userCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = d.Close() }()
 			if err := d.Users().CreateUser(context.Background(), args[0], hash, roles...); err != nil {
 				return err
 			}
@@ -77,7 +68,7 @@ func userCmd() *cobra.Command {
 		},
 	}
 	add.Flags().StringSlice("role", nil, "role(s) for the account (repeatable or comma-separated)")
-	add.Flags().BoolVar(&passwordStdinAdd, "password-stdin", false, "read the password from a line of stdin")
+	add.Flags().Bool("password-stdin", false, "read the password from a line of stdin")
 
 	update := &cobra.Command{
 		Use:   "update <name>",
@@ -109,6 +100,7 @@ func userCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = d.Close() }()
 			if err := d.Users().UpdateUser(context.Background(), args[0], hash, roles); err != nil {
 				if errors.Is(err, auth.ErrNotFound) {
 					return fmt.Errorf("user %q not found", args[0])
@@ -120,7 +112,7 @@ func userCmd() *cobra.Command {
 		},
 	}
 	update.Flags().StringSlice("role", nil, "replace the account's roles (repeatable or comma-separated; --role \"\" clears them)")
-	update.Flags().BoolVar(&passwordStdinUpdate, "password-stdin", false, "read the new password from a line of stdin")
+	update.Flags().Bool("password-stdin", false, "read the new password from a line of stdin")
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -131,6 +123,7 @@ func userCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = d.Close() }()
 			all, err := d.Users().ListUsers(context.Background())
 			if err != nil {
 				return err
@@ -151,6 +144,7 @@ func userCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = d.Close() }()
 			if err := d.Users().RemoveUser(context.Background(), args[0]); err != nil {
 				if errors.Is(err, auth.ErrNotFound) {
 					return fmt.Errorf("user %q not found", args[0])
@@ -211,9 +205,8 @@ func passwordForUpdate(passwordStdin bool) (string, error) {
 	return hash, nil
 }
 
-// promptPassword reads a password from the terminal, hidden, with a
-// confirmation line. When require is true an empty password is rejected; when
-// false an empty first line means "no password" and returns immediately.
+// promptPassword reads a hidden password with confirmation from the terminal. When require is true
+// an empty password is rejected; when false an empty first line means "no password" and returns.
 func promptPassword(require bool) (string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return "", fmt.Errorf("stdin is not a terminal: set %s or use --password-stdin", userAddPasswordEnv)

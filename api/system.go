@@ -23,8 +23,7 @@ type meResponse struct {
 }
 
 // loginMethodsResponse is the body of GET /api/v1/login/methods: the enabled
-// login backends (a subset of "local", "ldap", "oauth2"), which the sign-in
-// screen uses to decide what to offer.
+// backends (subset of "local", "ldap", "oauth2"), used by the sign-in screen.
 type loginMethodsResponse struct {
 	Methods []string `json:"methods"`
 }
@@ -33,18 +32,35 @@ type loginMethodsResponse struct {
 // handlers and the server's auth middleware share one definition.
 const SessionCookie = "strangsible_session"
 
-// setSessionCookie writes the session cookie for token. Secure is not set:
-// the API also serves plain HTTP for local use, and browsers would drop a
-// Secure cookie set over HTTP.
-func setSessionCookie(c *echo.Context, token string) {
-	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
+// sessionCookie builds the session cookie; Secure is unset since the API serves plain HTTP
+// locally. A negative maxAge deletes it (delete cookies must repeat the original attributes).
+func sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
 		Name:     SessionCookie,
-		Value:    token,
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(auth.SessionTTL.Seconds()),
-	})
+		MaxAge:   maxAge,
+	}
+}
+
+func setSessionCookie(c *echo.Context, token string) {
+	c.SetCookie(sessionCookie(token, int(auth.SessionTTL.Seconds())))
+}
+
+// startSession creates a session for name, sets the session cookie and logs
+// the login. via names the backend in the log line ("", " via ldap", ...).
+func (s *Server) startSession(c *echo.Context, name string, role auth.Role, groups []string, via string) error {
+	token, err := s.sessions.Create(c.Request().Context(), name, role, groups)
+	if err != nil {
+		return errInternal(err)
+	}
+	setSessionCookie(c, token)
+	if s.authLogger != nil {
+		s.authLogger.Infow("user logged in"+via, "username", name, "role", role)
+	}
+	return nil
 }
 
 // resolveRole maps an authenticated identity to its role. A nil role
@@ -56,9 +72,8 @@ func (s *Server) resolveRole(name string, groups []string) auth.Role {
 	return s.authn.Roles.Resolve(name, groups)
 }
 
-// resolveLocalRole maps a local account to its role: the configured default
-// raised by the roles stored with the account itself. A nil role settings
-// (roles not configured) resolves everything to admin.
+// resolveLocalRole maps a local account to the configured default raised by its
+// stored roles; nil role settings resolve everything to admin.
 func (s *Server) resolveLocalRole(name string, roles []string) auth.Role {
 	if s.authn.Roles == nil {
 		return auth.RoleAdmin
@@ -112,17 +127,11 @@ func (s *Server) Login(c *echo.Context) error {
 		// Same error for unknown user and wrong password: no account enumeration.
 		return errInvalidCredentials()
 	}
-	// The role is fixed for the lifetime of the session; a role change via
-	// `strangsible-server user update` takes effect at the next login. Local
-	// accounts carry no directory groups, so the session stores none.
+	// The role is fixed for the session's lifetime; changes via `strangsible-server
+	// user update` take effect at the next login. Local accounts store no groups.
 	role := s.resolveLocalRole(user.Name, user.Roles)
-	token, err := s.sessions.Create(c.Request().Context(), user.Name, role, nil)
-	if err != nil {
-		return errInternal(err)
-	}
-	setSessionCookie(c, token)
-	if s.authLogger != nil {
-		s.authLogger.Infow("user logged in", "username", user.Name, "role", role)
+	if err := s.startSession(c, user.Name, role, nil, ""); err != nil {
+		return err
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
 }
@@ -173,13 +182,8 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 		return errInvalidCredentials()
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token, err := s.sessions.Create(c.Request().Context(), id.Name, role, id.Groups)
-	if err != nil {
-		return errInternal(err)
-	}
-	setSessionCookie(c, token)
-	if s.authLogger != nil {
-		s.authLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
+	if err := s.startSession(c, id.Name, role, id.Groups, " via ldap"); err != nil {
+		return err
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
 }
@@ -237,13 +241,8 @@ func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 		return nil
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token, err := s.sessions.Create(c.Request().Context(), id.Name, role, id.Groups)
-	if err != nil {
-		return errInternal(err)
-	}
-	setSessionCookie(c, token)
-	if s.authLogger != nil {
-		s.authLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
+	if err := s.startSession(c, id.Name, role, id.Groups, " via oauth2"); err != nil {
+		return err
 	}
 	_ = c.Redirect(http.StatusFound, "/")
 	return nil
@@ -261,16 +260,7 @@ func (s *Server) Logout(c *echo.Context) error {
 	if ck, err := c.Request().Cookie(SessionCookie); err == nil && s.sessions != nil {
 		_ = s.sessions.Destroy(c.Request().Context(), ck.Value)
 	}
-	// The delete cookie must repeat the original attributes for the browser
-	// to match it.
-	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
-		Name:     SessionCookie,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	c.SetCookie(sessionCookie("", -1))
 	return c.JSON(http.StatusOK, statusResponse{Status: "logged out"})
 }
 

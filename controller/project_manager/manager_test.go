@@ -178,7 +178,7 @@ var _ = Describe("InitialSync", func() {
 		Expect(tgt.Playbooks).To(HaveLen(1))
 		Expect(tgt.Playbooks[0].Name).To(Equal("site"))
 
-		st, ok := m.GitStatus("one")
+		st, ok := m.gitStatus("one")
 		Expect(ok).To(BeTrue())
 		Expect(st.Rev).To(Equal(revs["main"]))
 		Expect(st.Ref).To(Equal("main"))
@@ -229,7 +229,7 @@ var _ = Describe("Sync", func() {
 		Expect(changed).To(BeFalse())
 		Expect(rev).To(Equal(revs["feature"]))
 
-		st, _ := m.GitStatus("one")
+		st, _ := m.gitStatus("one")
 		Expect(st.Ref).To(Equal("feature"))
 		Expect(st.Rev).To(Equal(revs["feature"]))
 	})
@@ -436,3 +436,35 @@ playbooks:
 		Expect(tgt.Playbooks[0].Playbook).To(Equal("site.yml"))
 	})
 })
+
+// GitStatus reports the checkout state of a git-backed project. It is
+// test-only: production code never reads git status.
+type GitStatus struct {
+	URL    string `json:"url"`
+	Ref    string `json:"ref"`
+	Rev    string `json:"rev,omitempty"`
+	Cloned bool   `json:"cloned"`
+}
+
+func (m *Manager) gitStatus(name string) (GitStatus, bool) {
+	m.mu.RLock()
+	repo, ok := m.repos[name]
+	var st GitStatus
+	if ok {
+		st = GitStatus{URL: repo.URL(), Ref: m.refs[name]}
+	}
+	m.mu.RUnlock()
+	if !ok {
+		return GitStatus{}, false
+	}
+	st.Cloned = repo.IsCloned()
+	if st.Cloned {
+		if r, err := gogit.PlainOpen(m.projects[name].Path); err == nil {
+			defer r.Close()
+			if head, err := r.Head(); err == nil {
+				st.Rev = head.Hash().String()
+			}
+		}
+	}
+	return st, true
+}

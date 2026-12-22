@@ -12,9 +12,8 @@ import (
 // SessionTTL is how long a UI session stays valid after it is created.
 const SessionTTL = 12 * time.Hour
 
-// Session is one authenticated UI login; its Role is resolved at login time
-// and role changes take effect on the next login. Groups holds the directory
-// (LDAP/OAuth2) memberships captured at login; empty for local accounts.
+// Session is one authenticated UI login; Role is fixed at login.
+// Groups holds directory (LDAP/OAuth2) memberships from login; empty for locals.
 type Session struct {
 	Username string
 	Role     Role
@@ -36,18 +35,30 @@ type SessionStore interface {
 	Close() error
 }
 
-// SessionKey is the stored form of a raw session token: its SHA-256 hex digest.
-// Stores keep only the key, never the raw value.
-func SessionKey(raw string) string {
+// digest is the stored form of a raw credential: its SHA-256 hex digest.
+// Stores keep only the digest, never the raw value.
+func digest(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
 
-// NewSessionToken returns a fresh raw session token.
-func NewSessionToken() (string, error) {
-	b := make([]byte, 32)
+// randomHex returns n crypto-random bytes encoded as hex.
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("auth: generate session token: %w", err)
+		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// SessionKey is the stored form of a raw session token.
+func SessionKey(raw string) string { return digest(raw) }
+
+// NewSessionToken returns a fresh raw session token.
+func NewSessionToken() (string, error) {
+	raw, err := randomHex(32)
+	if err != nil {
+		return "", fmt.Errorf("auth: generate session token: %w", err)
+	}
+	return raw, nil
 }

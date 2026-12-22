@@ -2,9 +2,8 @@ package store
 
 import "time"
 
-// TaskRunResult is one task result of one run. It is append-only:
-// task_states keeps only the latest state per host/task, while this table
-// preserves every run's status, diff and error (including repeated names).
+// TaskRunResult is one task result of one run, append-only: task_states keeps
+// only the latest state per host/task, this table preserves every run's rows.
 type TaskRunResult struct {
 	ID         uint64 `gorm:"primaryKey"`
 	RunID      uint64 `gorm:"index"`

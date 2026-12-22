@@ -14,32 +14,22 @@ import (
 	"go.uber.org/zap"
 )
 
-// The RPC message types are shared with the manager side of the connection.
-type (
-	PingArgs     = jobprotocol.PingArgs
-	PingReply    = jobprotocol.PingReply
-	RunArgs      = jobprotocol.RunArgs
-	RunReply     = jobprotocol.RunReply
-	HostCounters = jobprotocol.HostCounters
-	TaskOutcome  = jobprotocol.TaskOutcome
-)
-
 // Handler is implemented by the worker process, which owns the interpreter
 // that actually runs playbooks. Ping is answered by the protocol itself.
 type Handler interface {
-	RunPlaybook(RunArgs) RunReply
+	RunPlaybook(jobprotocol.RunArgs) jobprotocol.RunReply
 }
 
 type service struct {
 	h Handler
 }
 
-func (s service) Ping(_ PingArgs, reply *PingReply) error {
+func (s service) Ping(_ jobprotocol.PingArgs, reply *jobprotocol.PingReply) error {
 	reply.OK = true
 	return nil
 }
 
-func (s service) RunPlaybook(args RunArgs, reply *RunReply) error {
+func (s service) RunPlaybook(args jobprotocol.RunArgs, reply *jobprotocol.RunReply) error {
 	*reply = s.h.RunPlaybook(args)
 	return nil
 }
@@ -54,9 +44,8 @@ func NewRPCServer(h Handler) *rpc.Server {
 	return srv
 }
 
-// Serve serves srv on the unix socket at path until ctx is canceled. Each
-// connection gets its own JSON-RPC codec; in-flight calls are given up to
-// stopTimeout to finish before their connections are closed.
+// Serve serves srv on the unix socket at path until the ctx is canceled; each connection gets its own JSON-RPC
+// codec, and in-flight calls are given up to stopTimeout to finish before their connections close.
 func Serve(ctx context.Context, path string, srv *rpc.Server, logger *zap.Logger, stopTimeout time.Duration) error {
 	lis, err := net.Listen("unix", path)
 	if err != nil {

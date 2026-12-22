@@ -1,15 +1,5 @@
-// Package sandboxing builds and applies Landlock policies for playbook workers.
-//
-// A sandboxed worker is pinned to one project: it may read that
-// project's files and the system paths Ansible/Python need, but not its
-// siblings' files or credentials. Execution is denied everywhere except on
-// an explicit allow list, and writes are limited to a private scratch
-// directory; the project checkout stays read-only.
-//
-// Landlock is Linux-only and depends on kernel support. A policy is applied
-// with BestEffort, so an older kernel enforces as much of it as it can. On a
-// kernel without Landlock at all the worker still runs, but without
-// isolation; callers can report that through KernelSupported().
+// Package sandboxing builds and applies Landlock policies pinning each worker to
+// one project: reads limited to its files, writes only to a private scratch dir.
 package sandboxing
 
 import (
@@ -35,16 +25,14 @@ const (
 )
 
 // Rule kinds. Landlock needs different rules for file hierarchies and
-// directories; the builder records the kind so Apply does not have to stat
-// paths after the worker has already been restricted.
+// directories; the builder records the kind so Apply need not stat paths later.
 const (
 	KindDir  = "dir"
 	KindFile = "file"
 )
 
-// Rule is one path allowed by a sandbox. ResolveUnix is needed for pathname
-// unix sockets such as the worker's API socket. Refer allows renames and
-// links between directories inside the scratch tree.
+// Rule is one path allowed by a sandbox. ResolveUnix covers pathname unix
+// sockets; Refer allows renames and links inside the scratch tree.
 type Rule struct {
 	Path          string `json:"path"`
 	Mode          string `json:"mode"`
@@ -54,9 +42,8 @@ type Rule struct {
 	Refer         bool   `json:"refer,omitempty"`
 }
 
-// Manifest is the policy handed to a worker at startup. The master writes it
-// to a file in its private temp directory; the worker reads it before
-// applying Landlock.
+// Manifest is the policy handed to a worker at startup: the master writes it
+// to a file in its private temp dir; the worker reads it before applying Landlock.
 type Manifest struct {
 	Project string            `json:"project"`
 	Rules   []Rule            `json:"rules"`
@@ -90,8 +77,7 @@ func (m Manifest) WriteFile(path string) error {
 }
 
 // SetEnv applies the environment a sandbox needs before SSH managers and the
-// embedded Python interpreter are initialized. Ansible's temporary files,
-// cache and HOME are redirected into the worker's private scratch directory.
+// interpreter initialize, redirecting Ansible temp files, cache and HOME into scratch.
 func SetEnv(env map[string]string) {
 	for k, v := range env {
 		_ = os.Setenv(k, v)
@@ -118,11 +104,8 @@ func Apply(m Manifest) error {
 		var rule landlock.FSRule
 		switch r.Mode {
 		case ModeRO:
-			// Read without execute: the hierarchies stay readable, but
-			// nothing under them may run. Execution is granted per binary
-			// by the "exec" rules only. Directory access rights are
-			// rejected by the kernel on regular files, so files get the
-			// file-only set.
+			// Read without execute: hierarchies stay readable but nothing under them
+			// runs; execution is granted per binary by the "exec" rules only.
 			if r.Kind == KindDir {
 				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSReadDir, r.Path)
 			} else {
@@ -135,10 +118,8 @@ func Apply(m Manifest) error {
 				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSExecute, r.Path)
 			}
 		case ModeRW:
-			// Scratch stays fully executable: Ansible writes temporary
-			// module scripts there and runs them. A single writable file
-			// gets the file-only set: directory rights are rejected by
-			// the kernel on non-directory paths (RWFiles would fail).
+			// Scratch stays executable so Ansible can run temp module scripts
+			// there; single writable files get the file-only set.
 			if r.Kind == KindDir {
 				rule = landlock.RWDirs(r.Path)
 			} else {
@@ -158,11 +139,8 @@ func Apply(m Manifest) error {
 	return landlock.V5.BestEffort().RestrictPaths(rules...)
 }
 
-// Build creates one base manifest per project. The master adds a scratch
-// directory and socket rules for each worker slot before writing them out.
-// dsn is the configured database DSN: when it addresses a local SQLite file,
-// the file and its directory are made writable in every manifest, because a
-// worker opens the store itself before it can run a playbook.
+// Build creates one base manifest per project; the master adds scratch and
+// socket rules per worker slot. A local SQLite dsn is made writable too.
 func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, projectPath, dsn string) (map[string]Manifest, error) {
 	if !conf.IsEnabled() {
 		return nil, nil
@@ -189,10 +167,8 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 	return out, nil
 }
 
-// dsnFilePath resolves a database DSN to the absolute path of a local SQLite
-// file, or "" when the DSN does not address a local file (for example a
-// PostgreSQL URL). It accepts the same shapes the store opens: a bare path,
-// a file: URI, and a sqlite:// or sqlite3:// prefix in front of either.
+// dsnFilePath resolves a DSN to the absolute path of a local SQLite file, or
+// "" for non-file DSNs; it accepts bare paths, file: URIs and sqlite:// prefixes.
 func dsnFilePath(dsn string) (string, error) {
 	s := strings.TrimSpace(dsn)
 	if s == "" {
@@ -255,9 +231,8 @@ func (b *manifestBuilder) addExec(path string) {
 	if err != nil {
 		return
 	}
-	// A missing binary must not break the worker: a default that is absent
-	// on this system is harmless, and a missing configured binary is a
-	// playbook problem that fails where it matters.
+	// A missing binary must not break the worker: a default absent here is
+	// harmless, and a missing configured binary fails where it matters.
 	b.add(Rule{Path: p, Mode: ModeExec, Kind: kind, IgnoreMissing: true})
 }
 
@@ -296,27 +271,15 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 	for _, p := range conf.ExecAllow {
 		b.addExec(p)
 	}
-	if _, err := os.Stat("/dev/null"); err == nil {
-		b.addRW("/dev/null")
-	}
-	if _, err := os.Stat("/var/tmp"); err == nil {
-		b.addRW("/var/tmp")
-	}
-	if _, err := os.Stat("/tmp"); err == nil {
-		b.addRW("/tmp")
-	}
-	if _, err := os.Stat("/dev/shm"); err == nil {
-		b.addRW("/dev/shm")
+	for _, p := range existing([]string{"/dev/null", "/var/tmp", "/tmp", "/dev/shm"}) {
+		b.addRW(p)
 	}
 	for _, p := range conf.WriteAllow {
 		b.addRW(p, projectRoots...)
 	}
 	if dbFile != "" {
-		// The worker opens the store itself; a local SQLite database needs
-		// read/write on the file and on its directory, where SQLite keeps
-		// its journal and WAL files. Both rules ignore a missing path: on a
-		// fresh database a worker may apply the sandbox before the file
-		// exists, and the directory rule is what lets it create the file.
+		// The worker opens the store itself: a local SQLite file needs read/write
+		// on the file and its directory (journal/WAL); missing paths are ignored.
 		if p, kind, err := normalize(dbFile, KindFile); err == nil {
 			b.add(Rule{Path: p, Mode: ModeRW, Kind: kind, IgnoreMissing: true})
 		}
@@ -345,11 +308,8 @@ func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) {
 	}
 }
 
-// defaultReadPaths are the hierarchies the Go/Python/Ansible runtime needs
-// to read without being able to execute anything under them. /usr carries
-// the interpreters, libraries and Ansible itself; the limited /etc set
-// carries what local name, service, time and privilege resolution needs.
-// Everything else under /etc stays denied.
+// defaultReadPaths are hierarchies the Go/Python/Ansible runtime reads without
+// executing anything under them; everything else under /etc stays denied.
 func defaultReadPaths() []string {
 	candidates := []string{
 		"/usr",
@@ -392,11 +352,8 @@ func pythonSiteCustomizes() []string {
 	return out
 }
 
-// defaultExecPaths are the binaries the local Ansible machinery itself
-// executes: the /bin/sh wrapper for local tasks, env, the linker, network
-// setup tools and the python3 interpreters. Commands that playbooks run on
-// localhost need their own entries in the configuration's exec allow list,
-// and so do the interpreters of scripts they invoke through a shebang.
+// defaultExecPaths are the binaries the local Ansible machinery executes;
+// playbook localhost commands and shebang interpreters need their own entries.
 func defaultExecPaths() []string {
 	candidates := []string{
 		"/bin/sh",
@@ -411,11 +368,8 @@ func defaultExecPaths() []string {
 	return existing(candidates)
 }
 
-// pythonInterpreters returns the python3 binaries interpreter discovery may
-// exec: python3 itself and any versioned interpreter (python3.N[.N]) the
-// system ships. Ansible's default interpreter discovery tries the versioned
-// candidates first, so a machine's highest interpreter must be allowed even
-// though /usr/bin/python3 points at another one.
+// pythonInterpreters returns python3 and versioned python3.N[.N] binaries:
+// discovery tries versioned candidates first, so the highest must be allowed.
 func pythonInterpreters() []string {
 	var out []string
 	for _, dir := range []string{"/usr/local/bin", "/usr/bin"} {

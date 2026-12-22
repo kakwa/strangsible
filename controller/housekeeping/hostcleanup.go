@@ -9,9 +9,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// NewHostCleanup returns a task that removes stale hosts, or nil when host
-// cleanup is disabled. projects is a provider rather than a snapshot so a
-// git-backed project's reloaded policy is picked up on the next pass.
+// NewHostCleanup returns a task removing stale hosts, or nil when host cleanup is disabled; projects is a provider
+// rather than a snapshot so a git-backed project's reloaded policy is picked up on the next pass.
 func NewHostCleanup(st store.Store, conf cfg.HostCleanupConfig, projects func() []cfg.ProjectConfig, logger *zap.Logger) *Task {
 	sugar := logging.Sugar(logger)
 	enabled := conf.Enabled()

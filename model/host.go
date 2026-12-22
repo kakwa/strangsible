@@ -2,13 +2,8 @@ package store
 
 import "time"
 
-// Host is one appearance of a hostname in a specific context. The same
-// hostname can be present several times when it is seen by different
-// playbooks or inventories, so (project_id, name, playbook, inventory) is
-// the unique key. Hosts only exist while they appear in a playbook recap;
-// PruneHosts drops them once they stop being seen. Facts is the latest
-// ansible_facts blob collected for it. The project name is reached through
-// Project, not copied here.
+// Host is one appearance of a hostname in a context; (project_id, name,
+// playbook, inventory) is the unique key, and PruneHosts drops stale hosts.
 type Host struct {
 	ID           uint64  `gorm:"primaryKey"`
 	ProjectID    uint64  `gorm:"not null;index;uniqueIndex:idx_host_context,priority:1"`

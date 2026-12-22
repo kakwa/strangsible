@@ -1,6 +1,5 @@
-// Package jobprotocol defines the master/worker JSON-RPC protocol. It uses
-// only the standard library (net/rpc with the net/rpc/jsonrpc codec): no
-// schema or generated code.
+// Package jobprotocol defines the master/worker JSON-RPC protocol using only the standard library (net/rpc with
+// jsonrpc): no schema or generated code.
 package jobprotocol
 
 import (
@@ -25,9 +24,8 @@ type RunArgs struct {
 	Scope      string   `json:"scope,omitempty"`
 	WorkingDir string   `json:"working_dir"`
 	Args       []string `json:"args,omitempty"`
-	// ExternalFacts makes the worker inject the stored facts of every host
-	// of the project into the run under the external_fact variable, keyed
-	// by host name, so the playbook can consume another host's facts.
+	// ExternalFacts makes the worker inject the stored facts of every project host into the run under the
+	// external_fact variable, keyed by host name, for the playbook to consume.
 	ExternalFacts bool `json:"external_facts,omitempty"`
 }
 
@@ -46,14 +44,12 @@ type HostCounters struct {
 	store.TaskCounters
 }
 
-// RunReply carries the exit code, structured results and per-host facts. The
-// master builds task states only from the structured results, never from any
-// captured display output.
+// RunReply carries the exit code, structured results and per-host facts; the master builds task states only from
+// structured results, never from captured display output.
 type RunReply struct {
 	ExitCode int    `json:"exit_code"`
 	Error    string `json:"error,omitempty"`
-	// DisplayTail is the tail of the run's captured display output, already
-	// redacted by the worker. It explains failures (for example a playbook
+	// DisplayTail is the redacted tail of the run's captured display output; it explains failures (e.g. a playbook
 	// parser error) that leave no structured task result behind.
 	DisplayTail string                     `json:"display_tail,omitempty"`
 	Facts       map[string]json.RawMessage `json:"facts,omitempty"`

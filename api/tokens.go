@@ -25,12 +25,10 @@ type tokenListResponse struct {
 	Links listLinks     `json:"_links"`
 }
 
-// tokenOwner resolves the identity that owns managed tokens. A session or
-// user token supplies its username; otherwise tokens are ownerless, so token
-// management also works when authentication is disabled.
+// tokenOwner resolves the identity owning managed tokens: a session or user token
+// supplies its username, otherwise tokens are ownerless (works with auth disabled).
 func tokenOwner(r *http.Request) string {
-	owner, _ := UserFrom(r)
-	return owner
+	return FromRequest(r).User
 }
 
 // ListTokens godoc
@@ -92,7 +90,7 @@ func (s *Server) CreateToken(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return errInvalidRequest(err.Error())
 	}
-	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, req.Name, durationHours(req.TTLHours))
+	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, req.Name, time.Duration(req.TTLHours)*time.Hour)
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return errConflict(err.Error())
@@ -134,8 +132,4 @@ func (s *Server) DeleteToken(c *echo.Context) error {
 		return errInternal(err)
 	}
 	return c.NoContent(http.StatusNoContent)
-}
-
-func durationHours(hours int64) time.Duration {
-	return time.Duration(hours) * time.Hour
 }

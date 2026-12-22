@@ -69,13 +69,8 @@ type Bridge struct {
 	lock  *os.File
 }
 
-// NewBridge creates the pipes used by the Ansible connection plugin and starts
-// serving requests. The returned fds are inherited by Ansible's forked workers.
-// The cross-fork lock file is created in dir, which must exist and be writable
-// by every process that inherits the plugin (the worker's per-project
-// runtime directory). The lock path is passed to the Python side as an
-// absolute path: forked workers run with the playbook's directory as their
-// working directory.
+// NewBridge creates the plugin's pipes (inherited by forked workers) and the
+// lock file in dir, passed to Python as an absolute path since workers chdir.
 func NewBridge(multi *Multi, dir string) (*Bridge, error) {
 	if multi == nil {
 		return nil, fmt.Errorf("ssh bridge requires an SSH dispatcher")
@@ -110,10 +105,8 @@ func NewBridge(multi *Multi, dir string) (*Bridge, error) {
 	return b, nil
 }
 
-// PythonSetup declares the fd numbers for the embedded Python interpreter.
-// The lock path is passed (not an fd) because forked workers need to open
-// their own file description for flock to serialize between them; an inherited
-// fd would share one lock across all processes.
+// PythonSetup declares the interpreter's fd numbers. The lock path is passed
+// rather than an fd so forked workers open their own file description for flock.
 func (b *Bridge) PythonSetup() string {
 	return fmt.Sprintf(
 		"import builtins\nbuiltins._strangsible_ssh_fds = {'req': %d, 'resp': %d, 'lock_path': %q}\n",

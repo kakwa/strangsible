@@ -89,12 +89,7 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/openapi.json", func(c *echo.Context) error {
 		doc, err := swag.ReadDoc()
 		if err != nil {
-			return c.JSON(http.StatusInternalServerError, apiError{
-				Type:   problemType("internal"),
-				Title:  "Internal server error",
-				Status: http.StatusInternalServerError,
-				Detail: err.Error(),
-			})
+			return errInternal(err)
 		}
 		return c.Blob(http.StatusOK, "application/json", []byte(doc))
 	})
@@ -162,15 +157,12 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	var err error
 	if s.cfg.TLS.Enabled {
-		err := srv.ListenAndServeTLS(s.cfg.TLS.CertFile, s.cfg.TLS.KeyFile) //nolint:gosec // G118: TLS enabled by configuration
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
+		err = srv.ListenAndServeTLS(s.cfg.TLS.CertFile, s.cfg.TLS.KeyFile) //nolint:gosec // G118: TLS enabled by configuration
 	} else {
-		err := srv.ListenAndServe()
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
+		err = srv.ListenAndServe()
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
 	}
 	return err
 }

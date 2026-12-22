@@ -247,10 +247,8 @@ var _ = Describe("Build", func() {
 		project := cfg.ProjectConfig{
 			Name: "home", Path: projectDir, WorkingDir: projectDir,
 			Playbooks: []cfg.PlaybookConfig{{
-				Name: "site",
-				Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{
-					Enabled: true,
-				}},
+				Name:    "site",
+				Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{}},
 			}},
 		}
 		manifests, err := Build(cfg.SandboxConfig{

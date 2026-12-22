@@ -1,6 +1,5 @@
 // Connection failures are reported separately from playbook failures so the
-// queue can pause scheduled runs instead of retrying a host that is still
-// unreachable (or whose host key is still waiting for approval).
+// queue can pause runs instead of retrying an unreachable host.
 package ansible_playbook_wrapper
 
 import (
@@ -9,13 +8,11 @@ import (
 )
 
 // ErrSSHConnection marks a run that failed while dialing or authenticating an
-// SSH connection. It is wrapped, not substituted, so the original Ansible
-// error remains in logs and run records.
+// SSH connection. It is wrapped, not substituted, so the original error remains.
 var ErrSSHConnection = errors.New("ssh connection failure")
 
 // sshFailureMarkers are the strings Ansible emits for connection-level
-// failures. They appear in task errors and play-level error logs; command
-// failures on a working connection do not match them.
+// failures; command failures on a working connection do not match them.
 var sshFailureMarkers = []string{
 	"ssh dial ",
 	"ssh handshake failed",

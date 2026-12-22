@@ -6,36 +6,25 @@ import (
 	"sync"
 )
 
-// Multi dispatches bridge requests to one of several per-playbook managers.
-//
-// A single embedded Python interpreter serves every project and all of their
-// runs are serialized through one bridge, so a bridge request does not say
-// which playbook it belongs to. Instead the runner marks the active scope
-// before every run (SetActive), and every request until the next switch is
-// served by that playbook's manager.
+// Multi dispatches bridge requests to per-playbook managers; the runner marks
+// the active scope with SetActive before each run, since requests carry no scope.
 type Multi struct {
 	mu       sync.Mutex
 	managers map[string]*Manager
 	active   string
 }
 
-// NewMulti builds a dispatcher over the given per-playbook managers. The
-// result is never nil: a dispatcher without managers serves no scope, and
-// workers swap in managers for playbooks that appear after startup (see
-// Replace), so the SSH plugins and bridge are installed either way.
-func NewMulti(managers map[string]*Manager) (*Multi, error) {
+// NewMulti builds a dispatcher over the given managers; the result is never
+// nil, so SSH plugins and the bridge are installed either way.
+func NewMulti(managers map[string]*Manager) *Multi {
 	if managers == nil {
 		managers = map[string]*Manager{}
 	}
-	return &Multi{managers: managers}, nil
+	return &Multi{managers: managers}
 }
 
-// Replace swaps the dispatcher's manager set for next's. A scope present in
-// both sets keeps its existing manager (preserving its connection pool and
-// signer providers) when the SSH configuration is unchanged; changed or new
-// scopes adopt next's manager, and managers whose scope disappeared are
-// closed. Runs must be serialized by the caller (they are, through the
-// worker's run mutex).
+// Replace swaps in next's managers, keeping unchanged scopes' managers (pool
+// and signers preserved); runs must be serialized by the caller.
 func (m *Multi) Replace(next *Multi) {
 	if m == nil || next == nil {
 		return
@@ -67,9 +56,8 @@ func (m *Multi) Replace(next *Multi) {
 	}
 }
 
-// SetActive marks the playbook scope whose manager will serve the bridge
-// requests of the upcoming run. Callers must serialize runs (they do, through
-// the applier's mutex).
+// SetActive marks the scope whose manager serves the upcoming run's bridge
+// requests; callers must serialize runs (they do, through the applier's mutex).
 func (m *Multi) SetActive(scope string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

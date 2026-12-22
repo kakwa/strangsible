@@ -3,17 +3,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/kakwa/strangsible/auth"
 	"github.com/labstack/echo/v5"
 )
 
-// Authenticator holds the authentication dependencies the server talks to.
-// Every field may be nil when the corresponding feature is off: Users when
-// there is no account store, Tokens when no user API tokens are kept, Sessions
-// when session login is not used, Roles when every identity resolves to admin,
-// and LDAP or OAuth2 when that login backend is not configured.
+// Authenticator holds the auth dependencies; every field may be nil while its feature is off.
 type Authenticator struct {
 	Users    auth.UserStore
 	Tokens   auth.TokenStore
@@ -23,12 +20,8 @@ type Authenticator struct {
 	OAuth2   *auth.OAuth2Client
 }
 
-// Auth is the identity resolved for one request by the server's auth
-// middleware. Role is the permission level enforced by the role-gated
-// routes; it is admin when roles are not in effect. Groups are the
-// directory (LDAP/OAuth2) memberships carried by the session; they stay
-// empty for local accounts and bearer tokens, and feed the per-project role
-// gates on project-scoped routes.
+// Auth is the request identity; Role is the level role-gated routes enforce (admin when off). Groups
+// are session directory memberships feeding project gates; empty for local accounts and bearer tokens.
 type Auth struct {
 	User        string
 	SessionUser string
@@ -38,9 +31,8 @@ type Auth struct {
 
 type authKey struct{}
 
-// FromRequest returns the identity attached by the auth middleware. The zero
-// value is returned when the middleware did not run (unit tests calling a
-// handler directly).
+// FromRequest returns the identity attached by the middleware; the zero value is
+// returned when it did not run (unit tests calling a handler directly).
 func FromRequest(r *http.Request) Auth {
 	if a, ok := r.Context().Value(authKey{}).(Auth); ok {
 		return a
@@ -48,18 +40,8 @@ func FromRequest(r *http.Request) Auth {
 	return Auth{}
 }
 
-// UserFrom returns the authenticated user (session or bearer token owner).
-func UserFrom(r *http.Request) (string, bool) {
-	a := FromRequest(r)
-	return a.User, a.User != ""
-}
-
-// initAuth sets up the session table and decides, once, whether
-// authentication is enforced. When auth_disable is set the API runs open
-// (dev mode). Otherwise at least one login backend must be enabled in the
-// configuration (auth.local, auth.ldap or auth.oauth2); without one the
-// process is fatal at startup. It is idempotent, so Routes() can be called
-// repeatedly.
+// initAuth sets up the session table and decides once whether auth is enforced; auth_disable
+// runs open, otherwise a backend must be enabled or startup is fatal. Idempotent for Routes().
 func (s *Server) initAuth() {
 	if s.cfg.AuthDisable {
 		s.authOn = false
@@ -91,9 +73,8 @@ func (s *Server) initAuth() {
 	}
 }
 
-// loginBackends lists the enabled login backends ("local", "ldap", "oauth2",
-// only the configured ones) for the startup log lines and the
-// GET /api/v1/login/methods response.
+// loginBackends lists the enabled backends ("local", "ldap", "oauth2") for the
+// startup log lines and the GET /api/v1/login/methods response.
 func (s *Server) loginBackends() []string {
 	b := []string{}
 	if s.cfg.Auth.Local.Enabled {
@@ -108,17 +89,8 @@ func (s *Server) loginBackends() []string {
 	return b
 }
 
-// resolveAuth checks the credentials carried by r. A session wins over a
-// bearer token.
-//
-// The role: a session carries the role fixed at login time; a bearer token
-// resolves its owner's role on every request. Local accounts carry their
-// roles with them, so the token picks those up; external (LDAP/OAuth2)
-// owners resolve through the configured default and group mappings. The
-// session's groups travel with the identity so project-scoped routes can
-// raise the role through a project's own role mappings; bearer tokens carry
-// no groups and resolve globally only. With authentication off every request
-// is treated as admin, so role gates never restrict an open deployment.
+// resolveAuth checks r's credentials — a session (role fixed at login, groups feed project
+// gates) wins over a bearer token (owner role re-resolved per request); auth off means admin.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
 	if sess, ok := s.sessionFrom(r); ok {
@@ -138,10 +110,8 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 	return a
 }
 
-// tokenRole resolves the role for a bearer token's owner. When the owner is a
-// local account its stored roles are applied on top of the configured
-// default; otherwise (an external LDAP/OAuth2 identity) the owner resolves
-// through the default and group mappings with no group claims.
+// tokenRole resolves a bearer token owner's role: local accounts add stored roles on top of
+// the default; external identities use default and group mappings, with no group claims.
 func (s *Server) tokenRole(ctx context.Context, owner string) auth.Role {
 	if s.authn.Users != nil {
 		if u, err := s.authn.Users.GetUser(ctx, owner); err == nil {
@@ -167,9 +137,8 @@ func (s *Server) sessionFrom(r *http.Request) (*auth.Session, bool) {
 	return sess, true
 }
 
-// bearerTokenValue reads a bearer credential from the Authorization header,
-// falling back to the webhook header only when no Authorization header is
-// present.
+// bearerTokenValue reads a bearer credential from Authorization, falling back to
+// the webhook header only when that header is absent.
 func bearerTokenValue(r *http.Request) (string, bool) {
 	value := r.Header.Get("Authorization")
 	if token := r.Header.Get("X-Strangsible-Token"); token != "" && value == "" {
@@ -182,9 +151,8 @@ func bearerTokenValue(r *http.Request) (string, bool) {
 	return token, true
 }
 
-// authMiddleware resolves the identity once per request and attaches it to
-// the request context; handlers read it through FromRequest. Whether a
-// request is admitted is decided per route by the route table, not here.
+// authMiddleware resolves the identity per request into the context (read via
+// FromRequest); admission is decided per route by the route table, not here.
 func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		r := c.Request()
@@ -211,10 +179,8 @@ func requireRole(roles ...auth.Role) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			id := FromRequest(c.Request())
-			for _, r := range roles {
-				if id.Role == r {
-					return next(c)
-				}
+			if slices.Contains(roles, id.Role) {
+				return next(c)
 			}
 			return errInsufficientRole(roleNames(roles))
 		}
@@ -237,12 +203,8 @@ func roleNames(roles []auth.Role) string {
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
-// projectRole returns route-level middleware for project-scoped routes: it
-// admits the request when the identity's role for the route's project is one
-// of roles. The session role (fixed globally at login) counts as it stands;
-// when the identity carries directory groups, the role is re-resolved for the
-// project, so a project's own role mappings (project.yml) can raise it.
-// Routes without a {project} param fall back to the global role.
+// projectRole gates project-scoped routes on the identity's role for the project, re-resolved
+// via directory groups so project.yml can raise it; routes without {project} use the global role.
 func (s *Server) projectRole(roles ...auth.Role) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -258,10 +220,8 @@ func (s *Server) projectRole(roles ...auth.Role) echo.MiddlewareFunc {
 	}
 }
 
-// roleForProject resolves id's role in the named project: the global role,
-// raised by the project's own group mappings when the identity carries
-// directory groups. It never falls below the session role, so a role change
-// still takes effect at the next login.
+// roleForProject resolves id's role in the project: the global role raised by the project's
+// group mappings. It never falls below the session role, so changes apply at next login.
 func (s *Server) roleForProject(project string, id Auth) auth.Role {
 	if project == "" || len(id.Groups) == 0 || s.authn.Roles == nil {
 		return id.Role

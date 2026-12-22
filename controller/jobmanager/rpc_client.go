@@ -2,8 +2,10 @@ package jobmanager
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"net"
 	"net/rpc"
 	"net/rpc/jsonrpc"
@@ -13,16 +15,19 @@ import (
 	ansible "github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 )
 
+const (
+	pingMethod = jobprotocol.ServiceName + ".Ping"
+	runMethod  = jobprotocol.ServiceName + ".RunPlaybook"
+)
+
 // Client is one JSON-RPC client talking to a worker process over its unix
 // socket. rpc.Client supports concurrent calls and serializes their writes.
 type Client struct {
 	client *rpc.Client
 }
 
-// Dial connects to the worker listening on the unix socket at path, waiting
-// until the socket exists and accepts connections. It deliberately does not
-// call Ping here: an unresponsive worker must still produce a client so the
-// supervisor can probe and kill it.
+// Dial connects to the worker on the unix socket at path, waiting until the socket exists and accepts connections;
+// it deliberately does not Ping, so an unresponsive worker still yields a client for the supervisor to probe and kill.
 func Dial(ctx context.Context, path string) (*Client, error) {
 	if err := waitForSocket(ctx, path); err != nil {
 		return nil, err
@@ -72,9 +77,8 @@ func dialSocket(ctx context.Context, path string) (net.Conn, error) {
 	}
 }
 
-// call runs one RPC and stops waiting when ctx is done. net/rpc has no
-// context-aware Call, so Go plus a done channel provides the cancellation;
-// a late reply is simply ignored and the connection stays usable.
+// call runs one RPC and stops waiting when the ctx is done; net/rpc has no context-aware Call, so a done channel
+// provides the cancellation — a late reply is ignored and the connection stays usable.
 func (c *Client) call(ctx context.Context, method string, args, reply any) error {
 	done := make(chan *rpc.Call, 1)
 	call := c.client.Go(method, args, reply, done)
@@ -91,8 +95,8 @@ func (c *Client) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	var reply PingReply
-	if err := c.call(ctx, pingMethod, PingArgs{}, &reply); err != nil {
+	var reply jobprotocol.PingReply
+	if err := c.call(ctx, pingMethod, jobprotocol.PingArgs{}, &reply); err != nil {
 		return err
 	}
 	if !reply.OK {
@@ -101,14 +105,11 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
-// RunPlaybook dispatches one playbook to the worker and returns its result,
-// including the structured recap and task results recorded by the callbacks.
-// Cancelling ctx stops waiting for the reply; the worker keeps running the
-// interpreter until it finishes, so its next run cannot overlap the cancelled
-// one.
+// RunPlaybook dispatches one playbook to the worker and returns its result, including the structured recap and task
+// results. Cancelling ctx stops waiting; the worker finishes the run first, so the next run cannot overlap it.
 func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (ansible.Result, error) {
-	var reply RunReply
-	err := c.call(ctx, runMethod, RunArgs{
+	var reply jobprotocol.RunReply
+	err := c.call(ctx, runMethod, jobprotocol.RunArgs{
 		Project:       project,
 		Scope:         scope,
 		WorkingDir:    workingDir,
@@ -124,14 +125,8 @@ func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir str
 		DisplayTail: reply.DisplayTail,
 		Facts:       reply.Facts,
 		Errors:      reply.Errors,
-	}
-	for _, h := range reply.Hosts {
-		result.Hosts = append(result.Hosts, ansible.HostSummary{Host: h.Host, TaskCounters: h.TaskCounters})
-	}
-	for _, ts := range reply.Tasks {
-		result.Tasks = append(result.Tasks, ansible.TaskResult{
-			Task: ts.Task, Host: ts.Host, Status: ts.Status, Diff: ts.Diff, Error: ts.Error,
-		})
+		Hosts:       reply.Hosts,
+		Tasks:       reply.Tasks,
 	}
 	if reply.Error != "" {
 		return result, errors.New(reply.Error)

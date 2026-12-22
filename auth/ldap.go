@@ -3,11 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"time"
 
@@ -46,9 +44,8 @@ type LDAPConfig struct {
 	GroupUserAttr string
 	// SkipTLSVerify disables TLS certificate verification.
 	SkipTLSVerify bool
-	// CAFile is the path to a PEM file with CA certificate(s) to trust for
-	// ldaps:// connections; empty uses the system root CAs. It is loaded at
-	// construction, not per dial.
+	// CAFile is the path to a PEM file of CA certificate(s) to trust for ldaps://
+	// connections; empty uses system root CAs. Loaded at construction, not per dial.
 	CAFile string
 }
 
@@ -56,9 +53,9 @@ type LDAPConfig struct {
 // group memberships. It is safe for concurrent use.
 type LDAPClient struct {
 	cfg LDAPConfig
-	// rootCAs is the trust pool built from cfg.CAFile, or nil to use the
-	// system root CAs.
-	rootCAs *x509.CertPool
+	// tlsConfig is built from cfg.CAFile / cfg.SkipTLSVerify; nil means
+	// "use the system root CAs".
+	tlsConfig *tls.Config
 }
 
 // NewLDAPClient returns a validated LDAPClient from cfg.
@@ -76,17 +73,11 @@ func NewLDAPClient(cfg LDAPConfig) (*LDAPClient, error) {
 		cfg.GroupUserAttr = "member"
 	}
 	c := &LDAPClient{cfg: cfg}
-	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile) //nolint:gosec // path comes from the operator's ca_file configuration
-		if err != nil {
-			return nil, fmt.Errorf("auth: read ldap ca_file %q: %w", cfg.CAFile, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("auth: ldap ca_file %q contains no valid certificates", cfg.CAFile)
-		}
-		c.rootCAs = pool
+	tc, err := buildTLSConfig(cfg.CAFile, cfg.SkipTLSVerify, "ldap")
+	if err != nil {
+		return nil, err
 	}
+	c.tlsConfig = tc
 	return c, nil
 }
 
@@ -118,9 +109,8 @@ func (c *LDAPClient) Authenticate(ctx context.Context, username, password string
 		return nil, err
 	}
 
-	// Resolve group membership with the service account before the user
-	// bind: the user's own ACLs may not reach the group subtree, and group
-	// membership is not a secret. The user bind then verifies the password.
+	// Resolve group membership with the service account before the bind: the
+	// user's ACLs may not reach the group subtree. The user bind verifies the password.
 	groups, err := c.groupsFor(ctx, conn, dn)
 	if err != nil {
 		return nil, err
@@ -141,12 +131,8 @@ func (c *LDAPClient) dial(ctx context.Context) (*ldap.Conn, error) {
 	}
 	// Only a TLS (ldaps://) dial consumes the TLS config; go-ldap ignores
 	// it for the plain ldap scheme.
-	if c.rootCAs != nil || c.cfg.SkipTLSVerify {
-		tc := &tls.Config{RootCAs: c.rootCAs}
-		if c.cfg.SkipTLSVerify {
-			tc.InsecureSkipVerify = true //nolint:gosec // explicit opt-in in config
-		}
-		opts = append(opts, ldap.DialWithTLSConfig(tc))
+	if c.tlsConfig != nil {
+		opts = append(opts, ldap.DialWithTLSConfig(c.tlsConfig))
 	}
 	return ldap.DialURL(c.cfg.URL, opts...)
 }

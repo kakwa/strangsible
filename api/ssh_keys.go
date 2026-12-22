@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/kakwa/strangsible/model"
+	"github.com/kakwa/strangsible/utils/sshkey"
 	"github.com/labstack/echo/v5"
 	"golang.org/x/crypto/ssh"
 )
@@ -25,17 +26,10 @@ type sshKeyListResponse struct {
 	Links listLinks    `json:"_links"`
 }
 
-// sshKeyFingerprint parses stored key material and returns the SHA256
-// fingerprint of its public key. Material that fails to parse (e.g. added
-// before validation existed) gets an empty fingerprint.
+// sshKeyFingerprint parses stored key material, returning the SHA256 fingerprint
+// of its public key; material that fails to parse gets an empty fingerprint.
 func sshKeyFingerprint(priv, passphrase string) string {
-	var signer ssh.Signer
-	var err error
-	if passphrase != "" {
-		signer, err = ssh.ParsePrivateKeyWithPassphrase([]byte(priv), []byte(passphrase))
-	} else {
-		signer, err = ssh.ParsePrivateKey([]byte(priv))
-	}
+	signer, err := sshkey.Parse([]byte(priv), []byte(passphrase))
 	if err != nil {
 		return ""
 	}
@@ -60,15 +54,9 @@ func sshKeyFingerprint(priv, passphrase string) string {
 // @Router  /api/v1/projects/{project}/ssh-keys [get]
 func (s *Server) ListSSHKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	keys, err := s.ctl.Store.ListSSHKeys(r.Context(), id)
 	if err != nil {
@@ -124,12 +112,9 @@ func (s *Server) CreateSSHKey(c *echo.Context) error {
 	if fingerprint == "" {
 		return errInvalidSSHKey()
 	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	key := store.SSHKeyRecord{ProjectID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
 	if err := s.ctl.Store.AddSSHKey(r.Context(), key); err != nil {
@@ -162,15 +147,9 @@ func (s *Server) CreateSSHKey(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/ssh-keys/{name} [delete]
 func (s *Server) DeleteSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.requireProjectID(c)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownProject(c.Param("project"))
-		}
-		return errInternal(err)
+		return err
 	}
 	if err := s.ctl.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

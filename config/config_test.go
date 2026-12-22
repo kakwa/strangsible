@@ -165,7 +165,6 @@ database:
 		Expect(site.Options.BecomePasswordFile).To(Equal("/run/secrets/become"))
 		Expect(site.Options.ConnectionPasswordFile).To(Equal("/run/secrets/conn"))
 		Expect(site.Options.VaultPasswordFile).To(Equal("/run/secrets/vault"))
-		Expect(site.Options.SSH.Enabled).To(BeTrue())
 		Expect(site.Options.SSH.UseAgent).To(BeTrue())
 		Expect(site.Options.SSH.Port).To(Equal(2222))
 		Expect(site.Options.SSH.HostKeyPolicy).To(Equal(PolicyAuto))
@@ -179,7 +178,6 @@ database:
 		Expect(dns.Name).To(Equal("dns"))
 		Expect(dns.Options.User).To(Equal("admin"))
 		Expect(dns.Options.Become).To(BeFalse())
-		Expect(dns.Options.SSH.Enabled).To(BeTrue())
 		Expect(dns.Options.SSH.Port).To(Equal(22))
 		Expect(dns.Options.SSH.HostKeyPolicy).To(Equal(PolicyAPI))
 		Expect(dns.Options.SSH.User).To(Equal("admin"))
@@ -449,7 +447,6 @@ playbooks:
 		// strangsible_ssh connection is always used, so even a playbook without
 		// an ssh block gets defaults (user fallback, port, policy).
 		Expect(pb.Options.Connection).To(Equal("strangsible_ssh"))
-		Expect(pb.Options.SSH.Enabled).To(BeTrue())
 		Expect(pb.Options.SSH.User).To(BeEmpty())
 		Expect(pb.Options.SSH.Port).To(Equal(22))
 		Expect(pb.Options.SSH.HostKeyPolicy).To(Equal(PolicyAPI))
@@ -2354,3 +2351,10 @@ playbooks:
 		Expect(err.Error()).To(ContainSubstring("NUL"))
 	})
 })
+
+// Args builds the ansible-playbook argument list for this job. --diff is
+// always included; an optional first argument enables check mode.
+func (p PlaybookConfig) Args(check ...bool) []string {
+	enabled := len(check) > 0 && check[0]
+	return p.ArgsWithLimit(enabled, "")
+}

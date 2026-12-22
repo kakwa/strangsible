@@ -68,7 +68,7 @@ var _ = Describe("InternalCAProvider", func() {
 				Internal:    cfg.InternalCAConfig{CAKeyFile: caPath},
 			},
 		}
-		provider, err := newSignerProvider(conf, nil)
+		provider, err := newInternalCAProvider(conf)
 		Expect(err).ToNot(HaveOccurred())
 		signers, refreshAt, err := provider.Signers(Endpoint{User: "ubuntu"})
 		Expect(err).ToNot(HaveOccurred())
@@ -105,7 +105,7 @@ var _ = Describe("Manager", func() {
 		Expect(err).ToNot(HaveOccurred())
 		m := &Manager{
 			conf:       cfg.SSHConfig{User: "deploy", Port: port},
-			provider:   provider,
+			providers:  []SignerProvider{provider},
 			clients:    map[string]*ssh.Client{},
 			retired:    map[string][]*ssh.Client{},
 			authExpiry: map[string]time.Time{},
@@ -114,25 +114,26 @@ var _ = Describe("Manager", func() {
 		}
 		defer m.Close()
 
-		first, err := m.client(Endpoint{Host: host})
+		key := "deploy@" + net.JoinHostPort(host, strconv.Itoa(port))
+		ep := Endpoint{Host: host, User: "deploy", Port: port}
+		first, err := m.client(ep, key)
 		Expect(err).ToNot(HaveOccurred())
 		// An explicitly specified endpoint reuses the same pooled connection.
-		second, err := m.client(Endpoint{Host: host, User: "deploy", Port: port})
+		second, err := m.client(ep, key)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(first).To(BeIdenticalTo(second))
 		Expect(m.Stats().TotalDials).To(Equal(1))
 
-		key := "deploy@" + net.JoinHostPort(host, strconv.Itoa(port))
 		m.mu.Lock()
 		m.authExpiry[key] = time.Now().Add(-time.Second)
 		m.mu.Unlock()
-		third, err := m.client(Endpoint{Host: host})
+		third, err := m.client(ep, key)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(third).ToNot(BeIdenticalTo(first))
 		Expect(m.Stats().TotalDials).To(Equal(2))
 
-		// drop() applies the same defaults as client(), so a bare endpoint still
-		// evicts the normalized cache entry.
+		// drop() normalizes a bare endpoint the same way acquire does, so it
+		// still evicts the normalized cache entry.
 		m.drop(Endpoint{Host: host})
 		Expect(m.Stats().ActiveConnections).To(Equal(0))
 	})
@@ -144,7 +145,7 @@ var _ = Describe("Manager", func() {
 		Expect(err).ToNot(HaveOccurred())
 		m := &Manager{
 			conf:       cfg.SSHConfig{User: "deploy", Port: port},
-			provider:   &staticSignerProvider{signers: []ssh.Signer{signer}},
+			providers:  []SignerProvider{&staticSignerProvider{signers: []ssh.Signer{signer}}},
 			clients:    map[string]*ssh.Client{},
 			retired:    map[string][]*ssh.Client{},
 			authExpiry: map[string]time.Time{},
@@ -159,7 +160,7 @@ var _ = Describe("Manager", func() {
 		m.authExpiry[key] = time.Now().Add(-time.Second)
 		m.mu.Unlock()
 
-		fresh, err := m.client(Endpoint{Host: host})
+		fresh, err := m.client(Endpoint{Host: host, User: "deploy", Port: port}, key)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(fresh).ToNot(BeIdenticalTo(inFlight))
 		Expect(m.Stats().TotalDials).To(Equal(2))

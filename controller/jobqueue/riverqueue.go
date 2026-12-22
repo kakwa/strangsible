@@ -1,8 +1,5 @@
-// The playbook job queue uses River. PostgreSQL is the production backend;
-// SQLite (experimental in River) is supported for local runs and demos. The
-// scheduler enqueues one job per (project, playbook) pair; a River client in the
-// master process consumes them and dispatches each run to the worker pool,
-// with at most as many concurrent runs as there are worker processes.
+// The playbook job queue uses River: PostgreSQL in production, SQLite (experimental) for local runs and demos. The
+// scheduler enqueues one job per (project, playbook) pair; the master's client dispatches runs to the worker pool.
 package jobqueue
 
 import (
@@ -21,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/utils/logging"
+	"github.com/kakwa/strangsible/utils/sqlitedsn"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
@@ -44,27 +42,22 @@ const (
 	// and its result is still recorded by the applier.
 	jobTimeout = 30 * time.Minute
 
-	// maxAttempts is how many times a failed run is retried before River
-	// discards the job. The next scheduled run enqueues the playbook again
-	// regardless, so this only bounds immediate re-runs.
+	// maxAttempts bounds how many times a failed run is retried before River discards the job; the next scheduled run
+	// enqueues the playbook again regardless, so this only bounds immediate re-runs.
 	maxAttempts = 3
 
-	// SSH failures pause scheduled runs of the same project/playbook instead of
-	// retrying a host that is still unreachable. The delay doubles on each
-	// consecutive failure and is capped at sshBackoffMax.
+	// SSH failures pause scheduled runs of the same pair instead of retrying an unreachable host; the delay doubles on
+	// each consecutive failure and is capped at sshBackoffMax.
 	sshBackoffBase = time.Minute
 	sshBackoffMax  = 15 * time.Minute
 
-	// staleJobAge bounds how long a queued or retryable playbook job may wait
-	// before a server restart discards it. Periodic runs that piled up while
-	// no server was consuming the queue would otherwise all be executed in
-	// one burst.
+	// staleJobAge bounds how long a queued or retryable job may wait before a server restart discards it: periodic runs
+	// piled up while no server consumed the queue would otherwise all run in one burst.
 	staleJobAge = 10 * time.Minute
 )
 
-// ErrRunInFlight is returned by EnqueueRun when a run of the same
-// (project, playbook) pair is already queued, retrying, or executing: only
-// one run of a pair may be in flight at a time.
+// ErrRunInFlight is returned by EnqueueRun when a run of the same (project, playbook) pair is already queued, retrying
+// or executing: only one run of a pair may be in flight at a time.
 var ErrRunInFlight = errors.New("riverqueue: run already in flight")
 
 // PlaybookRunArgs is the payload of one playbook run job.
@@ -85,24 +78,17 @@ func (PlaybookRunArgs) Kind() string { return jobKind }
 // PlaybookWorker works playbook run jobs.
 type PlaybookWorker struct {
 	river.WorkerDefaults[PlaybookRunArgs]
-	// Run executes the named playbook of the named project and records its
-	// result. In production it is the applier's Trigger.
-	Run func(ctx context.Context, project, playbook string) error
-	// RunWithID is the production variant: it receives the store run ID and
-	// the check-mode flag so the applier updates the record created at
-	// enqueue time and builds the right ansible-playbook arguments.
+	// RunWithID executes the named playbook and records its result; it receives the store run ID and check-mode flag so
+	// the applier updates the record created at enqueue time.
 	RunWithID func(ctx context.Context, project, playbook string, runID uint64, check bool) error
 }
 
 // Work implements river.Worker.
 func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArgs]) error {
-	if w.RunWithID != nil {
-		return w.RunWithID(ctx, job.Args.Project, job.Args.Playbook, job.Args.RunID, job.Args.Check)
-	}
-	if w.Run == nil {
+	if w.RunWithID == nil {
 		return fmt.Errorf("riverqueue: worker has no run function")
 	}
-	return w.Run(ctx, job.Args.Project, job.Args.Playbook)
+	return w.RunWithID(ctx, job.Args.Project, job.Args.Playbook, job.Args.RunID, job.Args.Check)
 }
 
 // backend is the common surface of the PostgreSQL and SQLite River clients.
@@ -127,19 +113,14 @@ type Client struct {
 
 	mu          sync.Mutex
 	sshFailures map[string]sshFailureState
-	// inFlight holds the (project, playbook) pairs with a run that is queued,
-	// retrying or executing. A pair is marked when its job is inserted and
-	// released when the run finishes, is canceled, or River gives up on the
-	// job, so only one run of a pair may be in flight at a time.
+	// inFlight holds pairs with a run queued, retrying or executing: marked when the job is inserted, released when the
+	// run finishes, is canceled, or River gives up, so only one run of a pair may be in flight at a time.
 	inFlight map[string]struct{}
 	logger   *zap.SugaredLogger
 }
 
-// Open connects to the database at dsn, applies River's migrations and builds
-// a client that works playbook runs with at most workers concurrent runs.
-// A postgres:// DSN selects PostgreSQL; anything else selects SQLite. The
-// logger is dedicated to River's own logs and may use a different level from
-// strangsible's main logger.
+// Open connects at dsn (postgres:// selects PostgreSQL, anything else SQLite), applies River's migrations and builds a
+// client running at most workers concurrent runs; logger is dedicated to River's own logs.
 func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
@@ -163,9 +144,8 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		switch {
 		case err == nil:
 			queue.clearSSHBackoff(project, playbook)
-			// The run finished; the pair may run again. A failed run keeps
-			// its mark: River retries it with the same RunID, and the mark
-			// is released by the error handler when River gives up.
+			// The run finished; the pair may run again. A failed run keeps its mark: River retries it with the
+			// same RunID, and the error handler releases the mark when River gives up.
 			queue.releaseRun(project, playbook)
 		case errors.Is(err, ansible_playbook_wrapper.ErrSSHConnection):
 			queue.recordSSHFailure(project, playbook)
@@ -173,9 +153,8 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		return err
 	}
 
-	// The error handler releases the in-flight mark when River gives up on a
-	// job; it needs the client, which does not exist until after the River
-	// client is built, so it is attached right below.
+	// The error handler releases the in-flight mark when River gives up on a job; it needs the client, which only
+	// exists after the River client is built, so it is attached right below.
 	handler := &sshConnectionErrorHandler{}
 
 	riverWorkers := river.NewWorkers()
@@ -202,10 +181,14 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		if err != nil {
 			return nil, err
 		}
-		queue = newClient(&pgBackend{client: riverClient, pool: pool}, sugared)
+		queue = newClient(&riverBackend[pgx.Tx]{
+			client:     riverClient,
+			queryStale: pgQueryStale(pool),
+			close:      pool.Close,
+		}, sugared)
 		handler.client = queue
 	} else {
-		db, err := sql.Open("sqlite", sqliteDriverDSN(dsn))
+		db, err := sql.Open("sqlite", sqlitedsn.DSN(dsn))
 		if err != nil {
 			return nil, fmt.Errorf("riverqueue: open sqlite: %w", err)
 		}
@@ -217,13 +200,16 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		if err != nil {
 			return nil, err
 		}
-		queue = newClient(&sqliteBackend{client: riverClient, db: db}, sugared)
+		queue = newClient(&riverBackend[*sql.Tx]{
+			client:     riverClient,
+			queryStale: sqliteQueryStale(db),
+			close:      func() { _ = db.Close() },
+		}, sugared)
 		handler.client = queue
 	}
 
-	// Scheduled runs enqueued while no server was consuming the queue are not
-	// useful now: they would all be executed in one burst on startup. Cancel
-	// them so only the next scheduled run starts a fresh attempt.
+	// Scheduled runs enqueued while no server consumed the queue would all execute in one burst on startup; cancel them
+	// so only the next scheduled run starts a fresh attempt.
 	cancelled, err := queue.CancelStaleRuns(ctx, staleJobAge)
 	if err != nil {
 		queue.Close()
@@ -236,16 +222,11 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 	return queue, nil
 }
 
-// sshConnectionErrorHandler stops River from retrying a playbook that failed
-// at the SSH connection: the scheduler will try again after its backoff, and
-// an unreachable host (or a key awaiting approval) cannot be fixed by an
-// immediate retry. It also releases the pair's in-flight mark whenever River
-// gives up on a job, so a canceled or discarded run does not block the pair
-// forever.
+// sshConnectionErrorHandler stops River from retrying a playbook that failed at the SSH connection (the scheduler
+// retries after its backoff) and releases the pair's in-flight mark whenever River gives up on a job.
 type sshConnectionErrorHandler struct {
-	// client releases the in-flight marks; set by Open once the client
-	// exists. Jobs only reach the error handler after the client started,
-	// which happens after Open returns.
+	// client releases the in-flight marks, set by Open once the client exists; jobs only reach the error handler after
+	// the client started, which happens after Open returns.
 	client *Client
 }
 
@@ -294,9 +275,8 @@ func newClient(b backend, logger *zap.SugaredLogger) *Client {
 	}
 }
 
-// CancelStaleRuns drops queued and retryable playbook jobs older than maxAge.
-// They are runs left behind by an offline server, not work the current server
-// should rush through.
+// CancelStaleRuns drops queued and retryable jobs older than maxAge: they are runs left behind by an offline server,
+// not work the current server should rush through.
 func (c *Client) CancelStaleRuns(ctx context.Context, maxAge time.Duration) (int64, error) {
 	if maxAge <= 0 {
 		maxAge = staleJobAge
@@ -390,28 +370,6 @@ func isPostgres(dsn string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// sqliteDriverDSN converts the strangsible SQLite DSN forms (bare path, file: URI,
-// sqlite:// or sqlite3:// URI) into a modernc.org/sqlite URL with the pragmas
-// River recommends: a busy timeout, foreign keys and WAL journaling.
-func sqliteDriverDSN(dsn string) string {
-	s := strings.TrimSpace(dsn)
-	lower := strings.ToLower(s)
-	for _, prefix := range []string{"sqlite3://", "sqlite://"} {
-		if strings.HasPrefix(lower, prefix) {
-			s = s[len(prefix):]
-			break
-		}
-	}
-	if !strings.HasPrefix(s, "file:") {
-		s = "file:" + s
-	}
-	const pragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
-	if strings.Contains(s, "?") {
-		return s + "&" + pragmas
-	}
-	return s + "?" + pragmas
-}
-
 // Stale playbook jobs are periodic runs left behind by an offline server.
 // Cancel them through River so state/finalized_at are updated consistently.
 const (
@@ -427,21 +385,13 @@ const (
 		ORDER BY id LIMIT 10000`
 )
 
-func scanStaleRunIDs(rows pgx.Rows) ([]int64, error) {
-	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-func scanStaleRunIDsSQLite(rows *sql.Rows) ([]int64, error) {
-	defer func() { _ = rows.Close() }()
+// scanStaleIDs collects the job IDs of a stale-run query result; both
+// pgx.Rows and *sql.Rows satisfy the constraint.
+func scanStaleIDs[TRows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}](rows TRows) ([]int64, error) {
 	var ids []int64
 	for rows.Next() {
 		var id int64
@@ -472,13 +422,15 @@ func cancelStaleRunIDs(ctx context.Context, ids []int64, cancel func(context.Con
 	return canceled, nil
 }
 
-// pgBackend adapts River's PostgreSQL client to backend.
-type pgBackend struct {
-	client *river.Client[pgx.Tx]
-	pool   *pgxpool.Pool
+// riverBackend adapts a generic River client to backend: enqueue, cancel, start and stop are identical for both
+// drivers, while the stale-run query and Close are driver-specific and supplied per driver in Open.
+type riverBackend[TTx any] struct {
+	client     *river.Client[TTx]
+	queryStale func(context.Context, time.Duration) ([]int64, error)
+	close      func()
 }
 
-func (b *pgBackend) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
 	res, err := b.client.Insert(ctx, PlaybookRunArgs{
 		Project: project, Playbook: playbook, RunID: runID, Check: check,
 	}, &river.InsertOpts{Queue: QueueName})
@@ -488,7 +440,7 @@ func (b *pgBackend) EnqueueRun(ctx context.Context, project, playbook string, ru
 	return strconv.FormatInt(res.Job.ID, 10), nil
 }
 
-func (b *pgBackend) CancelRun(ctx context.Context, jobID string) error {
+func (b *riverBackend[TTx]) CancelRun(ctx context.Context, jobID string) error {
 	id, err := strconv.ParseInt(jobID, 10, 64)
 	if err != nil {
 		return fmt.Errorf("riverqueue: invalid job ID %q: %w", jobID, err)
@@ -497,73 +449,46 @@ func (b *pgBackend) CancelRun(ctx context.Context, jobID string) error {
 	return err
 }
 
-func (b *pgBackend) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
-	rows, err := b.pool.Query(ctx, staleRunsQueryPostgres,
-		jobKind, QueueName, time.Now().Add(-maxAge))
-	if err != nil {
-		return 0, err
-	}
-	ids, err := scanStaleRunIDs(rows)
+func (b *riverBackend[TTx]) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
+	ids, err := b.queryStale(ctx, maxAge)
 	if err != nil {
 		return 0, err
 	}
 	return cancelStaleRunIDs(ctx, ids, b.client.JobCancel)
 }
 
-func (b *pgBackend) Start(ctx context.Context) error { return b.client.Start(ctx) }
-func (b *pgBackend) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
-func (b *pgBackend) Close()                          { b.pool.Close() }
+func (b *riverBackend[TTx]) Start(ctx context.Context) error { return b.client.Start(ctx) }
+func (b *riverBackend[TTx]) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
+func (b *riverBackend[TTx]) Close()                          { b.close() }
 
-// sqliteBackend adapts River's SQLite client to backend.
-type sqliteBackend struct {
-	client *river.Client[*sql.Tx]
-	db     *sql.DB
+// pgQueryStale selects the IDs of stale playbook jobs from PostgreSQL.
+func pgQueryStale(pool *pgxpool.Pool) func(context.Context, time.Duration) ([]int64, error) {
+	return func(ctx context.Context, maxAge time.Duration) ([]int64, error) {
+		rows, err := pool.Query(ctx, staleRunsQueryPostgres,
+			jobKind, QueueName, time.Now().Add(-maxAge))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return scanStaleIDs(rows)
+	}
 }
 
-func (b *sqliteBackend) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
-	res, err := b.client.Insert(ctx, PlaybookRunArgs{
-		Project: project, Playbook: playbook, RunID: runID, Check: check,
-	}, &river.InsertOpts{Queue: QueueName})
-	if err != nil {
-		return "", err
+// sqliteQueryStale selects the IDs of stale playbook jobs from SQLite.
+func sqliteQueryStale(db *sql.DB) func(context.Context, time.Duration) ([]int64, error) {
+	return func(ctx context.Context, maxAge time.Duration) ([]int64, error) {
+		rows, err := db.QueryContext(ctx, staleRunsQuerySQLite,
+			jobKind, QueueName, time.Now().Add(-maxAge))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = rows.Close() }()
+		return scanStaleIDs(rows)
 	}
-	return strconv.FormatInt(res.Job.ID, 10), nil
 }
 
-func (b *sqliteBackend) CancelRun(ctx context.Context, jobID string) error {
-	id, err := strconv.ParseInt(jobID, 10, 64)
-	if err != nil {
-		return fmt.Errorf("riverqueue: invalid job ID %q: %w", jobID, err)
-	}
-	_, err = b.client.JobCancel(ctx, id)
-	return err
-}
-
-func (b *sqliteBackend) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
-	rows, err := b.db.QueryContext(ctx, staleRunsQuerySQLite,
-		jobKind, QueueName, time.Now().Add(-maxAge))
-	if err != nil {
-		return 0, err
-	}
-	ids, err := scanStaleRunIDsSQLite(rows)
-	if err != nil {
-		return 0, err
-	}
-	return cancelStaleRunIDs(ctx, ids, b.client.JobCancel)
-}
-
-func (b *sqliteBackend) Start(ctx context.Context) error { return b.client.Start(ctx) }
-func (b *sqliteBackend) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
-func (b *sqliteBackend) Close()                          { _ = b.db.Close() }
-
-// EnqueueRun adds a job that runs the named playbook of the named project. It
-// returns the River job ID, and carries runID in the payload so the worker can
-// mark that run record as running.
-//
-// Only one run of a (project, playbook) pair may be in flight: the pair is
-// marked before the job is inserted and stays marked until the run finishes,
-// is canceled, or River gives up on the job. EnqueueRun reports
-// ErrRunInFlight when the pair is already marked.
+// EnqueueRun adds a job running the named playbook, carrying runID so the worker can mark the run record. Only one run
+// of a pair may be in flight: marked before insert, released when the run finishes, is canceled, or River gives up.
 func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
 	key := runKey(project, playbook)
 	c.mu.Lock()
@@ -576,9 +501,8 @@ func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID
 
 	jobID, err := c.backend.EnqueueRun(ctx, project, playbook, runID, check)
 	if err != nil {
-		// The job never reached the queue, so the pair is not in flight.
-		// While the mark was held no other enqueue could have taken it, so
-		// this cannot release a mark belonging to a different job.
+		// The job never reached the queue, so the pair is not in flight; while the mark was held no
+		// other enqueue could have taken it.
 		c.mu.Lock()
 		delete(c.inFlight, key)
 		c.mu.Unlock()
@@ -587,9 +511,8 @@ func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID
 	return jobID, nil
 }
 
-// releaseRun removes the in-flight mark of a pair whose run has finished, was
-// canceled, or was given up on, so the pair can run again. It logs when the
-// pair was not marked, which would mean a release without a matching enqueue.
+// releaseRun removes a pair's in-flight mark so the pair can run again; it logs when the pair was not marked, which
+// would mean a release without a matching enqueue.
 func (c *Client) releaseRun(project, playbook string) {
 	key := runKey(project, playbook)
 	c.mu.Lock()
@@ -603,9 +526,8 @@ func (c *Client) releaseRun(project, playbook string) {
 	}
 }
 
-// CancelRun marks a queued or running job as canceled. River cancels the
-// worker's context for running jobs; the applier observes that context and
-// finalizes the run record as canceled.
+// CancelRun marks a queued or running job canceled; for running jobs River cancels the worker's context, which the
+// applier observes and uses to finalize the run record as canceled.
 func (c *Client) CancelRun(ctx context.Context, jobID string) error {
 	return c.backend.CancelRun(ctx, jobID)
 }

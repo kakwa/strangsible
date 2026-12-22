@@ -2,7 +2,9 @@ package jobworker
 
 import (
 	"context"
+
 	"encoding/json"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"os"
 	"strings"
 	"testing"
@@ -32,7 +34,7 @@ func (f fakeFactsProvider) ListHosts(ctx context.Context) ([]store.HostRecord, e
 var _ = Describe("injectExternalFacts", func() {
 	It("fails when the worker has no facts store", func() {
 		s := &Server{scratch: GinkgoT().TempDir()}
-		_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
+		_, cleanup, err := s.injectExternalFacts(jobprotocol.RunArgs{Project: "home", ExternalFacts: true}, []string{})
 		defer cleanup()
 		Expect(err).To(HaveOccurred())
 	})
@@ -46,7 +48,7 @@ var _ = Describe("injectExternalFacts", func() {
 			}},
 		}
 		base := []string{"-i", "inventory", "site.yml"}
-		got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
+		got, cleanup, err := s.injectExternalFacts(jobprotocol.RunArgs{Project: "home", ExternalFacts: true}, base)
 		defer cleanup()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(got).To(HaveLen(len(base)))
@@ -66,7 +68,7 @@ var _ = Describe("injectExternalFacts", func() {
 			}},
 		}
 		base := []string{"-i", "inventory", "site.yml"}
-		got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
+		got, cleanup, err := s.injectExternalFacts(jobprotocol.RunArgs{Project: "home", ExternalFacts: true}, base)
 		Expect(err).ToNot(HaveOccurred())
 
 		// The args are the base plus a trailing --extra-vars @<file>.
@@ -106,7 +108,7 @@ var _ = Describe("injectExternalFacts", func() {
 			scratch: GinkgoT().TempDir(),
 			facts:   fakeFactsProvider{err: os.ErrNotExist},
 		}
-		_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
+		_, cleanup, err := s.injectExternalFacts(jobprotocol.RunArgs{Project: "home", ExternalFacts: true}, []string{})
 		defer cleanup()
 		Expect(err).To(HaveOccurred())
 	})

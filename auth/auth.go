@@ -1,26 +1,48 @@
-// Package auth implements local UI authentication: argon2id password hashing,
-// LDAP/OAuth2 login, and database-backed sessions. Users are provisioned out
-// of band (the `strangsible-server user` subcommand), not through the API.
+// Package auth implements local UI authentication: argon2id hashing, LDAP/OAuth2 login, and
+// database-backed sessions. Users are provisioned out of band, not through the API.
 package auth
 
 import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
 )
 
+// buildTLSConfig reads the operator's CA file into the trust pool and applies the
+// skip-verify opt-in; returns nil when neither is requested (use transport defaults).
+func buildTLSConfig(caFile string, skipVerify bool, label string) (*tls.Config, error) {
+	if caFile == "" && !skipVerify {
+		return nil, nil
+	}
+	tc := &tls.Config{}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile) //nolint:gosec // path comes from the operator's ca_file configuration
+		if err != nil {
+			return nil, fmt.Errorf("auth: read %s ca_file %q: %w", label, caFile, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("auth: %s ca_file %q contains no valid certificates", label, caFile)
+		}
+		tc.RootCAs = pool
+	}
+	if skipVerify {
+		tc.InsecureSkipVerify = true //nolint:gosec // explicit opt-in in config
+	}
+	return tc, nil
+}
+
 // ErrNotFound is returned by user stores when a user does not exist.
 var ErrNotFound = errors.New("auth: user not found")
-
-// ErrInvalidMembership is returned when a project grant lacks a user or
-// project name.
-var ErrInvalidMembership = errors.New("auth: membership needs a user and project")
 
 // User is a local UI account. Hash is the argon2id PHC string and is never
 // serialized, so returning a User in an API response is safe.

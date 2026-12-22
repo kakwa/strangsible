@@ -1,10 +1,5 @@
-// Package git manages a local checkout of a remote repository: it clones the
-// repository on first use and keeps the checkout pinned to a tracked ref
-// (branch, tag or commit) on every sync. When submodule synchronization is
-// enabled, the repository's git submodules are initialized and updated to the
-// revisions recorded in the checkout on every sync as well.
-//
-// The package is built on go-git and does not require a system git binary.
+// Package git manages a local checkout of a remote repository, cloning on first
+// use and keeping it pinned to a tracked ref; built on go-git, no git binary needed.
 package git
 
 import (
@@ -38,36 +33,25 @@ type Repo struct {
 	logger         *zap.SugaredLogger
 }
 
-// New returns a Repo for the given remote. dir is the directory the checkout
-// is kept in; ref is the tracked branch, tag or commit. token is an optional
-// credential for https remotes.
+// New returns a Repo for the given remote. dir is the checkout directory; ref
+// is the tracked branch, tag or commit; token is an optional https credential.
 func New(u, ref, dir, token string, logger *zap.Logger) *Repo {
 	return &Repo{url: u, ref: ref, dir: dir, token: token, logger: logging.Sugar(logger)}
 }
 
-// SetSSHAuth attaches the SSH authentication used for every ssh:// request:
-// the superproject when it is an SSH remote, and any submodule that uses one.
-// Attaching it to an https superproject as well lets its ssh:// submodules
-// authenticate with the project's stored keys instead of falling back to the
-// SSH agent.
+// SetSSHAuth attaches SSH authentication for every ssh:// request: the
+// superproject when it is an SSH remote, and any submodule that uses one.
 func (r *Repo) SetSSHAuth(auth gitclient.SSHAuth) { r.sshAuth = auth }
 
 // URL is the remote repository URL, without credentials.
 func (r *Repo) URL() string { return r.url }
 
-// Dir is the directory holding the checkout.
-func (r *Repo) Dir() string { return r.dir }
-
-// Ref is the tracked ref.
-func (r *Repo) Ref() string { return r.ref }
-
 // SetRef changes the tracked ref, e.g. when a sync request switches the
 // project to another branch.
 func (r *Repo) SetRef(ref string) { r.ref = ref }
 
-// SetSubmodulesSync enables or disables git submodule synchronization: with
-// it on, every sync initializes and updates the checkout's submodules to the
-// revisions it records. It is off by default.
+// SetSubmodulesSync enables or disables git submodule synchronization (off by
+// default): with it on, every sync updates submodules to recorded revisions.
 func (r *Repo) SetSubmodulesSync(on bool) { r.submodulesSync = on }
 
 // IsCloned reports whether dir holds a git checkout.
@@ -76,10 +60,8 @@ func (r *Repo) IsCloned() bool {
 	return err == nil
 }
 
-// Sync clones the repository (first sync) or updates the checkout to the
-// tracked ref. An empty ref tracks the remote's default branch. It returns
-// the new HEAD revision and whether the revision changed since the previous
-// sync.
+// Sync clones (first sync) or updates to the tracked ref; an empty ref tracks the
+// default branch. Returns the new HEAD revision and whether the revision changed.
 func (r *Repo) Sync(ctx context.Context) (string, bool, error) {
 	repo, oldRev, hadOld, err := r.openOrClone(ctx)
 	if err != nil {
@@ -111,30 +93,8 @@ func (r *Repo) Sync(ctx context.Context) (string, bool, error) {
 	return rev, changed, nil
 }
 
-// Status reports the checkout's current branch (or "HEAD" when detached)
-// and its HEAD revision.
-func (r *Repo) Status(_ context.Context) (branch, rev string, err error) {
-	repo, err := r.open()
-	if err != nil {
-		return "", "", err
-	}
-	defer repo.Close() //nolint:errcheck // best-effort cleanup of the repository handle
-
-	rev, err = headRev(repo)
-	if err != nil {
-		return "", "", err
-	}
-	branch = "HEAD"
-	if head, herr := repo.Storer.Reference(plumbing.HEAD); herr == nil && head.Type() == plumbing.SymbolicReference && head.Target().IsBranch() {
-		branch = head.Target().Short()
-	}
-	return branch, rev, nil
-}
-
-// openOrClone opens the checkout if it exists, cloning it otherwise. A
-// directory that exists but holds no checkout is adopted instead (see
-// cloneOrAdopt). For an existing checkout it also returns the current HEAD
-// revision, if any.
+// openOrClone opens the checkout if it exists, cloning otherwise; a directory
+// that exists but holds no checkout is adopted (see cloneOrAdopt).
 func (r *Repo) openOrClone(ctx context.Context) (*git.Repository, string, bool, error) {
 	if !r.IsCloned() {
 		repo, err := r.cloneOrAdopt(ctx)
@@ -154,14 +114,8 @@ func (r *Repo) openOrClone(ctx context.Context) (*git.Repository, string, bool, 
 	return repo, oldRev, hadOld, nil
 }
 
-// cloneOrAdopt clones the remote into r.dir when the directory is missing or
-// empty, or adopts it in place when it already holds files: git init plus the
-// origin remote, leaving the fetch and the checkout to the sync flow. The
-// adoption discards drift in tracked paths exactly like every later sync's
-// force checkout, and keeps untracked files, so a directory left behind by an
-// earlier life (a converted non-git project, a partially failed clone)
-// recovers instead of failing every sync with "destination path already
-// exists and is not empty".
+// cloneOrAdopt clones the remote into r.dir when missing or empty, or adopts it in
+// place (git init + origin) when it already holds files, so leftovers recover.
 func (r *Repo) cloneOrAdopt(ctx context.Context) (*git.Repository, error) {
 	if entries, err := os.ReadDir(r.dir); err == nil && len(entries) > 0 {
 		repo, err := git.PlainInit(r.dir, false)
@@ -182,9 +136,8 @@ func (r *Repo) cloneOrAdopt(ctx context.Context) (*git.Repository, error) {
 	return r.clone(ctx)
 }
 
-// clone clones the remote into r.dir. The directory must not exist or be
-// empty. All branches and tags are fetched so that any tracked ref can be
-// resolved on later syncs.
+// clone clones the remote into r.dir, which must not exist or be empty. All
+// branches and tags are fetched so any tracked ref resolves later.
 func (r *Repo) clone(ctx context.Context) (*git.Repository, error) {
 	repo, err := git.PlainCloneContext(ctx, r.dir, &git.CloneOptions{
 		URL:           r.url,
@@ -207,17 +160,25 @@ func (r *Repo) open() (*git.Repository, error) {
 	return repo, nil
 }
 
-// checkoutRef moves the checkout onto the tracked ref: a remote branch is
-// pinned to a local branch of the same name, a tag or commit is checked out
-// in detached state.
-func (r *Repo) checkoutRef(ctx context.Context, repo *git.Repository) error {
+// listRemoteRefs lists the remote's refs via ls-remote.
+func (r *Repo) listRemoteRefs(ctx context.Context, repo *git.Repository) ([]*plumbing.Reference, error) {
 	remote, err := repo.Remote(remoteName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	refs, err := remote.ListContext(ctx, &git.ListOptions{ClientOptions: r.clientOptions()})
 	if err != nil {
-		return r.redactError(fmt.Errorf("git ls-remote: %w", err))
+		return nil, r.redactError(fmt.Errorf("git ls-remote: %w", err))
+	}
+	return refs, nil
+}
+
+// checkoutRef moves the checkout onto the tracked ref: a remote branch is
+// pinned to a local branch of the same name; a tag or commit detaches.
+func (r *Repo) checkoutRef(ctx context.Context, repo *git.Repository) error {
+	refs, err := r.listRemoteRefs(ctx, repo)
+	if err != nil {
+		return err
 	}
 
 	var hash plumbing.Hash
@@ -259,17 +220,12 @@ func (r *Repo) checkoutRef(ctx context.Context, repo *git.Repository) error {
 	return r.checkoutDetached(repo, hash)
 }
 
-// trackDefaultBranch follows the remote's default branch (read from the
-// remote's HEAD advertisement) and keeps a local branch of the same name
-// pinned to it.
+// trackDefaultBranch follows the remote's default branch (from its HEAD
+// advertisement) and keeps a local branch of the same name pinned to it.
 func (r *Repo) trackDefaultBranch(ctx context.Context, repo *git.Repository) error {
-	remote, err := repo.Remote(remoteName)
+	refs, err := r.listRemoteRefs(ctx, repo)
 	if err != nil {
 		return err
-	}
-	refs, err := remote.ListContext(ctx, &git.ListOptions{ClientOptions: r.clientOptions()})
-	if err != nil {
-		return r.redactError(fmt.Errorf("git ls-remote: %w", err))
 	}
 	var name string
 	for _, ref := range refs {
@@ -301,11 +257,8 @@ func (r *Repo) fetchBranch(ctx context.Context, repo *git.Repository, name strin
 	return ref.Hash(), nil
 }
 
-// syncSubmodules initializes and updates every submodule to the revision
-// recorded in the checkout, recursing into nested submodules. Submodules are
-// fetched with the same transport credentials as the superproject, and a
-// checkout without any submodule is a no-op. It does nothing unless submodule
-// synchronization is enabled (see SetSubmodulesSync).
+// syncSubmodules initializes and updates every submodule to the revision recorded
+// in the checkout, recursing into nested submodules with the same credentials.
 func (r *Repo) syncSubmodules(ctx context.Context, repo *git.Repository) error {
 	if !r.submodulesSync {
 		return nil
@@ -405,12 +358,8 @@ func headRev(repo *git.Repository) (string, error) {
 	return head.Hash().String(), nil
 }
 
-// clientOptions returns the go-git client options for the remote's transports.
-// The SSH configuration authenticates every ssh:// request — the superproject
-// when it is an SSH remote and any submodule that uses one, so an https
-// superproject with ssh:// submodules still authenticates them with the
-// project's stored keys instead of falling back to the SSH agent; the token,
-// when set on an https remote, is sent as HTTP basic-auth credentials.
+// clientOptions returns the go-git client options: SSH auth covers every ssh://
+// request, including submodules of an https superproject; token is HTTP basic auth.
 func (r *Repo) clientOptions() []gitclient.Option {
 	var opts []gitclient.Option
 	if r.sshAuth != nil {

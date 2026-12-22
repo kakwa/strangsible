@@ -30,12 +30,10 @@ var _ = Describe("Multi", func() {
 		ts = newTestServer(GinkgoT())
 		home, _ = newTestManager(GinkgoT(), ts)
 		lab, _ = newTestManager(GinkgoT(), ts)
-		var err error
-		multi, err = NewMulti(map[string]*Manager{
+		multi = NewMulti(map[string]*Manager{
 			"home/site": home,
 			"lab/dns":   lab,
 		})
-		Expect(err).ToNot(HaveOccurred())
 		host, port := ts.addr()
 		ep = Endpoint{Host: host, Port: port}
 	})
@@ -46,8 +44,7 @@ var _ = Describe("Multi", func() {
 	})
 
 	It("builds an empty dispatcher when no manager is given", func() {
-		m, err := NewMulti(nil)
-		Expect(err).ToNot(HaveOccurred())
+		m := NewMulti(nil)
 		Expect(m).ToNot(BeNil())
 		Expect(m.SetActive("home/site")).ToNot(Succeed())
 		m.Close() // must not panic
@@ -117,7 +114,9 @@ var _ = Describe("Manager pool internals", func() {
 		mgr, ep := newTestManager(GinkgoT(), ts)
 		defer mgr.Close()
 
-		_, err := mgr.client(ep)
+		_, key, err := mgr.normalizeEndpoint(ep)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = mgr.client(ep, key)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(mgr.Stats().TotalDials).To(Equal(1))
 
@@ -128,8 +127,8 @@ var _ = Describe("Manager pool internals", func() {
 		}
 		mgr.mu.Unlock()
 
-		// The expired client is retired and replaced by a fresh dial.
-		_, err = mgr.client(ep)
+		// The expired client is retired and replaced with a fresh dial.
+		_, err = mgr.client(ep, key)
 		Expect(err).ToNot(HaveOccurred())
 		stats := mgr.Stats()
 		Expect(stats.TotalDials).To(Equal(2))
@@ -366,13 +365,10 @@ var _ = Describe("Multi.Replace", func() {
 		defer homeB.Close()
 		lab, _ := newTestManager(GinkgoT(), ts)
 
-		multi, err := NewMulti(map[string]*Manager{"home/site": homeA})
-		Expect(err).ToNot(HaveOccurred())
+		multi := NewMulti(map[string]*Manager{"home/site": homeA})
 		defer multi.Close()
 
-		next, err := NewMulti(map[string]*Manager{"home/site": homeB, "lab/dns": lab})
-		Expect(err).ToNot(HaveOccurred())
-		multi.Replace(next)
+		multi.Replace(NewMulti(map[string]*Manager{"home/site": homeB, "lab/dns": lab}))
 
 		Expect(multi.managers["home/site"]).To(BeIdenticalTo(homeA))
 		Expect(multi.managers["lab/dns"]).To(Equal(lab))
@@ -391,13 +387,10 @@ var _ = Describe("Multi.Replace", func() {
 		newMgr, err := New(confB)
 		Expect(err).ToNot(HaveOccurred())
 
-		multi, err := NewMulti(map[string]*Manager{"home/site": oldMgr})
-		Expect(err).ToNot(HaveOccurred())
+		multi := NewMulti(map[string]*Manager{"home/site": oldMgr})
 		defer multi.Close()
 
-		next, err := NewMulti(map[string]*Manager{"home/site": newMgr})
-		Expect(err).ToNot(HaveOccurred())
-		multi.Replace(next)
+		multi.Replace(NewMulti(map[string]*Manager{"home/site": newMgr}))
 
 		Expect(multi.managers["home/site"]).To(BeIdenticalTo(newMgr))
 		Expect(multi.SetActive("home/site")).To(Succeed())
@@ -407,16 +400,13 @@ var _ = Describe("Multi.Replace", func() {
 		ts := newTestServer(GinkgoT())
 		mgr, ep := newTestManager(GinkgoT(), ts)
 
-		multi, err := NewMulti(map[string]*Manager{"home/site": mgr})
-		Expect(err).ToNot(HaveOccurred())
+		multi := NewMulti(map[string]*Manager{"home/site": mgr})
 		defer multi.Close()
 		Expect(multi.SetActive("home/site")).To(Succeed())
 
-		empty, err := NewMulti(nil)
-		Expect(err).ToNot(HaveOccurred())
-		multi.Replace(empty)
+		multi.Replace(NewMulti(nil))
 
-		_, err = multi.Exec(ep, "echo hi", nil)
+		_, err := multi.Exec(ep, "echo hi", nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("no active scope"))
 	})

@@ -23,7 +23,7 @@ import (
 )
 
 // fakeKeyStore is an in-memory KeyStore: it serves a fixed project ID and
-// key pool, and records the host key decisions the callback makes.
+// key pool, and records the host keys the callback saves.
 type fakeKeyStore struct {
 	id       uint64
 	keys     []store.SSHKeyRecord
@@ -32,9 +32,7 @@ type fakeKeyStore struct {
 	projectErr error
 	listErr    error
 
-	saved    []store.HostKeyRecord
-	approved []string
-	rejected []string
+	saved []store.HostKeyRecord
 }
 
 func (f *fakeKeyStore) ProjectID(_ context.Context, _ string) (uint64, error) {
@@ -60,17 +58,6 @@ func (f *fakeKeyStore) SaveHostKey(_ context.Context, key store.HostKeyRecord) e
 	return nil
 }
 
-func (f *fakeKeyStore) ApproveHostKey(_ context.Context, _ uint64, host, fingerprint string) error {
-	f.approved = append(f.approved, host+"/"+fingerprint)
-	return nil
-}
-
-func (f *fakeKeyStore) RejectHostKey(_ context.Context, _ uint64, host string) error {
-	f.rejected = append(f.rejected, host)
-	return nil
-}
-
-// newTestKey returns the PEM-encoded PKCS#8 private key of a fresh ed25519
 // key, the key itself, and its authorized-keys representation.
 func newTestKey(t GinkgoTInterface) (string, gossh.PublicKey, string) {
 	t.Helper()

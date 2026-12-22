@@ -10,10 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// SessionRecord is the sessions table: one row per authenticated UI login.
-// TokenHash is the SHA-256 of the raw session token, which is never stored.
-// Groups is the JSON-encoded directory group list captured at login; it feeds
-// per-project role resolution and is empty for local accounts.
+// SessionRecord is the sessions table: one row per UI login. TokenHash is the
+// SHA-256 of the never-stored token; Groups is the JSON group list from login.
 type SessionRecord struct {
 	ID        uint64    `gorm:"primaryKey"`
 	TokenHash string    `gorm:"column:token_hash;size:64;uniqueIndex;not null"`

@@ -34,9 +34,8 @@ type HostRecord struct {
 	// Facts is the latest ansible_facts blob collected for this host. It is
 	// replaced only by a later run that actually returned facts.
 	Facts json.RawMessage `json:"facts,omitempty"`
-	// LastRun is the newest recap line for this host, across all playbooks.
-	// LastRuns keeps the newest line per playbook so a client can select a
-	// playbook without one run lookup per host.
+	// LastRun is the newest recap line for this host across playbooks; LastRuns
+	// keeps the newest per playbook so clients avoid a run lookup per host.
 	LastRun  *HostRunRecord           `json:"last_run,omitempty"`
 	LastRuns map[string]HostRunRecord `json:"last_runs,omitempty"`
 }
@@ -80,9 +79,8 @@ type TaskStateRecord struct {
 	LastError     string     `json:"last_error,omitempty"`
 }
 
-// TaskRunRecord is one task result from one run. Unlike TaskStateRecord (the
-// latest state of a host/task), these rows are append-only: every run keeps
-// its own result, including repeated task names and diffs/errors.
+// TaskRunRecord is one task result from one run, append-only: unlike
+// TaskStateRecord (the latest state), every run keeps its own result rows.
 type TaskRunRecord struct {
 	ID         uint64    `json:"id"`
 	RunID      uint64    `json:"run_id"`
@@ -101,20 +99,16 @@ type RunInput struct {
 	Run RunRecord
 	// Hosts are the per-host recap lines of this run.
 	Hosts []HostRunRecord
-	// Tasks are the per-(host, task) results observed in this run. Stores
-	// update their latest-state view from these and append one history row
-	// per result.
+	// Tasks are the per-(host, task) results observed in this run; stores update
+	// their latest-state view from these and append one history row per result.
 	Tasks []TaskStateRecord
 	// Facts maps each host to its latest ansible_facts blob from this run.
 	// Hosts without facts keep whatever was stored by earlier runs.
 	Facts map[string]json.RawMessage
 }
 
-// RetentionPolicy describes which finished runs of one project may be
-// purged. MaxAge deletes runs older than the duration; MaxCount keeps only
-// the newest N runs. A zero or negative field is the never-clean sentinel
-// and disables that rule; with both rules disabled, retention for the
-// project is off.
+// RetentionPolicy: MaxAge purges finished runs older than the duration, MaxCount
+// keeps the newest N; zero or negative disables a rule (both off = no retention).
 type RetentionPolicy struct {
 	MaxAge   time.Duration
 	MaxCount int
@@ -134,21 +128,17 @@ type PruneResult struct {
 
 // Store persists and queries run history, host state and task change traces.
 type Store interface {
-	// CreateRun reserves an ID for a run that has not finished yet. Callers
-	// pass a record with Project and Playbook set; the store fills in ID and
-	// started_at. It is idempotent when ID is already set.
+	// CreateRun reserves an ID for a run that has not finished yet; callers pass
+	// Project and Playbook, the store fills ID and started_at. Idempotent if set.
 	CreateRun(ctx context.Context, in *RunRecord) error
-	// SaveRun atomically persists one playbook run and updates host state. It
-	// is idempotent for a run ID: finalizing a retried job replaces the
-	// results recorded by its previous attempt.
+	// SaveRun atomically persists one playbook run and updates host state; it is
+	// idempotent per run ID, so finalizing a retried job replaces prior results.
 	SaveRun(ctx context.Context, in RunInput) error
 	// UpdateRun updates the mutable fields of an existing run (state, job ID,
 	// result). It returns ErrNotFound for an unknown ID.
 	UpdateRun(ctx context.Context, in RunRecord) error
-	// DeleteRun removes one run together with its per-run host and task rows
-	// and clears any task-state link to it. It is used to drop a run record
-	// whose queue job was never inserted (a rejected trigger). It returns
-	// ErrNotFound for an unknown ID.
+	// DeleteRun removes one run with its per-run host and task rows and clears
+	// any task-state link; used for runs whose queue job was never inserted.
 	DeleteRun(ctx context.Context, id uint64) error
 	// ListRuns returns up to limit runs, newest first.
 	ListRuns(ctx context.Context, limit int) ([]RunRecord, error)
@@ -165,20 +155,15 @@ type Store interface {
 	// RunTasks returns every per-task result recorded for one run, in the
 	// order the tasks completed during that run.
 	RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error)
-	// PruneRuns deletes finished runs of one project according to the
-	// policy. Queued and running runs are never removed. It also removes the
-	// per-run host and task rows that would otherwise become orphans.
+	// PruneRuns deletes finished runs of one project per the policy (queued and
+	// running are kept), removing their per-run host and task rows as well.
 	PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error)
-	// PruneHosts deletes hosts of one project that have not been seen in
-	// a playbook recap for delay. It returns the number of hosts removed and
-	// deletes their per-host history rows with them.
+	// PruneHosts deletes hosts of one project unseen in a recap for delay, with
+	// their per-host history rows; returns the number of hosts removed.
 	PruneHosts(ctx context.Context, project string, delay time.Duration) (int64, error)
 	// ProjectID resolves a project name to the ID of its row; it
 	// returns ErrNotFound when the project does not exist.
 	ProjectID(ctx context.Context, name string) (uint64, error)
-	// ProjectName resolves a project ID to its name; it returns ErrNotFound
-	// when no project has that ID.
-	ProjectName(ctx context.Context, projectID uint64) (string, error)
 	// ListSSHKeys returns the private keys stored for one project, in
 	// name order.
 	ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error)
@@ -191,17 +176,14 @@ type Store interface {
 	// ListSecrets returns the named secrets stored for one project, in name
 	// order, with each secret's value list decrypted.
 	ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error)
-	// Secret returns one secret by name from a project, with its value list
-	// decrypted; it returns ErrNotFound when the project has no secret of
-	// that name.
+	// Secret returns one secret by name from a project, value list decrypted;
+	// ErrNotFound when the project has no secret of that name.
 	Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error)
 	// AddSecret stores a new secret for a project; it fails with
 	// ErrSecretExists when the project already has a secret of that name.
 	AddSecret(ctx context.Context, secret SecretRecord) error
-	// UpdateSecret rotates a secret: the new values are appended to its
-	// value list (bounded to the most recent entries) and, when non-nil, its
-	// settings are replaced. It returns ErrNotFound when the project has no
-	// secret of that name.
+	// UpdateSecret rotates a secret: new values are appended (bounded to the most
+	// recent) and non-nil settings replace; ErrNotFound if no such secret.
 	UpdateSecret(ctx context.Context, projectID uint64, name string, settings []byte, values []string) (SecretRecord, error)
 	// DeleteSecret removes one secret by name from a project; it returns
 	// ErrNotFound when the project has no secret of that name.
@@ -211,9 +193,8 @@ type Store interface {
 	// SaveHostKey inserts or replaces the host key record of one host in a
 	// project.
 	SaveHostKey(ctx context.Context, key HostKeyRecord) error
-	// ApproveHostKey trusts one outstanding host key, optionally checking
-	// its fingerprint. It returns ErrNoPendingHostKey or
-	// ErrHostKeyFingerprintMismatch when the decision cannot be made.
+	// ApproveHostKey trusts one outstanding host key, optionally checking its
+	// fingerprint; ErrNoPendingHostKey or ErrHostKeyFingerprintMismatch on failure.
 	ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error
 	// RejectHostKey removes one outstanding host key.
 	RejectHostKey(ctx context.Context, projectID uint64, host string) error

@@ -17,6 +17,7 @@ import (
 
 	"github.com/gokrazy/rsync/rsyncclient"
 	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/utils/sshkey"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -38,9 +39,8 @@ type ExecResult struct {
 	Stderr     []byte `json:"stderr"`
 }
 
-// RsyncResult is the outcome of a native rsync transfer over SSH. The
-// transfer is performed entirely by the Go process; only these summary fields
-// cross the bridge back to Ansible.
+// RsyncResult is the outcome of a native rsync transfer over SSH; the transfer
+// runs entirely in Go, only these summary fields cross the bridge.
 type RsyncResult struct {
 	ReturnCode int    `json:"return_code"`
 	Stderr     []byte `json:"stderr"`
@@ -60,19 +60,16 @@ type RsyncResult struct {
 // resolved.
 type ManagerOption func(*Manager)
 
-// WithSigners registers an additional signer provider consulted on every
-// dial, alongside the manager's static or certificate credentials. Providers
-// are typically the per-project key stores in the database; the lack of
-// static credentials then only matters at dial time.
+// WithSigners registers a signer provider consulted on every dial alongside
+// static or certificate credentials, e.g. the per-project database key store.
 func WithSigners(provider SignerProvider) ManagerOption {
 	return func(m *Manager) {
 		m.providers = append(m.providers, provider)
 	}
 }
 
-// WithHostKeys sets the database and project scope used for host-key
-// trust decisions. Every manager of the same project shares the stored
-// decisions, regardless of playbook.
+// WithHostKeys sets the database and project scope for host-key trust
+// decisions; every manager of the project shares them, regardless of playbook.
 func WithHostKeys(st HostKeyDB, project string) ManagerOption {
 	return func(m *Manager) {
 		m.hostKeyDB = st
@@ -83,7 +80,6 @@ func WithHostKeys(st HostKeyDB, project string) ManagerOption {
 // Manager is a pool of persistent SSH clients.
 type Manager struct {
 	conf      cfg.SSHConfig
-	provider  SignerProvider
 	providers []SignerProvider
 	password  string
 	hostKeys  *HostKeyStore
@@ -106,11 +102,8 @@ type Stats struct {
 	TotalDials        int `json:"total_dials"`
 }
 
-// New builds a manager for one playbook's SSH configuration. A manager may
-// be built without any static credentials: authentication can be supplied
-// per dial by a provider registered with WithSigners (e.g. the
-// per-project key store in the database), in which case the lack of
-// credentials only matters at dial time.
+// New builds a manager for one playbook's SSH configuration. Static
+// credentials are optional: WithSigners can supply authentication per dial.
 func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 	m := &Manager{
 		conf:       conf,
@@ -124,10 +117,8 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 		opt(m)
 	}
 
-	// Static credentials are only used when certificate issuance is not
-	// configured. With a certificate backend the private key is the subject
-	// key for the freshly issued certificate, and static <key>-cert.pub files
-	// or agent signers would otherwise allow long-lived authentication.
+	// Static credentials apply only without a certificate backend: with
+	// one, the private key signs fresh certificates instead of long-lived auth.
 	var static []ssh.Signer
 	if conf.Certificate == nil {
 		if conf.PrivateKeyFile != "" {
@@ -156,15 +147,25 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 		}
 	}
 
-	provider, err := newSignerProvider(conf, static)
-	if err != nil {
-		return nil, err
+	// The primary provider offers the manager's static credentials, or
+	// ephemeral certificates when a certificate backend is configured.
+	var primary SignerProvider
+	if conf.Certificate == nil {
+		primary = &staticSignerProvider{signers: static}
+	} else {
+		var err error
+		primary, err = newInternalCAProvider(conf)
+		if err != nil {
+			return nil, err
+		}
 	}
-	m.provider = provider
+	m.providers = append(m.providers, primary)
 
 	hostKeys, err := NewHostKeyStore(conf, m.hostKeyDB, m.hostKeyProject)
 	if err != nil {
-		_ = provider.Close()
+		for _, p := range m.providers {
+			_ = p.Close()
+		}
 		return nil, err
 	}
 	m.hostKeys = hostKeys
@@ -188,12 +189,7 @@ func loadPrivateKey(path, passphrase string) (ssh.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read private key %q: %w", path, err)
 	}
-	var signer ssh.Signer
-	if passphrase != "" {
-		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(passphrase))
-	} else {
-		signer, err = ssh.ParsePrivateKey(data)
-	}
+	signer, err := sshkey.Parse(data, []byte(passphrase))
 	if err != nil {
 		return nil, fmt.Errorf("parse private key %q: %w", path, err)
 	}
@@ -246,9 +242,8 @@ func (m *Manager) normalizeEndpoint(ep Endpoint) (Endpoint, string, error) {
 	return ep, ep.User + "@" + addr, nil
 }
 
-// liveClient returns a pooled client that can be used for new work. An
-// expired or explicitly dropped client is retired: closed immediately if
-// idle, otherwise kept alive until its last in-flight task releases it.
+// liveClient returns a pooled client for new work. An expired or dropped
+// client is retired: closed now if idle, else after its last in-flight task.
 func (m *Manager) liveClient(key string) (*ssh.Client, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -290,21 +285,23 @@ func (m *Manager) acquire(ep Endpoint) (*ssh.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	client, err := m.client(ep)
-	if err != nil {
-		return nil, "", err
+	for {
+		client, err := m.client(ep, key)
+		if err != nil {
+			return nil, "", err
+		}
+		m.mu.Lock()
+		current, ok := m.clients[key]
+		pinned := ok && current == client
+		if pinned {
+			m.inUse[key]++
+		}
+		m.mu.Unlock()
+		if pinned {
+			return client, key, nil
+		}
+		// The pool entry changed under us; retry against the current one.
 	}
-	m.mu.Lock()
-	current, ok := m.clients[key]
-	retry := !ok || current != client
-	if !retry {
-		m.inUse[key]++
-	}
-	m.mu.Unlock()
-	if retry {
-		return m.acquire(ep)
-	}
-	return client, key, nil
 }
 
 func (m *Manager) release(key string) {
@@ -318,11 +315,7 @@ func (m *Manager) release(key string) {
 	m.closeRetiredLocked(key)
 }
 
-func (m *Manager) client(ep Endpoint) (*ssh.Client, error) {
-	ep, key, err := m.normalizeEndpoint(ep)
-	if err != nil {
-		return nil, err
-	}
+func (m *Manager) client(ep Endpoint, key string) (*ssh.Client, error) {
 	if client, ok := m.liveClient(key); ok {
 		return client, nil
 	}
@@ -335,21 +328,18 @@ func (m *Manager) client(ep Endpoint) (*ssh.Client, error) {
 		return client, nil
 	}
 
-	signers, expires, err := m.provider.Signers(ep)
-	if err != nil {
-		return nil, err
-	}
-	// Additional providers (e.g. the per-project key store) are consulted
-	// on every dial, so keys registered in the database take effect on the
-	// next connection without a restart.
-	for _, extra := range m.providers {
-		extraSigners, extraExpiry, err := extra.Signers(ep)
+	// Providers are consulted on every dial, so keys registered in the
+	// database take effect on the next connection without a restart.
+	var signers []ssh.Signer
+	var expires time.Time
+	for _, p := range m.providers {
+		pSigners, pExpiry, err := p.Signers(ep)
 		if err != nil {
 			return nil, err
 		}
-		signers = append(signers, extraSigners...)
-		if !extraExpiry.IsZero() && (expires.IsZero() || extraExpiry.Before(expires)) {
-			expires = extraExpiry
+		signers = append(signers, pSigners...)
+		if !pExpiry.IsZero() && (expires.IsZero() || pExpiry.Before(expires)) {
+			expires = pExpiry
 		}
 	}
 	auth := []ssh.AuthMethod{}
@@ -425,18 +415,8 @@ func (m *Manager) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, e
 	return result, err
 }
 
-// Rsync performs a native rsync transfer over a reused SSH connection, using
-// the gokrazy/rsync client locally and the system rsync on the remote host.
-//
-// sender selects the direction: true means the local side is the sender (push,
-// localPath is the source and remotePath the destination); false means the
-// local side is the receiver (pull, localPath is the destination and remotePath
-// the source). args are the rsync flags (already validated against the gokrazy
-// option table). rsyncPath is the remote rsync invocation (for example
-// "sudo rsync"); it defaults to "rsync".
-//
-// On a push, the remote receiver only reports deletions when it runs
-// verbosely: pass "-v" in args to populate FilesDeleted.
+// Rsync performs a native rsync over a reused SSH connection; sender true means
+// push. Pass "-v" in args so the remote reports deletions (FilesDeleted).
 func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string, sender bool, rsyncPath string) (RsyncResult, error) {
 	var result RsyncResult
 	err := m.withClient(ep, func(client *ssh.Client) error {
@@ -447,10 +427,8 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 		}
 		defer session.Close() //nolint:errcheck // best-effort cleanup of the session
 
-		// The remote rsync's stderr carries its errors. Its "deleting" lines
-		// are not written there: the remote-shell server multiplexes them back
-		// to the client, where the Go client logs them to its own stderr
-		// (localStderr). See countDeletions.
+		// The remote rsync's stderr carries its errors; its "deleting"
+		// lines are multiplexed back to the client (see countDeletions).
 		remoteStderr := &bytes.Buffer{}
 		localStderr := &bytes.Buffer{}
 		session.Stderr = remoteStderr
@@ -469,9 +447,8 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 
 		opts := []rsyncclient.Option{
 			rsyncclient.WithStderr(writeOnlyCloser{localStderr}),
-			// strangsible is a long-lived process and the fork's landlock
-			// ratchet is one-way: applying it here would permanently
-			// restrict every later file access in the process, so opt out.
+			// The fork's landlock ratchet is one-way: applying it here
+			// would permanently restrict every later access, so opt out.
 			rsyncclient.DontRestrict(),
 		}
 		if sender {
@@ -512,14 +489,8 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 			return fmt.Errorf("rsync wait: %w", waitErr)
 		}
 
-		// The receiver-side counters are populated when this process runs
-		// the receiver (a pull). On a push the receiver is the remote system
-		// rsync, whose counters are not part of the protocol: only deletions
-		// can be recovered, from the "deleting" lines the remote receiver
-		// multiplexes back to the client (see countDeletions). Push
-		// creations and modifications therefore leave the counters at zero;
-		// do not infer "changed" from the sender byte counts, which are
-		// non-zero even for a no-op sync.
+		// Receiver counters are only populated on a pull; on a push the remote
+		// receiver's counters are not in the protocol (see countDeletions).
 		var created, deleted, modified, metadata int64
 		if res.Stats != nil {
 			created = res.Stats.FilesCreated
@@ -571,15 +542,8 @@ type writeOnlyCloser struct{ io.Writer }
 
 func (w writeOnlyCloser) Close() error { return nil }
 
-// countDeletions counts rsync "deleting" lines in the remote stderr.
-// countDeletions counts the remote receiver's "deleting" log lines. On a push
-// the remote-shell server multiplexes those lines back to the client (they
-// never reach the remote process's stderr), and the rsync client logs them to
-// its stderr with an "info: " prefix, e.g.
-//
-//	2026-12-08 04:17:33 wire.go:85: info: deleting old.txt
-//
-// The bare prefix is matched too, in case the line arrives unadorned.
+// countDeletions counts the remote receiver's "deleting" lines, which the
+// remote-shell server multiplexes back to the client with an "info: " prefix.
 func countDeletions(stderr string) int64 {
 	var n int64
 	for _, line := range strings.Split(stderr, "\n") {
@@ -676,9 +640,6 @@ func (m *Manager) Close() {
 		m.closeRetiredLocked(key)
 	}
 	m.mu.Unlock()
-	if m.provider != nil {
-		_ = m.provider.Close()
-	}
 	for _, p := range m.providers {
 		_ = p.Close()
 	}

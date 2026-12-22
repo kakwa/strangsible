@@ -3,7 +3,6 @@ package ssh
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -16,31 +15,16 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-// Sentinel errors for host key trust decisions; callers (the API) map them
-// to HTTP statuses with errors.Is.
-var (
-	// ErrNoPendingKey is returned when approving or rejecting a host that
-	// has no pending key.
-	ErrNoPendingKey = errors.New("no pending host key")
-	// ErrFingerprintMismatch is returned when the given fingerprint does not
-	// match the pending key.
-	ErrFingerprintMismatch = errors.New("fingerprint mismatch")
-)
-
-// HostKeyDB is the part of the store used by HostKeyStore. *store.DB (and
-// therefore the full store.Store interface) implements it; the narrow type
-// keeps the SSH package independent of unrelated store methods.
+// HostKeyDB is the narrow store view HostKeyStore needs; *store.DB implements
+// it, keeping the SSH package independent of unrelated store methods.
 type HostKeyDB interface {
 	ProjectID(ctx context.Context, name string) (uint64, error)
 	ListHostKeys(ctx context.Context, projectID uint64) ([]store.HostKeyRecord, error)
 	SaveHostKey(ctx context.Context, key store.HostKeyRecord) error
-	ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error
-	RejectHostKey(ctx context.Context, projectID uint64, host string) error
 }
 
-// HostKey describes a key seen for a host. Host keys are stored per
-// project: every playbook of the project shares the same trust
-// decisions.
+// HostKey describes a key seen for a host. Keys are stored per project: every
+// playbook of the project shares the same trust decisions.
 type HostKey struct {
 	Host        string    `json:"host"`
 	Fingerprint string    `json:"fingerprint"`
@@ -50,8 +34,7 @@ type HostKey struct {
 }
 
 // HostKeyStore persists host key trust decisions in the database and builds
-// SSH callbacks. Keys are scoped to one project: every playbook of that
-// project shares the same trust decisions.
+// SSH callbacks; keys are scoped to one project shared by all its playbooks.
 type HostKeyStore struct {
 	policy   cfg.HostKeyPolicy
 	conf     cfg.SSHConfig
@@ -62,8 +45,7 @@ type HostKeyStore struct {
 }
 
 // NewHostKeyStore creates a store from configuration. st and project are
-// required for the api and auto policies, which persist their decisions;
-// file-based policies do not use them.
+// required for the api and auto policies; file-based policies ignore them.
 func NewHostKeyStore(conf cfg.SSHConfig, st HostKeyDB, project string) (*HostKeyStore, error) {
 	policy := conf.HostKeyPolicy
 	if policy == "" {
@@ -134,15 +116,12 @@ func (s *HostKeyStore) Callback() ssh.HostKeyCallback {
 	return s.callback
 }
 
-// projectID resolves the project row lazily. Workers can start before
-// the master's startup sync has inserted the row, so this cannot be cached at
-// construction time.
-func (s *HostKeyStore) projectID() (uint64, error) {
+// projectID resolves the project row lazily: workers can start before the
+// master's startup sync has inserted it, so it cannot be cached.
+func (s *HostKeyStore) projectID(ctx context.Context) (uint64, error) {
 	if s.st == nil {
 		return 0, errors.New("host key store has no database")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	id, err := s.st.ProjectID(ctx, s.project)
 	if err != nil {
 		return 0, fmt.Errorf("resolve project %q: %w", s.project, err)
@@ -160,14 +139,14 @@ func (s *HostKeyStore) verify(host string, _ net.Addr, key ssh.PublicKey) error 
 		Status:      store.HostKeyApproved,
 	}
 
-	id, err := s.projectID()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	id, err := s.projectID(ctx)
 	if err != nil {
 		return err
 	}
 	record.ProjectID = id
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 
 	keys, err := s.st.ListHostKeys(ctx, id)
 	if err != nil {
@@ -220,71 +199,6 @@ func (s *HostKeyStore) verify(host string, _ net.Addr, key ssh.PublicKey) error 
 	return nil
 }
 
-// Pending lists host keys waiting for a decision in this project.
-func (s *HostKeyStore) Pending() []HostKey {
-	id, err := s.projectID()
-	if err != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	keys, err := s.st.ListHostKeys(ctx, id)
-	if err != nil {
-		return nil
-	}
-	out := make([]HostKey, 0, len(keys))
-	for _, key := range keys {
-		if key.Status == store.HostKeyApproved {
-			continue
-		}
-		out = append(out, HostKey{
-			Host:        key.Host,
-			Fingerprint: key.Fingerprint,
-			PublicKey:   key.PublicKey,
-			Status:      key.Status,
-			FirstSeen:   key.FirstSeen,
-		})
-	}
-	return out
-}
-
-// Approve trusts a pending host key of this project.
-func (s *HostKeyStore) Approve(host, fingerprint string) error {
-	id, err := s.projectID()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err = s.st.ApproveHostKey(ctx, id, host, fingerprint)
-	switch {
-	case errors.Is(err, store.ErrNoPendingHostKey):
-		return fmt.Errorf("%w for %s", ErrNoPendingKey, host)
-	case errors.Is(err, store.ErrHostKeyFingerprintMismatch):
-		return fmt.Errorf("%w for %s", ErrFingerprintMismatch, host)
-	case err != nil:
-		return err
-	}
-	return nil
-}
-
-// Reject removes a pending host key of this project.
-func (s *HostKeyStore) Reject(host string) error {
-	id, err := s.projectID()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	err = s.st.RejectHostKey(ctx, id, host)
-	if errors.Is(err, store.ErrNoPendingHostKey) {
-		return fmt.Errorf("%w for %s", ErrNoPendingKey, host)
-	}
-	return err
-}
-
 // stripPort removes a trailing :port from an SSH callback host, which may
 // arrive either with or without one depending on the dial form.
 func stripPort(hostport string) string {
@@ -292,9 +206,4 @@ func stripPort(hostport string) string {
 		return host
 	}
 	return hostport
-}
-
-// EncodeKey is used by the bridge to pass public keys as JSON strings.
-func EncodeKey(key ssh.PublicKey) string {
-	return base64.StdEncoding.EncodeToString(key.Marshal())
 }

@@ -11,9 +11,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// SSHKeyRecord is one private key stored in the database, scoped to a
-// project. Workers offer these keys when they dial hosts over the
-// Go-managed SSH transport, so key material never has to live on disk.
+// SSHKeyRecord is one private key stored per project. Workers offer these keys
+// over the Go-managed SSH transport; key material never has to live on disk.
 type SSHKeyRecord struct {
 	ID        uint64  `gorm:"primaryKey"`
 	ProjectID uint64  `gorm:"not null;index;uniqueIndex:idx_ssh_keys_project_name,priority:1"`
@@ -101,10 +100,8 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 	return nil
 }
 
-// syncSSHKeys upserts the private keys declared in project.yml. Keys added
-// through the API are left alone, so operators can still manage keys without
-// editing the file. The file is authoritative for the keys it does declare:
-// changing a key's material in YAML overwrites the stored value at startup.
+// syncSSHKeys upserts the private keys declared in project.yml; API-added keys
+// are left alone, but the file overwrites stored material for keys it declares.
 func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) error {
 	for _, key := range keys {
 		// Encrypt the key material before it touches the database.

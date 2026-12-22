@@ -19,222 +19,171 @@ func problemType(anchor string) string { return problemDocsBase + "#" + anchor }
 
 // Every error the API answers with is an RFC 9457 problem document.
 
+// newProblem builds a problem document whose type is the docs anchor slug.
+func newProblem(status int, slug, title, detail string) *problems.Problem {
+	return problems.NewDetailedProblem(status, detail).
+		WithType(problemType(slug)).
+		WithTitle(title)
+}
+
 // errInvalidRequest is the generic 400.
 func errInvalidRequest(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
-		WithType(problemType("invalid-request")).
-		WithTitle("Invalid request")
+	return newProblem(http.StatusBadRequest, "invalid-request", "Invalid request", detail)
 }
 
 // errInvalidLimitOrCursor covers a malformed limit or cursor query parameter.
 func errInvalidLimitOrCursor(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
-		WithType(problemType("invalid-limit-or-cursor")).
-		WithTitle("Invalid limit or cursor")
+	return newProblem(http.StatusBadRequest, "invalid-limit-or-cursor", "Invalid limit or cursor", detail)
 }
 
 // errInvalidRunID covers a {run} path parameter that is not a positive integer.
 func errInvalidRunID(runID string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, fmt.Sprintf("invalid run ID %q", runID)).
-		WithType(problemType("invalid-run-id")).
-		WithTitle("Invalid run ID")
+	return newProblem(http.StatusBadRequest, "invalid-run-id", "Invalid run ID",
+		fmt.Sprintf("invalid run ID %q", runID))
 }
 
 // errInvalidJSONPatch covers a malformed or unsupported JSON Patch request.
 func errInvalidJSONPatch(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
-		WithType(problemType("invalid-json-patch")).
-		WithTitle("Invalid JSON Patch")
-}
-
-// errSSHApprovalDisabled covers host key approval without SSH configured.
-func errSSHApprovalDisabled() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		"SSH host key approval is not enabled").
-		WithType(problemType("ssh-approval-disabled")).
-		WithTitle("SSH host key approval is disabled")
+	return newProblem(http.StatusBadRequest, "invalid-json-patch", "Invalid JSON Patch", detail)
 }
 
 // errInvalidSecretName covers a missing or malformed secret name.
 func errInvalidSecretName(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest, detail).
-		WithType(problemType("invalid-secret-name")).
-		WithTitle("Invalid secret name")
+	return newProblem(http.StatusBadRequest, "invalid-secret-name", "Invalid secret name", detail)
 }
 
 // errInvalidSSHKey covers unparseable private key material.
 func errInvalidSSHKey() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadRequest,
-		"private_key is not a parseable SSH private key").
-		WithType(problemType("invalid-ssh-key")).
-		WithTitle("Unparseable SSH private key")
+	return newProblem(http.StatusBadRequest, "invalid-ssh-key", "Unparseable SSH private key",
+		"private_key is not a parseable SSH private key")
 }
 
 // errNotAuthenticated covers requests without a usable session or token.
 func errNotAuthenticated() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized, "not authenticated").
-		WithType(problemType("not-authenticated")).
-		WithTitle("Not authenticated")
+	return newProblem(http.StatusUnauthorized, "not-authenticated", "Not authenticated", "not authenticated")
 }
 
 // errInvalidCredentials is identical for unknown user and wrong password: the API must not allow account enumeration.
 func errInvalidCredentials() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized, "invalid username or password").
-		WithType(problemType("invalid-credentials")).
-		WithTitle("Invalid credentials")
+	return newProblem(http.StatusUnauthorized, "invalid-credentials", "Invalid credentials", "invalid username or password")
 }
 
 // errAuthenticationDisabled covers login while auth_disable is set.
 func errAuthenticationDisabled() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized,
-		"authentication is disabled by auth_disable").
-		WithType(problemType("authentication-disabled")).
-		WithTitle("Authentication is disabled")
+	return newProblem(http.StatusUnauthorized, "authentication-disabled", "Authentication is disabled",
+		"authentication is disabled by auth_disable")
 }
 
 // errLocalLoginDisabled covers local login while the local backend is off.
 func errLocalLoginDisabled() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized,
-		"local login is not enabled: set auth.local.enabled to true and create an account with strangsible-server user add").
-		WithType(problemType("local-login-disabled")).
-		WithTitle("Local login is disabled")
+	return newProblem(http.StatusUnauthorized, "local-login-disabled", "Local login is disabled",
+		"local login is not enabled: set auth.local.enabled to true and create an account with strangsible-server user add")
 }
 
 // errLDAPNotConfigured covers LDAP login without a configured LDAP client.
 func errLDAPNotConfigured() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized, "LDAP login is not configured").
-		WithType(problemType("ldap-not-configured")).
-		WithTitle("LDAP login is not configured")
+	return newProblem(http.StatusUnauthorized, "ldap-not-configured", "LDAP login is not configured", "LDAP login is not configured")
 }
 
 // errOAuth2NotConfigured covers OAuth2 login without a configured client.
 func errOAuth2NotConfigured() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusUnauthorized, "OAuth2 login is not configured").
-		WithType(problemType("oauth2-not-configured")).
-		WithTitle("OAuth2 login is not configured")
+	return newProblem(http.StatusUnauthorized, "oauth2-not-configured", "OAuth2 login is not configured", "OAuth2 login is not configured")
 }
 
 // errInsufficientRole covers an identity without the role the route requires.
 func errInsufficientRole(required string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusForbidden,
-		fmt.Sprintf("insufficient role: this action requires the %s role", required)).
-		WithType(problemType("insufficient-role")).
-		WithTitle("Insufficient role")
+	return newProblem(http.StatusForbidden, "insufficient-role", "Insufficient role",
+		fmt.Sprintf("insufficient role: this action requires the %s role", required))
 }
 
 // errUnknownProject covers a project with no configuration or database row.
 func errUnknownProject(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, fmt.Sprintf("unknown project %q", name)).
-		WithType(problemType("unknown-project")).
-		WithTitle("Unknown project")
+	return newProblem(http.StatusNotFound, "unknown-project", "Unknown project",
+		fmt.Sprintf("unknown project %q", name))
 }
 
 // errUnknownPlaybook covers a playbook not configured for its project.
 func errUnknownPlaybook(playbook, project string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound,
-		fmt.Sprintf("unknown playbook %q for project %q", playbook, project)).
-		WithType(problemType("unknown-playbook")).
-		WithTitle("Unknown playbook")
+	return newProblem(http.StatusNotFound, "unknown-playbook", "Unknown playbook",
+		fmt.Sprintf("unknown playbook %q for project %q", playbook, project))
 }
 
 // errUnknownSecret covers a secret that does not exist in its project.
 func errUnknownSecret(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, fmt.Sprintf("unknown secret %q", name)).
-		WithType(problemType("unknown-secret")).
-		WithTitle("Unknown secret")
+	return newProblem(http.StatusNotFound, "unknown-secret", "Unknown secret",
+		fmt.Sprintf("unknown secret %q", name))
 }
 
 // errUnknownToken covers a token that does not exist for its owner.
 func errUnknownToken(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, fmt.Sprintf("unknown token %q", name)).
-		WithType(problemType("unknown-token")).
-		WithTitle("Unknown token")
+	return newProblem(http.StatusNotFound, "unknown-token", "Unknown token",
+		fmt.Sprintf("unknown token %q", name))
 }
 
 // errUnknownRun covers a run that does not exist or does not match the URL.
 func errUnknownRun(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, detail).
-		WithType(problemType("unknown-run")).
-		WithTitle("Unknown run")
+	return newProblem(http.StatusNotFound, "unknown-run", "Unknown run", detail)
 }
 
 // errUnknownSSHKey covers an SSH key that does not exist for its project.
 func errUnknownSSHKey(name string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, fmt.Sprintf("unknown SSH key %q", name)).
-		WithType(problemType("unknown-ssh-key")).
-		WithTitle("Unknown SSH key")
+	return newProblem(http.StatusNotFound, "unknown-ssh-key", "Unknown SSH key",
+		fmt.Sprintf("unknown SSH key %q", name))
 }
 
 // errNoFileConfigured covers a file kind with no configured path, or a missing one.
 func errNoFileConfigured(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound, detail).
-		WithType(problemType("no-file-configured")).
-		WithTitle("No file configured")
+	return newProblem(http.StatusNotFound, "no-file-configured", "No file configured", detail)
 }
 
 // errNoGitSyncConfigured covers the project hook without a git syncer configured.
 func errNoGitSyncConfigured() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound,
-		"no git-backed project is configured").
-		WithType(problemType("no-git-sync-configured")).
-		WithTitle("No git sync configured")
+	return newProblem(http.StatusNotFound, "no-git-sync-configured", "No git sync configured",
+		"no git-backed project is configured")
 }
 
 // errNoPendingHostKey covers a decision for a host with no pending key.
 func errNoPendingHostKey(host string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusNotFound,
-		fmt.Sprintf("no pending host key for host %q", host)).
-		WithType(problemType("no-pending-host-key")).
-		WithTitle("No pending host key")
+	return newProblem(http.StatusNotFound, "no-pending-host-key", "No pending host key",
+		fmt.Sprintf("no pending host key for host %q", host))
 }
 
 // errConflict covers creating an existing resource or a contradictory decision.
 func errConflict(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusConflict, detail).
-		WithType(problemType("conflict")).
-		WithTitle("Conflict")
+	return newProblem(http.StatusConflict, "conflict", "Conflict", detail)
 }
 
 // errFileTooLarge covers a file exceeding the size limit the API serves.
 func errFileTooLarge(detail string) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusRequestEntityTooLarge, detail).
-		WithType(problemType("file-too-large")).
-		WithTitle("File too large")
+	return newProblem(http.StatusRequestEntityTooLarge, "file-too-large", "File too large", detail)
 }
 
 // errBadGateway covers a failure of the upstream git sync.
 func errBadGateway(err error) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusBadGateway, err.Error()).
-		WithType(problemType("bad-gateway")).
-		WithTitle("Bad gateway")
+	return newProblem(http.StatusBadGateway, "bad-gateway", "Bad gateway", err.Error())
 }
 
 // errTokenStorageNotConfigured covers token endpoints without token storage.
 func errTokenStorageNotConfigured() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusServiceUnavailable, "token storage is not configured").
-		WithType(problemType("token-storage-not-configured")).
-		WithTitle("Token storage is not configured")
+	return newProblem(http.StatusServiceUnavailable, "token-storage-not-configured", "Token storage is not configured",
+		"token storage is not configured")
 }
 
 // errRunHistoryStoreUnavailable covers run history endpoints without a store.
 func errRunHistoryStoreUnavailable() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusServiceUnavailable, "run history store is unavailable").
-		WithType(problemType("run-history-store-unavailable")).
-		WithTitle("Run history store is unavailable")
+	return newProblem(http.StatusServiceUnavailable, "run-history-store-unavailable", "Run history store is unavailable",
+		"run history store is unavailable")
 }
 
 // errRunTriggeringUnavailable covers run triggers without a queue configured.
 func errRunTriggeringUnavailable() *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusServiceUnavailable, "run triggering is unavailable").
-		WithType(problemType("run-triggering-unavailable")).
-		WithTitle("Run triggering is unavailable")
+	return newProblem(http.StatusServiceUnavailable, "run-triggering-unavailable", "Run triggering is unavailable",
+		"run triggering is unavailable")
 }
 
 // errInternal is the 500 pass-through; the raw error is kept in detail for debugging.
 func errInternal(err error) *problems.Problem {
-	return problems.NewDetailedProblem(http.StatusInternalServerError, err.Error()).
-		WithType(problemType("internal")).
-		WithTitle("Internal server error")
+	return newProblem(http.StatusInternalServerError, "internal", "Internal server error", err.Error())
 }
 
 // apiError mirrors the problem JSON shape for the OpenAPI description; the
@@ -250,29 +199,26 @@ type apiError struct {
 // apiErrorHandler writes problem documents for Problem and HTTPError, with a
 // 500 fallback for anything else.
 func apiErrorHandler(c *echo.Context, err error) {
-	p := new(problems.Problem)
-	if errors.As(err, &p) {
-		p.Instance = c.Request().URL.String()
-		_ = c.JSON(p.Status, p)
-		c.Response().Header().Set("Content-Type", problems.ProblemMediaType)
-		return
-	}
-	var he *echo.HTTPError
-	if errors.As(err, &he) {
-		_ = c.JSON(he.Code, apiError{
-			Type:   problems.DefaultURL,
-			Title:  http.StatusText(he.Code),
-			Status: he.Code,
-			Detail: err.Error(),
-		})
-		c.Response().Header().Set("Content-Type", problems.ProblemMediaType)
-		return
-	}
-	_ = c.JSON(http.StatusInternalServerError, apiError{
+	status, body := http.StatusInternalServerError, any(apiError{
 		Type:   problemType("internal"),
 		Title:  "Internal server error",
 		Status: http.StatusInternalServerError,
 		Detail: err.Error(),
 	})
+	var p *problems.Problem
+	var he *echo.HTTPError
+	switch {
+	case errors.As(err, &p):
+		p.Instance = c.Request().URL.String()
+		status, body = p.Status, p
+	case errors.As(err, &he):
+		status, body = he.Code, apiError{
+			Type:   problems.DefaultURL,
+			Title:  http.StatusText(he.Code),
+			Status: he.Code,
+			Detail: err.Error(),
+		}
+	}
+	_ = c.JSON(status, body)
 	c.Response().Header().Set("Content-Type", problems.ProblemMediaType)
 }

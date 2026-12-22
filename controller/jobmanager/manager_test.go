@@ -2,8 +2,10 @@ package jobmanager
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"net/rpc"
 	"os"
 	"os/signal"
@@ -118,10 +120,10 @@ func runFakeWorker(args []string) int {
 // fakeHandler answers Worker.RunPlaybook with a canned result.
 type fakeHandler struct{}
 
-func (fakeHandler) RunPlaybook(RunArgs) RunReply {
-	return RunReply{
-		Hosts: []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
-		Tasks: []TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+func (fakeHandler) RunPlaybook(jobprotocol.RunArgs) jobprotocol.RunReply {
+	return jobprotocol.RunReply{
+		Hosts: []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
+		Tasks: []jobprotocol.TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
 	}
 }
 
@@ -398,3 +400,51 @@ var _ = Describe("Manager.Stop", func() {
 		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
 	})
 })
+
+// WorkerStatus describes one worker slot for test reporting. A slot is the
+// fixed place in the pool of a worker process: the process (and its PID) may
+// be replaced by a restart, but the slot keeps its id and job counters.
+type WorkerStatus struct {
+	ID       int    `json:"id"`
+	PID      int    `json:"pid"`
+	Socket   string `json:"socket"`
+	Project  string `json:"project,omitempty"`
+	Alive    bool   `json:"alive"`
+	Jobs     int64  `json:"jobs"`
+	Restarts int    `json:"restarts"`
+}
+
+// WorkerStatuses returns one entry per worker slot, with liveness probed
+// over the worker's JSON-RPC API.
+func (m *Manager) WorkerStatuses(ctx context.Context) []WorkerStatus {
+	m.mu.Lock()
+	jobs := make(map[int]int64, len(m.jobs))
+	for id, n := range m.jobs {
+		jobs[id] = n
+	}
+	m.mu.Unlock()
+
+	slots := m.slotList()
+	out := make([]WorkerStatus, 0, len(slots))
+	for _, s := range slots {
+		m.mu.Lock()
+		cli, cmd, restarts := s.snapshot()
+		m.mu.Unlock()
+		pid := 0
+		if cmd != nil {
+			pid = cmd.Process.Pid
+		}
+
+		alive := cli != nil && cli.Ping(ctx) == nil
+		out = append(out, WorkerStatus{
+			ID:       s.id,
+			PID:      pid,
+			Socket:   s.socket,
+			Project:  s.project,
+			Alive:    alive,
+			Jobs:     jobs[s.id],
+			Restarts: restarts,
+		})
+	}
+	return out
+}

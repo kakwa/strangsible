@@ -549,3 +549,29 @@ var _ = Describe("Repo.Sync with submodules", func() {
 		Expect(changed).To(BeTrue())
 	})
 })
+
+// Dir is the directory holding the checkout.
+func (r *Repo) Dir() string { return r.dir }
+
+// Ref is the tracked ref.
+func (r *Repo) Ref() string { return r.ref }
+
+// Status reports the checkout's current branch (or "HEAD" when detached)
+// and its HEAD revision.
+func (r *Repo) Status(_ context.Context) (branch, rev string, err error) {
+	repo, err := r.open()
+	if err != nil {
+		return "", "", err
+	}
+	defer repo.Close() //nolint:errcheck // best-effort cleanup of the repository handle
+
+	rev, err = headRev(repo)
+	if err != nil {
+		return "", "", err
+	}
+	branch = "HEAD"
+	if head, herr := repo.Storer.Reference(plumbing.HEAD); herr == nil && head.Type() == plumbing.SymbolicReference && head.Target().IsBranch() {
+		branch = head.Target().Short()
+	}
+	return branch, rev, nil
+}

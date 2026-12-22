@@ -2,11 +2,13 @@ package jobqueue
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/kakwa/strangsible/utils/sqlitedsn"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -100,9 +102,15 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 		GinkgoT().Parallel()
 
 		ctx := context.Background()
-		client, err := Open(ctx, "sqlite://"+filepath.Join(GinkgoT().TempDir(), "river.db"), 1, nil, zap.NewNop())
+		dsn := "sqlite://" + filepath.Join(GinkgoT().TempDir(), "river.db")
+		client, err := Open(ctx, dsn, 1, nil, zap.NewNop())
 		Expect(err).NotTo(HaveOccurred(), "open sqlite queue")
 		defer client.Close()
+
+		// A second connection ages and inspects the jobs directly.
+		db, err := sql.Open("sqlite", sqlitedsn.DSN(dsn))
+		Expect(err).NotTo(HaveOccurred(), "open sqlite for aging")
+		defer db.Close()
 
 		old := time.Now().Add(-time.Hour).UTC()
 		ids := make([]int64, 0, 2)
@@ -116,15 +124,14 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 			ids = append(ids, id)
 		}
 
-		b := client.backend.(*sqliteBackend)
 		for _, id := range ids {
-			_, err := b.db.ExecContext(ctx,
+			_, err := db.ExecContext(ctx,
 				`UPDATE river_job SET created_at = ? WHERE id = ?`, old, id)
 			Expect(err).NotTo(HaveOccurred(), "age job")
 		}
 		// A failure before the server went offline leaves a job retryable; that
 		// retry is stale too and must not be worked on startup.
-		_, err = b.db.ExecContext(ctx,
+		_, err = db.ExecContext(ctx,
 			`UPDATE river_job SET state = 'retryable' WHERE id = ?`, ids[1])
 		Expect(err).NotTo(HaveOccurred(), "make job retryable")
 
@@ -134,18 +141,8 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 
 		for _, id := range ids {
 			var state string
-			Expect(b.db.QueryRowContext(ctx, `SELECT state FROM river_job WHERE id = ?`, id).Scan(&state)).To(Succeed(), "read job state")
+			Expect(db.QueryRowContext(ctx, `SELECT state FROM river_job WHERE id = ?`, id).Scan(&state)).To(Succeed(), "read job state")
 			Expect(state).To(Equal("cancelled"), "stale job %d should be cancelled", id)
 		}
-	})
-})
-
-var _ = Describe("sqliteDriverDSN", func() {
-	It("builds a DSN with the expected pragmas", func() {
-		GinkgoT().Parallel()
-
-		got := sqliteDriverDSN("sqlite://river.db")
-		want := "file:river.db?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
-		Expect(got).To(Equal(want))
 	})
 })

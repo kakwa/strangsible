@@ -1,10 +1,10 @@
-// Package jobmanager is the master side of playbook execution: it spawns,
-// supervises and dispatches to worker child processes. The children run the
-// interpreter (jobworker) and both halves talk over JSON-RPC.
+// Package jobmanager is the master side of playbook execution: it spawns, supervises and dispatches to worker child
+// processes running the interpreter (jobworker); both halves talk over JSON-RPC.
 package jobmanager
 
 import (
 	"context"
+
 	"fmt"
 	"os"
 	"os/exec"
@@ -20,19 +20,6 @@ import (
 	"github.com/kakwa/strangsible/utils/logging"
 	"go.uber.org/zap"
 )
-
-// WorkerStatus describes one worker slot for API reporting. A slot is the
-// fixed place in the pool of a worker process: the process (and its PID) may
-// be replaced by a restart, but the slot keeps its id and job counters.
-type WorkerStatus struct {
-	ID       int    `json:"id"`
-	PID      int    `json:"pid"`
-	Socket   string `json:"socket"`
-	Project  string `json:"project,omitempty"`
-	Alive    bool   `json:"alive"`
-	Jobs     int64  `json:"jobs"`
-	Restarts int    `json:"restarts"`
-}
 
 // Supervision tuning. Package variables so tests can shorten the intervals.
 var (
@@ -81,33 +68,26 @@ type slot struct {
 // ManagerOption customises a worker pool at construction time.
 type ManagerOption func(*Manager)
 
-// WithProjects pins every worker to one project: for each given
-// project the manager spawns count workers that serve only that
-// project. Without it (or with an empty list) one shared pool serves all
-// projects.
+// WithProjects pins every worker to one project: for each given project the manager spawns count workers serving only
+// that project; without it (or with an empty list) one shared pool serves every project.
 func WithProjects(names []string) ManagerOption {
 	return func(m *Manager) { m.projects = names }
 }
 
-// WithSandbox applies a Landlock manifest to each worker process. The map is
-// keyed by project name; workers for a project without a manifest are
-// not sandboxed.
+// WithSandbox applies a Landlock manifest (keyed by project name) to each worker process; workers for a project
+// without a manifest are not sandboxed.
 func WithSandbox(manifests map[string]sandboxing.Manifest) ManagerOption {
 	return func(m *Manager) { m.sandbox = manifests }
 }
 
-// WithWorkdir places the worker sockets, sandbox manifests and per-slot
-// scratch directories under dir. Without it they go to a "workdir"
-// subdirectory of the server configuration file's directory.
+// WithWorkdir places worker sockets, sandbox manifests and per-slot scratch directories under dir; without it, under a
+// "workdir" subdirectory of the server configuration file's directory.
 func WithWorkdir(dir string) ManagerOption {
 	return func(m *Manager) { m.workdir = dir }
 }
 
-// Manager owns the worker child processes of the master: it spawns them,
-// dials their unix sockets, dispatches playbook runs across them and keeps
-// them alive. A worker that exits unexpectedly or stops answering health
-// pings is restarted, with a growing backoff; a slot that keeps failing is
-// given up for, and Down() is closed.
+// Manager owns the master's worker child processes: it spawns them, dials their unix sockets, dispatches runs across
+// them and keeps them alive, restarting failing workers with a growing backoff until a slot gives up and Down() closes.
 type Manager struct {
 	binPath       string
 	serverConfig  string
@@ -133,10 +113,8 @@ type Manager struct {
 	wg   sync.WaitGroup // watch and supervise goroutines
 }
 
-// NewManager spawns count worker child processes per project (binPath
-// worker ...) and dials each of their unix sockets. The socket directory is
-// created under the manager's workdir and removed by Stop, together with
-// each slot's per-project runtime directory.
+// NewManager spawns count worker child processes per project (binPath worker ...) and dials their unix sockets; the
+// socket directory is created under the workdir and removed by Stop with each slot's runtime directory.
 func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
 	m := &Manager{
 		binPath:       binPath,
@@ -160,22 +138,16 @@ func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string
 		return nil, fmt.Errorf("create workdir %q: %w", base, err)
 	}
 	m.base = base
-	// The instance directory holds worker sockets, sandbox manifests and
-	// scratch directories. Its name is kept short: unix socket paths are
-	// capped at 108 bytes, and a sandboxed worker's socket sits two levels
-	// below this directory.
+	// The instance directory holds worker sockets, sandbox manifests and scratch directories. Its name stays short:
+	// unix socket paths cap at 108 bytes, and a sandboxed worker's socket sits two levels below this directory.
 	dir, err := os.MkdirTemp(base, "w-")
 	if err != nil {
 		return nil, fmt.Errorf("create socket directory: %w", err)
 	}
 	m.dir = dir
 
-	// Every worker is pinned to one project: for each project the
-	// manager spawns count dedicated workers, each with its own runtime
-	// directory under the workdir and, when sandboxed, its own manifest and
-	// scratch directory, so a playbook cannot see a sibling project's
-	// files or credentials. Without WithProjects there is one shared pool
-	// serving every project.
+	// Every worker is pinned to one project: each gets its own runtime directory under the workdir and, when sandboxed,
+	// its own manifest and scratch directory, so a playbook cannot see a sibling project's files or credentials.
 	names := m.projects
 	if names == nil && m.sandbox != nil {
 		names = make([]string, 0, len(m.sandbox))
@@ -205,9 +177,8 @@ func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string
 	return m, nil
 }
 
-// newSlot builds the i'th slot of project name ("" is the shared pool):
-// its socket path, its per-project runtime directory and, for sandboxed
-// workers, its scratch directory and sandbox manifest.
+// newSlot builds the i'th slot of project name ("" is the shared pool): socket path, per-project runtime directory
+// and, for sandboxed workers, scratch directory and sandbox manifest.
 func (m *Manager) newSlot(name string, i int) (*slot, error) {
 	s := &slot{
 		id:      len(m.slots),
@@ -215,9 +186,8 @@ func (m *Manager) newSlot(name string, i int) (*slot, error) {
 		socket:  filepath.Join(m.dir, fmt.Sprintf("worker-%d.sock", len(m.slots))),
 	}
 	if name != "" {
-		// The runtime directory holds this worker's project-specific
-		// files (the embedded Ansible plugins, the SSH bridge lock). It
-		// lives under the workdir, outside the instance directory.
+		// The runtime directory holds this worker's project files (embedded Ansible plugins, SSH bridge lock), under
+		// the workdir outside the instance directory.
 		runtimeDir := filepath.Join(m.base, name, fmt.Sprintf("worker-%d", i))
 		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 			return nil, fmt.Errorf("create runtime dir %q: %w", runtimeDir, err)
@@ -266,14 +236,10 @@ func (m *Manager) addSlot(s *slot) error {
 	return nil
 }
 
-// slotList returns a copy of the slot slice; take m.mu again to read or
-// change any slot's mutable fields.
+// slotList returns the slot slice, fixed after NewManager; take m.mu to read
+// or change any slot's mutable fields.
 func (m *Manager) slotList() []*slot {
-	m.mu.Lock()
-	slots := make([]*slot, len(m.slots))
-	copy(slots, m.slots)
-	m.mu.Unlock()
-	return slots
+	return m.slots
 }
 
 // snapshot copies the slot's mutable fields; the caller must hold m.mu.
@@ -281,10 +247,8 @@ func (s *slot) snapshot() (cli *Client, cmd *exec.Cmd, restarts int) {
 	return s.cli, s.cmd, s.restarts
 }
 
-// slotManifest clones the project's base policy, adding this worker's
-// private scratch directory and its per-project runtime directory. The
-// unix socket lives inside the scratch directory, so granting access to it
-// does not expose another worker's scratch or socket.
+// slotManifest clones the project's base policy, adding this worker's private scratch and runtime directories; the
+// unix socket lives inside the scratch directory, so granting it exposes no other worker's scratch or socket.
 func (m *Manager) slotManifest(name, scratch, runtimeDir string) (sandboxing.Manifest, error) {
 	base := m.sandbox[name]
 	for _, dir := range []string{scratch, filepath.Join(scratch, "tmp"), filepath.Join(scratch, "home"), filepath.Join(scratch, "cache")} {
@@ -323,9 +287,8 @@ func safeName(name string) string {
 	return string(out)
 }
 
-// start spawns one worker process, dials its socket and publishes the pair
-// on the slot. It is called from NewManager and from the slot's watch
-// goroutine.
+// start spawns one worker process, dials its socket and publishes the pair on the slot; called by NewManager and the
+// slot's watch goroutine.
 func (m *Manager) start(s *slot) error {
 	// A killed worker leaves its socket file behind; remove it before the
 	// replacement listens on the same path.
@@ -397,10 +360,8 @@ func (m *Manager) watch(s *slot) {
 	}
 }
 
-// replace retires the just-exited process of the slot and spawns a
-// replacement, backing off with each consecutive failure. It returns false
-// when the slot will not be restarted (stopping, or the slot gave up after
-// maxConsecutiveFailures consecutive failures).
+// replace retires the just-exited process and spawns a replacement, backing off with each consecutive failure; it
+// returns false when the slot will not restart (stopping, or it gave up after maxConsecutiveFailures failures).
 func (m *Manager) replace(s *slot) bool {
 	m.mu.Lock()
 	if s.cli != nil {
@@ -427,6 +388,7 @@ func (m *Manager) replace(s *slot) bool {
 		if err := m.start(s); err != nil {
 			m.mu.Lock()
 			gaveUp := m.recordFailure(s)
+			stopping = m.stopping // Stop may have raced with start
 			fails := s.fails
 			m.mu.Unlock()
 			if gaveUp || stopping {
@@ -452,10 +414,8 @@ func (m *Manager) replace(s *slot) bool {
 	}
 }
 
-// recordFailure counts one failure of the slot (an unexpected exit or a
-// failed restart) and gives it up once maxConsecutiveFailures is exceeded,
-// closing Down. Callers must hold m.mu; it returns true when the slot must
-// not be restarted anymore.
+// recordFailure counts one slot failure (unexpected exit or failed restart) and gives the slot up once
+// maxConsecutiveFailures is exceeded, closing Down; callers must hold m.mu. Returns true when the slot must not restart.
 func (m *Manager) recordFailure(s *slot) bool {
 	if m.stopping {
 		return false
@@ -474,10 +434,12 @@ func (m *Manager) recordFailure(s *slot) bool {
 // sleepCtx sleeps for d, returning false if the manager is stopping first.
 func (m *Manager) sleepCtx(d time.Duration) bool {
 	if d <= 0 {
-		m.mu.Lock()
-		stopping := m.stopping
-		m.mu.Unlock()
-		return !stopping
+		select {
+		case <-m.stopCh:
+			return false
+		default:
+			return true
+		}
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -489,10 +451,8 @@ func (m *Manager) sleepCtx(d time.Duration) bool {
 	}
 }
 
-// Start begins the supervisor: it periodically pings every worker and
-// restarts a worker that stops answering, so a hung process (alive but not
-// serving) is replaced just like a dead one. It returns when ctx is
-// canceled or the manager stops.
+// Start begins the supervisor: it periodically pings every worker and restarts one that stops answering, so a hung
+// process (alive but not serving) is replaced like a dead one; returns when ctx is canceled or the manager stops.
 func (m *Manager) Start(ctx context.Context) {
 	m.wg.Add(1)
 	go func() {
@@ -516,10 +476,8 @@ func (m *Manager) supervise(ctx context.Context) {
 	}
 }
 
-// checkHealth pings every live worker. A worker that does not answer
-// pingFailuresToKill times in a row is killed; its watch goroutine then
-// restarts it. A ping also forgives the slot's failures once the worker has
-// stayed up longer than failureReset.
+// checkHealth pings every live worker; one that does not answer pingFailuresToKill times in a row is killed and
+// restarted by its watch goroutine. A ping forgives the slot's failures after failureReset of uptime.
 func (m *Manager) checkHealth() {
 	for _, s := range m.slotList() {
 		m.mu.Lock()
@@ -561,10 +519,8 @@ func (m *Manager) checkHealth() {
 	}
 }
 
-// pickSlot returns the next live slot (round-robin) that can serve the
-// project, counting its new in-flight run; nil when none is left. A
-// worker pinned to a project serves only that project; a shared-pool
-// slot (no project) serves everything.
+// pickSlot returns the next live round-robin slot that can serve the project, counting its new in-flight run; nil
+// when none is left. Pinned workers serve only their project; shared-pool slots (no project) serve everything.
 func (m *Manager) pickSlot(project string) (*slot, *Client) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -604,41 +560,6 @@ func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir st
 	return cli.RunPlaybook(ctx, project, scope, workingDir, externalFacts, args...)
 }
 
-// WorkerStatuses returns one entry per worker slot, with liveness probed
-// over the worker's JSON-RPC API.
-func (m *Manager) WorkerStatuses(ctx context.Context) []WorkerStatus {
-	m.mu.Lock()
-	jobs := make(map[int]int64, len(m.jobs))
-	for id, n := range m.jobs {
-		jobs[id] = n
-	}
-	m.mu.Unlock()
-
-	slots := m.slotList()
-	out := make([]WorkerStatus, 0, len(slots))
-	for _, s := range slots {
-		m.mu.Lock()
-		cli, cmd, restarts := s.snapshot()
-		m.mu.Unlock()
-		pid := 0
-		if cmd != nil {
-			pid = cmd.Process.Pid
-		}
-
-		alive := cli != nil && cli.Ping(ctx) == nil
-		out = append(out, WorkerStatus{
-			ID:       s.id,
-			PID:      pid,
-			Socket:   s.socket,
-			Project:  s.project,
-			Alive:    alive,
-			Jobs:     jobs[s.id],
-			Restarts: restarts,
-		})
-	}
-	return out
-}
-
 // Down returns a channel closed when a worker slot is permanently down (it
 // exhausted maxConsecutiveFailures consecutive restart attempts).
 func (m *Manager) Down() <-chan struct{} {
@@ -654,10 +575,7 @@ func (m *Manager) Stop() error {
 		return nil
 	}
 	m.stopping = true
-	m.mu.Unlock()
 	close(m.stopCh)
-
-	m.mu.Lock()
 	var clients []*Client
 	var procs []*exec.Cmd
 	for _, s := range m.slots {

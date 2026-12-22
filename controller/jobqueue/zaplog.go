@@ -9,9 +9,8 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// zapSlogHandler adapts a zap core to slog.Handler so the River client's
-// *slog.Logger emits into strangsible's zap logger instead of the standard
-// library logging stack.
+// zapSlogHandler adapts a zap core to a slog.Handler so the River client's *slog.Logger emits into strangsible's zap
+// logger instead of the standard library logging stack.
 type zapSlogHandler struct {
 	core   zapcore.Core
 	groups []string

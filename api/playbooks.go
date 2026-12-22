@@ -20,11 +20,8 @@ import (
 // path pointing at a huge file cannot stall the API.
 const maxPlaybookFileBytes = 1 << 20
 
-// projectFileRelativePath converts a configured playbook/inventory path into a
-// path relative to the checkout root so it can be opened through os.Root.
-// Config validation already rejected escaping paths; this only needs to
-// preserve the same resolution (absolute as-is, otherwise relative to the
-// playbook's working directory).
+// projectFileRelativePath converts a configured path into one relative to the checkout root for
+// os.Root, preserving config resolution (absolute as-is, else relative to the playbook's cwd).
 func projectFileRelativePath(root, workingDir, configured string) (string, error) {
 	rootAbs, err := filepath.Abs(root)
 	if err != nil {
@@ -69,9 +66,8 @@ type playbookInfo struct {
 	UnreachableHosts int        `json:"unreachable_hosts"`
 }
 
-// playbookInfos copies the configured playbooks of a project into list
-// summaries, dropping the "./" prefix the configuration uses for relative
-// paths.
+// playbookInfos copies a project's configured playbooks into list summaries,
+// dropping the "./" prefix the configuration uses for relative paths.
 func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
 	pbs := make([]playbookInfo, 0, len(configs))
 	for _, pb := range configs {
@@ -140,13 +136,12 @@ func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 			continue
 		}
 		if run, ok := latest[pb.Name]; ok {
-			// A run whose hosts were all unreachable has no failed hosts to
-			// speak of; surface it as "unreachable" so the UI can tell that
-			// the connection failed rather than the tasks.
+			// Runs with all hosts unreachable have no failed hosts; surface as
+			// "unreachable" so the UI shows connection failure, not task failure.
 			if run.UnreachableHosts > 0 && run.UnreachableHosts == run.Hosts {
 				pb.LastStatus = "unreachable"
 			} else {
-				pb.LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
+				pb.LastStatus = successStatus(run.Success)
 			}
 			pb.LastRunID = run.ID
 			at := run.FinishedAt
@@ -165,9 +160,8 @@ func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 	return c.JSON(http.StatusOK, playbookListResponse(page))
 }
 
-// playbookFileResponse is the raw configuration source behind a playbook or
-// inventory entry. Path is the configured path (as shown in the UI), not an
-// absolute filesystem path.
+// playbookFileResponse is the raw config source behind a playbook or inventory
+// entry; Path is the configured path (as shown in the UI).
 type playbookFileResponse struct {
 	Playbook string `json:"playbook"`
 	Kind     string `json:"kind"`
@@ -219,9 +213,8 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 		return errNoFileConfigured(fmt.Sprintf("no %s configured for playbook %q", kind, name))
 	}
 
-	// Re-check containment at open time: a git sync (or any filesystem change)
-	// may have replaced a directory with a symlink since config validation.
-	// os.Root refuses paths that escape the checkout through ".." or symlinks.
+	// Re-check containment at open time: a git sync may have replaced a directory
+	// with a symlink since validation; os.Root refuses escapes via ".." or symlinks.
 	root, err := os.OpenRoot(t.Path)
 	if err != nil {
 		return errInternal(err)
@@ -315,23 +308,7 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
-	if err != nil {
-		return errInternal(err)
-	}
-	infos := make([]runInfo, 0, len(runs))
-	for _, run := range runs {
-		if run.Project != t.Name {
-			continue
-		}
-		infos = append(infos, newRunInfo(run))
-	}
-	page, err := paginate(c.Request(), infos, defaultListLimit,
-		func(run runInfo) cursorKey { return numericKey(run.ID) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, runListResponse(page))
+	return s.listRuns(c, t.Name, "")
 }
 
 // ProjectRun godoc

@@ -9,9 +9,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// NewRetention returns a task that prunes old runs, or nil when retention is
-// disabled. projects is a provider rather than a snapshot so a git-backed
-// project's reloaded policy is picked up on the next pass.
+// NewRetention returns a task pruning old runs, or nil when retention is disabled; projects is a provider rather than
+// a snapshot so a git-backed project's reloaded policy is picked up on the next pass.
 func NewRetention(st store.Store, conf cfg.RetentionConfig, projects func() []cfg.ProjectConfig, logger *zap.Logger) *Task {
 	sugar := logging.Sugar(logger)
 	enabled := conf.Enabled()

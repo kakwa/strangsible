@@ -449,7 +449,7 @@ var _ = Describe("Manager construction", func() {
 		mgr, err := New(cfg.SSHConfig{User: "test", HostKeyPolicy: cfg.PolicyInsecure},
 			WithSigners(provider), WithHostKeys(nil, "home"))
 		Expect(err).ToNot(HaveOccurred())
-		Expect(mgr.providers).To(HaveLen(1))
+		Expect(mgr.providers).To(HaveLen(2)) // static primary + registered
 		Expect(mgr.hostKeyProject).To(Equal("home"))
 		mgr.Close()
 	})
