@@ -53,7 +53,9 @@ described in [List responses and pagination](./internals/304-api-pagination.md).
 
 Playbooks read secrets with the `strangsible_secret` lookup plugin
 (`controller/ansible_playbook_wrapper/plugins/lookup/strangsible_secret.py`,
-installed into every embedded interpreter). The current value of a secret is
+installed into every embedded interpreter; see
+[Installing the plugin in your own playbooks](./109-howto-secrets.md) for
+using it with plain `ansible-playbook`). The current value of a secret is
 its last stored value, matching `{{ .Secrets.<name> }}`. `run` returns a
 list: a single term renders to that string, several terms render
 comma-joined unless `wantlist=true` is passed.

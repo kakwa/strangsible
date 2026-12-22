@@ -103,6 +103,57 @@ export STRANGSIBLE_TOKEN="$TOKEN"
 ansible-playbook site.yml   # lookup('strangsible_secret', 'db_password', project='site')
 ```
 
+### Installing the plugin in your own playbooks
+
+Playbooks run by strangsible need no setup — the runner installs the plugin
+into every embedded interpreter automatically. To use it with plain
+`ansible-playbook`, copy the single file from the repository
+(`controller/ansible_playbook_wrapper/plugins/lookup/strangsible_secret.py`)
+into a lookup directory of your choice, commonly `plugins/lookup/` next to
+your playbooks:
+
+```text
+my-project/
+├── ansible.cfg
+├── site.yml
+├── plugins/
+│   └── lookup/
+│       └── strangsible_secret.py
+└── strangsible-secrets.yml
+```
+
+Ansible does not discover lookup plugins from `library/` (that directory is
+for modules) and does not auto-load `plugins/lookup/` next to the playbook
+either, so point it at the directory one of two ways:
+
+- `ansible.cfg` next to the playbooks, with run commands issued from that
+  directory (Ansible only loads `ansible.cfg` from the current directory, not
+  from parent directories):
+
+  ```ini
+  [defaults]
+  lookup_plugins = ./plugins/lookup
+  ```
+
+- the `ANSIBLE_LOOKUP_PLUGINS` environment variable, which works from any
+  working directory:
+
+  ```sh
+  ANSIBLE_LOOKUP_PLUGINS=/path/to/my-project/plugins/lookup \
+    ansible-playbook site.yml
+  ```
+
+The plugin itself depends only on the Python standard library and Ansible's
+`LookupBase`; file mode additionally needs PyYAML, which ships with Ansible.
+Outside strangsible there is no worker to inject the project, so pass
+`project=` on every lookup (or set a `strangsible_project` extra var yourself).
+
+If you use a `create` function, its module must be importable by the
+interpreter: the working directory is not on the module search path, so run
+with `PYTHONPATH` pointing at the directory that holds it, e.g.
+`PYTHONPATH=. ansible-playbook site.yml` for a `secretgen.py` beside the
+playbook.
+
 ### File backend
 
 Set `STRANGSIBLE_LOCAL=true` to read from a local YAML file with no server at
