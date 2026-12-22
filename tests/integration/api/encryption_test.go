@@ -66,8 +66,8 @@ func readStoredSecret(t GinkgoTInterface, st *store.DB, name string) string {
 }
 
 var _ = Describe("Secrets Encrypted At Rest", func() {
-	// The API never returns the value, but the store decrypts it on read,
-	// and the database row carries only the prefixed ciphertext.
+	// The API returns the decrypted value to its callers, but the store keeps
+	// the database row encrypted at rest.
 	It("round-trips a secret in the store while the row stays encrypted", func() {
 		st, db := newEncryptedStore(GinkgoT(), "enc-secrets")
 		s := encryptedServer(GinkgoT(), st)
@@ -76,12 +76,12 @@ var _ = Describe("Secrets Encrypted At Rest", func() {
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
 			`{"name":"db_password","values":["`+value+`"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
-		Expect(rec.Body.String()).ToNot(ContainSubstring(value))
+		Expect(rec.Body.String()).To(ContainSubstring(value))
 
-		// The detail endpoint answers without the value.
+		// The detail endpoint answers with the decrypted value.
 		rec = doGet(GinkgoT(), s, "/api/v1/projects/home/secrets/db_password")
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
-		Expect(rec.Body.String()).ToNot(ContainSubstring(value))
+		Expect(rec.Body.String()).To(ContainSubstring(value))
 		var got secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&got)).To(Succeed())
 		Expect(got.Name).To(Equal("db_password"))

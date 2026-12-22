@@ -35,24 +35,24 @@ func newSecretsTestServer(t GinkgoTInterface) (*api.Server, *store.DB) {
 }
 
 var _ = Describe("Secret CRUD", func() {
-	It("creates, rotates, and deletes secrets without ever returning values", func() {
+	It("creates, rotates, and deletes secrets, readable by the caller", func() {
 		s, st := newSecretsTestServer(GinkgoT())
 		base := "/api/v1/projects/home/secrets"
 		ctx := context.Background()
 
-		// Empty at first; the listing never carries values.
+		// Empty at first.
 		rec := doGet(GinkgoT(), s, base)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		list, _ := decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Create confirms the name; the values are never returned.
+		// Create confirms the name and echoes the stored values.
 		rec = postJSON(GinkgoT(), s, base, `{"name":"db_creds","values":["hunter2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
-		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 		var created secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
 		Expect(created.Name).To(Equal("db_creds"))
+		Expect(created.Values).To(Equal([]string{"hunter2"}))
 		// The value was stored, though.
 		pid, err := st.ProjectID(ctx, "home")
 		Expect(err).ToNot(HaveOccurred())
@@ -68,22 +68,22 @@ var _ = Describe("Secret CRUD", func() {
 		rec = postJSON(GinkgoT(), s, edge, `{"name":"db_creds","values":["edge-value"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 
-		// The listing shows name and updated_at only, never the values.
+		// The listing carries name, values and updated_at.
 		rec = doGet(GinkgoT(), s, base)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		list, _ = decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(HaveLen(1))
 		Expect(list[0].Name).To(Equal("db_creds"))
+		Expect(list[0].Values).To(Equal([]string{"hunter2"}))
 		Expect(list[0].UpdatedAt).ToNot(BeZero())
-		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 
-		// Rotation appends the new value; the response never carries it.
+		// Rotation appends the new value; the response carries the full list.
 		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"values":["s3cr3t-v2"]}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
-		Expect(rec.Body.String()).ToNot(ContainSubstring("s3cr3t-v2"))
 		var rotated secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&rotated)).To(Succeed())
 		Expect(rotated.Name).To(Equal("db_creds"))
+		Expect(rotated.Values).To(Equal([]string{"hunter2", "s3cr3t-v2"}))
 		stored, err = st.Secret(ctx, pid, "db_creds")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stored.Values).To(Equal([]string{"hunter2", "s3cr3t-v2"}))
@@ -170,14 +170,16 @@ var _ = Describe("Secret Session Requirement", func() {
 	})
 })
 
-// secretEntry is the list form of a secret: name and updated_at only.
+// secretEntry is the list form of a secret: name, values and updated_at.
 type secretEntry struct {
 	Name      string    `json:"name"`
+	Values    []string  `json:"values"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// secretValue is the create/rotation/detail response: the API never returns
-// secret values, so it carries the identity and the update time.
+// secretValue is the create/rotation/detail response: the identity, the
+// decrypted values and the update time.
 type secretValue struct {
-	Name string `json:"name"`
+	Name   string   `json:"name"`
+	Values []string `json:"values"`
 }

@@ -12,14 +12,15 @@ walkthrough, see [Manage secrets](./109-howto-secrets.md).
 
 | Method   | Path                                        | Description                                                      |
 | -------- | ------------------------------------------- | ---------------------------------------------------------------- |
-| `GET`    | `/api/v1/projects/{project}/secrets`        | List secrets with name, settings and update time; never values.  |
+| `GET`    | `/api/v1/projects/{project}/secrets`        | List secrets with name, values, settings and update time.        |
 | `POST`   | `/api/v1/projects/{project}/secrets`        | Create a secret from the request fields below.                   |
-| `GET`    | `/api/v1/projects/{project}/secrets/{name}` | Return a secret's identity and settings.                         |
+| `GET`    | `/api/v1/projects/{project}/secrets/{name}` | Return a secret's identity, values and settings.                 |
 | `PUT`    | `/api/v1/projects/{project}/secrets/{name}` | Append values to the secret and optionally replace its settings. |
 | `DELETE` | `/api/v1/projects/{project}/secrets/{name}` | Delete the secret and its value history.                         |
 
-Values are accepted in requests but never returned in responses: every
-response carries only the secret's name, settings and update time.
+All secret endpoints require the `secret-manager` or `admin` role. Responses
+carry the decrypted `values` of the secret; the database row stays encrypted at
+rest.
 
 ## Request fields
 
@@ -38,11 +39,12 @@ settings are replaced only when the request carries them.
 
 Single-secret responses (`GET` one, `POST`, `PUT`) carry:
 
-| Field        | Type   | Description                    |
-| ------------ | ------ | ------------------------------ |
-| `name`       | string | The secret's name.             |
-| `settings`   | object | The stored settings, when any. |
-| `updated_at` | string | Last update time (RFC 3339).   |
+| Field        | Type   | Description                         |
+| ------------ | ------ | ----------------------------------- |
+| `name`       | string | The secret's name.                  |
+| `values`     | list   | The decrypted values, oldest first. |
+| `settings`   | object | The stored settings, when any.      |
+| `updated_at` | string | Last update time (RFC 3339).        |
 
-List responses wrap the same identity fields per entry in the paged envelope
+List responses wrap the same fields per entry in the paged envelope
 described in [List responses and pagination](./internals/304-api-pagination.md).

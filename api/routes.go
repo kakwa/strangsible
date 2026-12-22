@@ -19,7 +19,8 @@ var (
 	userRORoles = []auth.Role{auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
 	// userRWRoles admits user and above.
 	userRWRoles = []auth.Role{auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
-	// secretManagerRoles manages secrets and SSH keys on top of user access.
+	// secretManagerRoles manages secrets and SSH keys, and reads secrets
+	// (whose responses carry their values): secret-manager and admin only.
 	secretManagerRoles = []auth.Role{auth.RoleSecretManager, auth.RoleAdmin}
 	// adminRoles manages projects, users and tokens.
 	adminRoles = []auth.Role{auth.RoleAdmin}
@@ -78,9 +79,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	project.GET("/ssh-keys", s.ListSSHKeys, s.requireAuth, projRO)
 	project.POST("/ssh-keys", s.CreateSSHKey, s.requireAuth, projSecretManager)
 	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, s.requireAuth, projSecretManager)
-	project.GET("/secrets", s.ListSecrets, s.requireAuth, projRO)
+	project.GET("/secrets", s.ListSecrets, s.requireAuth, projSecretManager)
 	project.POST("/secrets", s.CreateSecret, s.requireAuth, projSecretManager)
-	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, projRO)
+	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, projSecretManager)
 	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, projSecretManager)
 	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, projSecretManager)
 	// --- host key resources -------------------------------------------------

@@ -14,23 +14,21 @@ import (
 // ones, the oldest being evicted first. Rotation history lives inline in the record.
 const MaxSecretValues = 10
 
-// SecretRecord is one named secret stored per project; its templated fields reference values as {{ .Secrets.<name> }}, resolved at config load.
+// SecretRecord is one named secret stored per project; its templated fields
+// reference values as {{ .Secrets.<name> }}, resolved at config load.
 type SecretRecord struct {
 	ID        uint64  `gorm:"primaryKey"`
 	ProjectID uint64  `gorm:"not null;index;uniqueIndex:idx_secrets_project_name,priority:1"`
 	Project   Project `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	Name      string  `gorm:"size:255;not null;uniqueIndex:idx_secrets_project_name,priority:2"`
-	// Settings is free-form JSON stored as jsonb; the store never interprets it,
-	// it exists for callers keeping their own metadata next to the secret.
+	// Settings is free-form JSON stored as jsonb; the store never interprets it.
 	Settings []byte `gorm:"type:jsonb"`
-	// Value holds the encrypted JSON array of the secret's values, oldest first;
-	// the last entry is current. Encrypted at rest, so past values stay maskable.
+	// Value holds the encrypted JSON array of the secret's values, oldest
+	// first; the last entry is current.
 	Value string `gorm:"type:text;not null"`
-	// Values is the decrypted value list. The read paths fill it; it is not a
-	// column.
+	// Values is the decrypted value list, filled by the read paths; not a column.
 	Values []string `gorm:"-"`
-	// CreatedAt and UpdatedAt track when the secret was first stored and
-	// last updated.
+	// CreatedAt and UpdatedAt track when the secret was first stored and last updated.
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -74,6 +72,38 @@ func trimSecretValues(values []string) []string {
 	return values[len(values)-MaxSecretValues:]
 }
 
+// fetchSecret loads one secret by name and decrypts its value list into
+// Values; ErrNotFound when the project has no secret of that name.
+func (d *DB) fetchSecret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
+	var secret SecretRecord
+	err := d.gdb.WithContext(ctx).
+		Where("project_id = ? AND name = ?", projectID, name).
+		First(&secret).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
+		}
+		return SecretRecord{}, err
+	}
+	values, err := d.decodeValues(secret.Value)
+	if err != nil {
+		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
+	}
+	secret.Values = values
+	return secret, nil
+}
+
+// sealValues trims the value list to MaxSecretValues and encrypts it for
+// storage, returning the blob and the trimmed list.
+func (d *DB) sealValues(name string, values []string) (string, []string, error) {
+	values = trimSecretValues(values)
+	stored, err := d.encodeValues(values)
+	if err != nil {
+		return "", nil, fmt.Errorf("encrypt secret %q: %w", name, err)
+	}
+	return stored, values, nil
+}
+
 // ListSecrets returns the secrets stored for one project, in name order,
 // with each secret's value list decrypted into Values.
 func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error) {
@@ -97,22 +127,7 @@ func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord,
 // Secret returns one secret by name from a project, value list decrypted into
 // Values; ErrNotFound when the project has no secret of that name.
 func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
-	var secret SecretRecord
-	err := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		First(&secret).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
-		}
-		return SecretRecord{}, err
-	}
-	values, err := d.decodeValues(secret.Value)
-	if err != nil {
-		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
-	}
-	secret.Values = values
-	return secret, nil
+	return d.fetchSecret(ctx, projectID, name)
 }
 
 // AddSecret stores a new secret for a project; ErrSecretExists on name conflict.
@@ -124,10 +139,9 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if len(secret.Values) == 0 {
 		return fmt.Errorf("secret %q: requires at least one value", secret.Name)
 	}
-	values := trimSecretValues(secret.Values)
-	stored, err := d.encodeValues(values)
+	stored, values, err := d.sealValues(secret.Name, secret.Values)
 	if err != nil {
-		return fmt.Errorf("encrypt secret %q: %w", secret.Name, err)
+		return err
 	}
 	secret.Value = stored
 	secret.Values = values
@@ -140,36 +154,27 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	return nil
 }
 
-// UpdateSecret rotates a secret: new values are appended unless already current,
-// so dropped values stay masked; the list is bounded to MaxSecretValues entries.
+// UpdateSecret rotates a secret: new values are appended unless already
+// current; the list is bounded to MaxSecretValues entries.
 func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, settings []byte, values []string) (SecretRecord, error) {
 	if len(values) == 0 {
 		return SecretRecord{}, errors.New("secret requires a value")
 	}
-	var secret SecretRecord
-	if err := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		First(&secret).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
-		}
+	secret, err := d.fetchSecret(ctx, projectID, name)
+	if err != nil {
 		return SecretRecord{}, err
 	}
-	current, err := d.decodeValues(secret.Value)
-	if err != nil {
-		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
-	}
-	merged := current
+	// Append the new values, skipping one equal to the current last.
+	merged := secret.Values
 	for _, v := range values {
 		if len(merged) > 0 && merged[len(merged)-1] == v {
 			continue
 		}
 		merged = append(merged, v)
 	}
-	merged = trimSecretValues(merged)
-	stored, err := d.encodeValues(merged)
+	stored, merged, err := d.sealValues(name, merged)
 	if err != nil {
-		return SecretRecord{}, fmt.Errorf("encrypt secret %q: %w", name, err)
+		return SecretRecord{}, err
 	}
 	if settings != nil {
 		secret.Settings = settings

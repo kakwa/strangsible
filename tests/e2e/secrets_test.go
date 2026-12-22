@@ -10,9 +10,10 @@ import (
 )
 
 // secretDetail is the shape the API answers with for a single secret: the
-// identity, the settings and the update time — never the values.
+// identity, the decrypted values, the settings and the update time.
 type secretDetail struct {
 	Name      string          `json:"name"`
+	Values    []string        `json:"values"`
 	Settings  json.RawMessage `json:"settings"`
 	UpdatedAt string          `json:"updated_at"`
 }
@@ -24,25 +25,24 @@ type secretList struct {
 var _ = Describe("Secret Lifecycle Over HTTP", func() {
 	const base = "/api/v1/projects/home/secrets"
 
-	It("walks the full lifecycle without ever returning a value", func() {
+	It("walks the full lifecycle, values readable by the secret-manager", func() {
 		s := newE2EStack(GinkgoT(), "e2e-secrets")
 		ctx := context.Background()
 		secretManager := s.login(GinkgoT(), "secrets", "secrets-pw")
 		auth := sessionAuth(secretManager)
 
-		// Empty at first; the listing never carries values.
+		// Empty at first.
 		resp := s.get(GinkgoT(), base, auth)
 		Expect(resp.Status).To(Equal(http.StatusOK), "body %s", resp.Body)
 		Expect(decodeJSON[secretList](GinkgoT(), resp.Body).Data).To(BeEmpty())
 
-		// Create confirms the identity; the values are never returned but are
-		// stored encrypted.
+		// Create confirms the identity and echoes the stored values.
 		resp = s.post(GinkgoT(), base,
 			`{"name":"db_creds","values":["hunter2-e2e"],"settings":{"owner":"team-db"}}`, auth)
 		Expect(resp.Status).To(Equal(http.StatusCreated), "body %s", resp.Body)
-		Expect(resp.Body).ToNot(ContainSubstring("hunter2-e2e"))
 		created := decodeJSON[secretDetail](GinkgoT(), resp.Body)
 		Expect(created.Name).To(Equal("db_creds"))
+		Expect(created.Values).To(Equal([]string{"hunter2-e2e"}))
 		Expect(created.Settings).To(MatchJSON(`{"owner":"team-db"}`))
 		Expect(created.UpdatedAt).ToNot(BeEmpty())
 
@@ -52,24 +52,26 @@ var _ = Describe("Secret Lifecycle Over HTTP", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stored.Values).To(Equal([]string{"hunter2-e2e"}))
 
-		// The listing shows name, settings and updated_at only.
+		// The listing carries name, values, settings and updated_at.
 		resp = s.get(GinkgoT(), base, auth)
 		Expect(resp.Status).To(Equal(http.StatusOK))
-		Expect(resp.Body).ToNot(ContainSubstring("hunter2-e2e"))
 		list := decodeJSON[secretList](GinkgoT(), resp.Body)
 		Expect(list.Data).To(HaveLen(1))
 		Expect(list.Data[0].Name).To(Equal("db_creds"))
+		Expect(list.Data[0].Values).To(Equal([]string{"hunter2-e2e"}))
 
-		// The detail endpoint carries the same identity, never the value.
+		// The detail endpoint carries the same identity and values.
 		resp = s.get(GinkgoT(), base+"/db_creds", auth)
 		Expect(resp.Status).To(Equal(http.StatusOK), "body %s", resp.Body)
-		Expect(resp.Body).ToNot(ContainSubstring("hunter2-e2e"))
+		Expect(decodeJSON[secretDetail](GinkgoT(), resp.Body).Values).
+			To(Equal([]string{"hunter2-e2e"}))
 
 		// Rotation appends the new value to the secret's list; the response
-		// never carries it.
+		// carries the full list.
 		resp = s.put(GinkgoT(), base+"/db_creds", `{"values":["s3cr3t-e2e-v2"]}`, auth)
 		Expect(resp.Status).To(Equal(http.StatusOK), "body %s", resp.Body)
-		Expect(resp.Body).ToNot(ContainSubstring("s3cr3t-e2e-v2"))
+		Expect(decodeJSON[secretDetail](GinkgoT(), resp.Body).Values).
+			To(Equal([]string{"hunter2-e2e", "s3cr3t-e2e-v2"}))
 		stored, err = s.Store.Secret(ctx, pid, "db_creds")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stored.Values).To(Equal([]string{"hunter2-e2e", "s3cr3t-e2e-v2"}))
@@ -150,7 +152,7 @@ var _ = Describe("Secret Lifecycle Over HTTP", func() {
 })
 
 var _ = Describe("Secret Role Gates", func() {
-	It("admits only secret-manager and admin identities to writes", func() {
+	It("admits only secret-manager and admin identities to the secrets API", func() {
 		s := newE2EStack(GinkgoT(), "e2e-secret-roles")
 		const base = "/api/v1/projects/home/secrets"
 
@@ -158,19 +160,21 @@ var _ = Describe("Secret Role Gates", func() {
 		Expect(anonymous.Status).To(Equal(http.StatusUnauthorized), "body %s", anonymous.Body)
 
 		viewer := sessionAuth(s.login(GinkgoT(), "viewer", "viewer-pw"))
-		Expect(s.get(GinkgoT(), base, viewer).Status).To(Equal(http.StatusOK),
-			"viewers may read secrets")
+		Expect(s.get(GinkgoT(), base, viewer).Status).To(Equal(http.StatusForbidden),
+			"viewers may not read secrets")
 		resp := s.post(GinkgoT(), base, `{"name":"x","values":["v"]}`, viewer)
 		Expect(resp.Status).To(Equal(http.StatusForbidden), "body %s", resp.Body)
 		Expect(resp.problem(GinkgoT()).Type).To(ContainSubstring("insufficient-role"))
 
 		runner := sessionAuth(s.login(GinkgoT(), "runner", "runner-pw"))
+		Expect(s.get(GinkgoT(), base, runner).Status).To(Equal(http.StatusForbidden))
 		Expect(s.post(GinkgoT(), base, `{"name":"x","values":["v"]}`, runner).Status).
 			To(Equal(http.StatusForbidden))
 
-		// The admin writes secrets too.
+		// The admin reads and writes secrets too.
 		admin := sessionAuth(s.login(GinkgoT(), "admin", "admin-pw"))
 		Expect(s.post(GinkgoT(), base, `{"name":"admin_secret","values":["v"]}`, admin).Status).
 			To(Equal(http.StatusCreated))
+		Expect(s.get(GinkgoT(), base, admin).Status).To(Equal(http.StatusOK))
 	})
 })

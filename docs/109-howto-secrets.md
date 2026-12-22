@@ -35,10 +35,10 @@ the last one is the current value. `settings` is stored as
 jsonb and never interpreted by the server — it is free-form configuration the
 operator attaches to the secret.
 
-Keys added per project are listed with
-`GET /api/v1/projects/{project}/secrets`; values are never returned after
-creation. The API never returns a secret value: list, get, create and update
-responses carry only the identity (name, settings, update time).
+Secrets are listed with `GET /api/v1/projects/{project}/secrets`. Every secret
+endpoint requires the `secret-manager` or `admin` role, and responses carry the
+decrypted values: list, get, create and update responses include the secret's
+name, values, settings and update time.
 
 ## 2. Consume a secret in the project
 
@@ -77,8 +77,8 @@ PUT    /api/v1/projects/{project}/secrets/{name}
 DELETE /api/v1/projects/{project}/secrets/{name}
 ```
 
-- **List** returns name, settings and update time.
-- **Get one** returns the same identity. Reads are logged.
+- **List** returns name, values, settings and update time.
+- **Get one** returns the same. Reads are logged.
 - **Update** appends the request's values to the secret's list (a value equal
   to the current last one is skipped) and replaces the settings only when the
   request carries them. This is how a secret is rotated: store the new value
@@ -89,8 +89,9 @@ DELETE /api/v1/projects/{project}/secrets/{name}
 
 Values are stored in the database, encrypted at rest (AES-GCM, always on). A
 secret keeps up to 10 values inline; when the list grows past that, the oldest
-is evicted. The API never returns values: responses carry only the secret's
-identity (name, settings, update time).
+is evicted. The API returns the decrypted values to `secret-manager` and
+`admin` callers: responses carry the secret's name, values, settings and
+update time.
 
 Values are resolved from the store when the project configuration is loaded
 or reloaded, on both the master and the worker; they never cross the
