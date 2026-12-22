@@ -120,11 +120,11 @@ type response struct {
 	err    error
 }
 
-//go:embed plugins/connection/*.py plugins/callback/*.py plugins/action/*.py
+//go:embed plugins/connection/*.py plugins/callback/*.py plugins/action/*.py plugins/lookup/*.py
 var pluginFS embed.FS
 
 // installPlugins materializes the embedded Ansible plugins (connection/,
-// callback/, action/) into dir so the plugin loader can find them.
+// callback/, action/, lookup/) into dir so the plugin loader can find them.
 func installPlugins(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -133,7 +133,7 @@ func installPlugins(dir string) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
-	for _, kind := range []string{"connection", "callback", "action"} {
+	for _, kind := range []string{"connection", "callback", "action", "lookup"} {
 		if err := os.MkdirAll(filepath.Join(dir, kind), 0o700); err != nil {
 			return fail(err)
 		}
@@ -225,6 +225,17 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		if err := os.Setenv(setting[0], setting[1]); err != nil {
 			return fail(err)
 		}
+	}
+
+	// The strangsible_secret lookup reads the secret store; lookups need no
+	// enabled list, only a search path, set before import. Our directory goes
+	// first so the embedded plugin shadows a same-named project plugin.
+	lookupPath := filepath.Join(dir, "lookup")
+	if existing := os.Getenv("ANSIBLE_LOOKUP_PLUGINS"); existing != "" {
+		lookupPath += string(os.PathListSeparator) + existing
+	}
+	if err := os.Setenv("ANSIBLE_LOOKUP_PLUGINS", lookupPath); err != nil {
+		return fail(err)
 	}
 
 	if multi != nil {

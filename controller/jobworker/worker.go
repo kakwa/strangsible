@@ -75,6 +75,14 @@ func (s *Server) RunPlaybook(req jobprotocol.RunArgs) jobprotocol.RunReply {
 
 	args := req.Args
 
+	// The strangsible_secret lookup resolves secrets per project; the embedded
+	// interpreter cannot see per-run environment, so the project rides along as
+	// an extra var. Project names are name-safe ([A-Za-z0-9._-]), so the
+	// key=value form needs no quoting.
+	if req.Project != "" {
+		args = append(append([]string{}, args...), "--extra-vars", "strangsible_project="+req.Project)
+	}
+
 	if req.ExternalFacts {
 		var factsCleanup func()
 		var err error

@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -579,6 +581,16 @@ func runWorker(cmd *cobra.Command, args []string) error {
 			workdir = tmp
 		}
 	}
+	// The strangsible_secret lookup talks to this server's REST API when no
+	// STRANGSIBLE_URL is set; expose the listen address as a URL the embedded
+	// interpreter can read. It must be set before NewRunner so it is in the
+	// environment when CPython snapshots os.environ at startup.
+	if url := localServerURL(conf.Server); url != "" {
+		if err := os.Setenv("STRANGSIBLE_LOCAL_URL", url); err != nil {
+			return fmt.Errorf("set STRANGSIBLE_LOCAL_URL: %w", err)
+		}
+	}
+
 	runner, err := ansible_playbook_wrapper.NewRunner(multi, workdir)
 	if err != nil {
 		return fmt.Errorf("failed to initialize embedded Python: %w", err)
@@ -594,6 +606,30 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	workerLG.Infow("starting worker", "socket", socketPath)
 	return jobworker.Serve(ctx, socketPath, srv, workerBase, 10*time.Second)
+}
+
+// localServerURL builds the URL the worker's embedded lookup plugins use to reach this
+// server's REST API, derived from the configured listen address. Wildcard and empty hosts
+// resolve to loopback, IPv6 literals keep their brackets, and the scheme follows the TLS
+// setting. It returns "" when the listen address cannot be parsed, leaving the plugin to
+// fall back to its own default.
+func localServerURL(srv cfg.ServerConfig) string {
+	host, port, err := net.SplitHostPort(srv.ListenAddr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		// A wildcard bind is reachable on loopback from this host.
+		host = "127.0.0.1"
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]" // bracket a bare IPv6 literal for the URL authority
+	}
+	scheme := "http"
+	if srv.TLS.Enabled {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s:%s", scheme, host, port)
 }
 
 // shutdown stops the scheduler, drains the job queue (waiting for in-flight runs to finish and be

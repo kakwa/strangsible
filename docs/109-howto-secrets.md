@@ -7,9 +7,10 @@ title: 'Manage secrets'
 
 Strangsible keeps encrypted values in the database and renders them into the
 project configuration as `{{ .Secrets.<name> }}`, so playbooks never carry
-credentials in their files. This guide covers storing secret values and how
-project configuration consumes them. For the endpoint list and field details,
-see [Secrets reference](./206-reference-secrets.md).
+credentials in their files. This guide covers storing secret values, how
+project configuration consumes them and how playbooks read them at run time
+with the `strangsible_secret` lookup plugin. For the endpoint list and field
+details, see [Secrets reference](./206-reference-secrets.md).
 
 ## 1. Store a secret
 
@@ -65,7 +66,79 @@ The rendered value becomes part of the project configuration, so it can show
 up in run records and process arguments; treat it like any other
 configuration value.
 
-## 3. Manage stored secrets
+## 3. Read secrets from playbooks
+
+The `strangsible_secret` lookup plugin reads a secret at task time, so a
+playbook can use a value without it ever being templated into the project
+configuration:
+
+```yaml
+- name: Connect with the stored password
+  ansible.builtin.debug:
+    msg: "connecting as app with {{ lookup('strangsible_secret', 'db_password') }}"
+```
+
+The worker injects the running project as the `strangsible_project` extra
+var, so playbooks run by strangsible pass no `project=`. The lookup
+authenticates to the server that spawned the worker with the server's
+`STRANGSIBLE_TOKEN` environment variable — set it in the server's environment
+(systemd unit, container env) for a token whose owner holds the
+`secret-manager` or `admin` role; access control still applies. The base URL
+follows `server.yml`'s `listen_addr`, so a wildcard or loopback bind works
+out of the box.
+
+As with every Ansible lookup the plugin resolves a list: a single term
+renders to its value, and several terms render comma-joined unless
+`wantlist=true` is passed.
+
+### Reading from a dev laptop
+
+Set `STRANGSIBLE_URL` and `STRANGSIBLE_TOKEN` to read from a remote server
+with `ansible-playbook` directly; no worker is involved, so pass `project=`
+explicitly:
+
+```sh
+export STRANGSIBLE_URL=https://strangsible.example.com
+export STRANGSIBLE_TOKEN="$TOKEN"
+ansible-playbook site.yml   # lookup('strangsible_secret', 'db_password', project='site')
+```
+
+### File backend
+
+Set `STRANGSIBLE_LOCAL=true` to read from a local YAML file with no server at
+all. The path comes from the `file` option or `STRANGSIBLE_LOCAL_FILE`,
+defaulting to `strangsible-secrets.yml` in the working directory. Entries are
+`name: value` or `name: [values]`; the last value is current, matching the
+API:
+
+```yaml
+db_password: current-value
+api_tokens:
+  - first
+  - rotated
+```
+
+### Creating a missing secret
+
+Pass `create` — a dotted Python path called as `create(name)` — and the
+lookup generates and stores the secret on first use, so later runs find it.
+In API mode the value is POSTed; if a concurrent run stored its own value
+first (HTTP 409), the stored value wins. In file mode the value is appended
+to the YAML file, which is created with `0600` permissions:
+
+```yaml
+- name: Ensure an API key exists
+  ansible.builtin.debug:
+    msg: "{{ lookup('strangsible_secret', 'api_key', create='secretgen:generate') }}"
+```
+
+`create` accepts the `package.module:function` and `package.module.function`
+forms, or comes from `STRANGSIBLE_CREATE` when the lookup passes none. The
+function returns a string or a list of strings; empty results are an error.
+Without a `create` function a missing secret fails the task — a typo'd name
+never silently resolves to an empty string.
+
+## 4. Manage stored secrets
 
 Per project, through the API or the _Secrets_ UI:
 
@@ -85,7 +158,7 @@ DELETE /api/v1/projects/{project}/secrets/{name}
   with `PUT`, and the project picks it up at the next load or reload.
 - **Delete** removes the secret and its value history.
 
-## 4. Storage
+## 5. Storage
 
 Values are stored in the database, encrypted at rest (AES-GCM, always on). A
 secret keeps up to 10 values inline; when the list grows past that, the oldest

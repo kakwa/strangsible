@@ -36,7 +36,7 @@ go.work.sum
 
 # Built binaries
 /bin/
-strangsible-server
+/strangsible-server
 
 # UI (vite): build output is embedded into the binary; the placeholder
 # dist/index.html is committed so a plain `go build` works before `make ui`.
