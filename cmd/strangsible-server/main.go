@@ -203,6 +203,22 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to build worker options: %w", err)
 	}
+	// Machine tokens for the workers: one per project, generated in memory and
+	// handed to each worker as STRANGSIBLE_TOKEN at spawn. The strangsible_secret
+	// lookup plugin uses it to read the project's secrets from this server's API;
+	// the token is valid for that project only and dies with the server process.
+	workerTokens := auth.NewWorkerTokens()
+	workerOpts = append(workerOpts, jobmanager.WithWorkerEnv(func(project string) map[string]string {
+		if project == "" {
+			return nil // shared pool: no single project to scope a token to
+		}
+		tok, terr := workerTokens.Token(project)
+		if terr != nil {
+			managerLG.Errorw("failed to generate worker token", "project", project, "error", terr)
+			return nil
+		}
+		return map[string]string{"STRANGSIBLE_TOKEN": tok.Raw}
+	}))
 	workdir := conf.Server.WorkdirPath(serverConfigPath)
 	mgr, err = jobmanager.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
 	if err != nil {
@@ -270,9 +286,10 @@ func run(cmd *cobra.Command, args []string) error {
 	// The authenticator macro groups the login/authorization dependencies. Local user login is gated
 	// by auth.local.enabled; the LDAP and OAuth2 clients are only built when their blocks are enabled.
 	authn := &api.Authenticator{
-		Users:    users,
-		Tokens:   tokens,
-		Sessions: sessions,
+		Users:        users,
+		Tokens:       tokens,
+		Sessions:     sessions,
+		WorkerTokens: workerTokens,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
 		// Per-project group mappings come from each project's own project.yml

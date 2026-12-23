@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -86,6 +87,13 @@ func WithWorkdir(dir string) ManagerOption {
 	return func(m *Manager) { m.workdir = dir }
 }
 
+// WithWorkerEnv registers a function returning the extra environment handed to each project's workers at spawn time
+// (keyed by project name; the empty name is the shared pool, which gets nothing). The master uses it to hand every
+// worker a machine token scoped to its own project.
+func WithWorkerEnv(envFor func(project string) map[string]string) ManagerOption {
+	return func(m *Manager) { m.envFor = envFor }
+}
+
 // Manager owns the master's worker child processes: it spawns them, dials their unix sockets, dispatches runs across
 // them and keeps them alive, restarting failing workers with a growing backoff until a slot gives up and Down() closes.
 type Manager struct {
@@ -104,9 +112,10 @@ type Manager struct {
 	downOnce sync.Once
 	stopCh   chan struct{}
 
-	sandbox  map[string]sandboxing.Manifest // nil when sandboxing is disabled
-	projects []string                       // pinned projects; empty for a shared pool
-	workdir  string                         // base for sockets, manifests, scratch and runtime dirs
+	sandbox  map[string]sandboxing.Manifest         // nil when sandboxing is disabled
+	projects []string                               // pinned projects; empty for a shared pool
+	workdir  string                                 // base for sockets, manifests, scratch and runtime dirs
+	envFor   func(project string) map[string]string // extra worker environment per project (WithWorkerEnv)
 
 	base string         // resolved workdir base (m.workdir or its default)
 	dir  string         // per-instance subdirectory holding sockets, manifests and scratch
@@ -287,6 +296,32 @@ func safeName(name string) string {
 	return string(out)
 }
 
+// workerEnv builds the worker's environment from parent, with extra's entries
+// replacing any inherited entry of the same key. The extra keys are appended in
+// sorted order so the child environment is deterministic.
+func workerEnv(parent []string, extra map[string]string) []string {
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	skip := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		skip[k] = true
+	}
+	out := make([]string, 0, len(parent)+len(keys))
+	for _, e := range parent {
+		if k, _, ok := strings.Cut(e, "="); ok && skip[k] {
+			continue
+		}
+		out = append(out, e)
+	}
+	for _, k := range keys {
+		out = append(out, k+"="+extra[k])
+	}
+	return out
+}
+
 // start spawns one worker process, dials its socket and publishes the pair on the slot; called by NewManager and the
 // slot's watch goroutine.
 func (m *Manager) start(s *slot) error {
@@ -304,6 +339,14 @@ func (m *Manager) start(s *slot) error {
 	}
 	//nolint:gosec // G204: binPath and the arguments are built from operator configuration
 	cmd := exec.Command(m.binPath, args...)
+	// The worker's environment is the master's, with the slot's extra entries
+	// (e.g. the project's machine token) replacing any inherited value of the
+	// same key.
+	if m.envFor != nil {
+		if env := m.envFor(s.project); len(env) > 0 {
+			cmd.Env = workerEnv(os.Environ(), env)
+		}
+	}
 	// Worker logs go to the master's stderr, tagged by process.
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr

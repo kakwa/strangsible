@@ -96,6 +96,12 @@ func errInsufficientRole(required string) *problems.Problem {
 		fmt.Sprintf("insufficient role: this action requires the %s role", required))
 }
 
+// errForbidden covers an identity that is authenticated but not allowed on the
+// route (e.g. a worker token used outside its project).
+func errForbidden(detail string) *problems.Problem {
+	return newProblem(http.StatusForbidden, "forbidden", "Forbidden", detail)
+}
+
 // errUnknownProject covers a project with no configuration or database row.
 func errUnknownProject(name string) *problems.Problem {
 	return newProblem(http.StatusNotFound, "unknown-project", "Unknown project",

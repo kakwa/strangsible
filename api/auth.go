@@ -18,6 +18,9 @@ type Authenticator struct {
 	Roles    *auth.RoleSettings
 	LDAP     *auth.LDAPClient
 	OAuth2   *auth.OAuth2Client
+	// WorkerTokens is the master's in-memory registry of machine tokens handed
+	// to project workers at spawn; nil when worker tokens are not used.
+	WorkerTokens *auth.WorkerTokens
 }
 
 // Auth is the request identity; Role is the level role-gated routes enforce (admin when off). Groups
@@ -27,6 +30,10 @@ type Auth struct {
 	SessionUser string
 	Role        auth.Role
 	Groups      []string
+	// WorkerToken names the project a machine-issued worker token is bound to;
+	// empty for every other identity. Such tokens may only use the routes that
+	// carry exactly that project (enforced in requireAuth).
+	WorkerToken string
 }
 
 type authKey struct{}
@@ -90,7 +97,9 @@ func (s *Server) loginBackends() []string {
 }
 
 // resolveAuth checks r's credentials — a session (role fixed at login, groups feed project
-// gates) wins over a bearer token (owner role re-resolved per request); auth off means admin.
+// gates) wins over a bearer token; bearer tokens are tried against the master's in-memory
+// worker-token registry first, then the database token store (owner role re-resolved per
+// request); auth off means admin.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
 	if sess, ok := s.sessionFrom(r); ok {
@@ -98,16 +107,33 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 		a.SessionUser = sess.Username
 		a.Role = sess.Role
 		a.Groups = sess.Groups
-	} else if raw, ok := bearerTokenValue(r); ok && s.authn.Tokens != nil {
-		if tok, err := s.authn.Tokens.Lookup(r.Context(), raw); err == nil {
-			a.User = tok.Owner
-			a.Role = s.tokenRole(r.Context(), tok.Owner)
+	} else if raw, ok := bearerTokenValue(r); ok {
+		if wt, ok := s.workerToken(raw); ok {
+			// Machine-issued worker tokens carry the secret-manager role and are
+			// bound to one project; the scope is enforced in requireAuth.
+			a.User = wt.Owner
+			a.Role = auth.RoleSecretManager
+			a.WorkerToken = wt.Project
+		} else if s.authn.Tokens != nil {
+			if tok, err := s.authn.Tokens.Lookup(r.Context(), raw); err == nil {
+				a.User = tok.Owner
+				a.Role = s.tokenRole(r.Context(), tok.Owner)
+			}
 		}
 	}
 	if !s.authOn {
 		a.Role = auth.RoleAdmin
 	}
 	return a
+}
+
+// workerToken resolves a machine-issued worker token against the master's
+// in-memory registry; the registry is nil when worker tokens are not used.
+func (s *Server) workerToken(raw string) (auth.WorkerToken, bool) {
+	if s.authn.WorkerTokens == nil {
+		return auth.WorkerToken{}, false
+	}
+	return s.authn.WorkerTokens.Lookup(raw)
 }
 
 // tokenRole resolves a bearer token owner's role: local accounts add stored roles on top of
@@ -163,11 +189,19 @@ func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 }
 
 // requireAuth rejects requests without a session user; the route table
-// applies it to every route that is not open.
+// applies it to every route that is not open. Machine-issued worker tokens
+// are additionally bound to one project: they are refused on every route
+// that does not carry exactly that project.
 func (s *Server) requireAuth(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
-		if s.authOn && FromRequest(c.Request()).User == "" {
-			return errNotAuthenticated()
+		if s.authOn {
+			id := FromRequest(c.Request())
+			if id.User == "" {
+				return errNotAuthenticated()
+			}
+			if id.WorkerToken != "" && c.Param("project") != id.WorkerToken {
+				return errForbidden("worker token is scoped to project " + id.WorkerToken)
+			}
 		}
 		return next(c)
 	}

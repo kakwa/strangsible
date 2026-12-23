@@ -9,6 +9,7 @@ import (
 	"net/rpc"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -81,6 +82,14 @@ func runFakeWorker(args []string) int {
 	if err := os.WriteFile(socket+".info", []byte(info), 0o600); err != nil {
 		os.Stderr.WriteString(err.Error() + "\n")
 		return 1
+	}
+	// Record the machine token the manager handed this process, so the parent
+	// can check the injection crossed the process boundary.
+	if f := os.Getenv("FAKE_WORKER_TOKEN_FILE"); f != "" {
+		if err := os.WriteFile(f, []byte(os.Getenv("STRANGSIBLE_TOKEN")), 0o600); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			return 1
+		}
 	}
 
 	srv := rpc.NewServer()
@@ -220,6 +229,19 @@ var _ = Describe("restartDelay", func() {
 	}
 })
 
+var _ = Describe("workerEnv", func() {
+	It("replaces inherited keys and appends the extras sorted", func() {
+		parent := []string{"PATH=/bin", "STRANGSIBLE_TOKEN=old", "HOME=/root"}
+		env := workerEnv(parent, map[string]string{"STRANGSIBLE_TOKEN": "new", "B": "2", "A": "1"})
+		Expect(env).To(Equal([]string{"PATH=/bin", "HOME=/root", "A=1", "B=2", "STRANGSIBLE_TOKEN=new"}))
+	})
+
+	It("returns the parent unchanged when there are no extras", func() {
+		parent := []string{"PATH=/bin"}
+		Expect(workerEnv(parent, nil)).To(Equal(parent))
+	})
+})
+
 var _ = Describe("NewManager", func() {
 	It("spawns live workers and wires up slots, sockets and ids", func() {
 		m := newFakeManager(GinkgoT(), 2, nil)
@@ -248,6 +270,28 @@ var _ = Describe("NewManager", func() {
 		_, err := NewManager(context.Background(), "/nonexistent/strangsible", "/dev/null", "/dev/null", 1, zap.NewNop(),
 			WithWorkdir(GinkgoT().TempDir()))
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("hands each project's workers the environment from WithWorkerEnv", func() {
+		dir := GinkgoT().TempDir()
+		envFor := func(project string) map[string]string {
+			if project == "" {
+				return nil // the shared pool gets nothing
+			}
+			return map[string]string{
+				"STRANGSIBLE_TOKEN":      "stw-" + project,
+				"FAKE_WORKER_TOKEN_FILE": filepath.Join(dir, "token-"+project),
+			}
+		}
+		m, err := NewManager(context.Background(), os.Args[0], "/dev/null", "/dev/null", 1, zap.NewNop(),
+			WithWorkdir(dir), WithProjects([]string{"home", "edge"}), WithWorkerEnv(envFor))
+		Expect(err).ToNot(HaveOccurred())
+		defer func() { _ = m.Stop() }()
+		for _, project := range []string{"home", "edge"} {
+			data, err := os.ReadFile(filepath.Join(dir, "token-"+project))
+			Expect(err).ToNot(HaveOccurred(), "project %s", project)
+			Expect(string(data)).To(Equal("stw-"+project), "project %s", project)
+		}
 	})
 
 	It("routes sandboxed runs by project", func() {

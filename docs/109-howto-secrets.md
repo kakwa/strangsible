@@ -80,12 +80,19 @@ configuration:
 
 The worker injects the running project as the `strangsible_project` extra
 var, so playbooks run by strangsible pass no `project=`. The lookup
-authenticates to the server that spawned the worker with the server's
-`STRANGSIBLE_TOKEN` environment variable — set it in the server's environment
-(systemd unit, container env) for a token whose owner holds the
-`secret-manager` or `admin` role; access control still applies. The base URL
-follows `server.yml`'s `listen_addr`, so a wildcard or loopback bind works
-out of the box.
+authenticates to the server that spawned the worker: the master generates a
+machine token for each project at startup and hands it to that project's
+workers as the `STRANGSIBLE_TOKEN` environment variable. The token is valid
+for that project's secrets only (the server refuses it on any other
+project's routes), it is held in the server's memory only — never stored in
+the database — and a new one is minted at every server restart, which is
+safe because the master restarts its workers with it. No `STRANGSIBLE_TOKEN`
+setup is needed for workers the master spawns. The base URL follows
+`server.yml`'s `listen_addr`, so a wildcard or loopback bind works out of the
+box. A worker started by hand (`strangsible worker ...`) gets no token
+automatically: set `STRANGSIBLE_TOKEN` in its environment for a token whose
+owner holds the `secret-manager` or `admin` role; access control still
+applies.
 
 As with every Ansible lookup the plugin resolves a list: a single term
 renders to its value, and several terms render comma-joined unless
