@@ -77,15 +77,21 @@ func TestLookupWorker(t *testing.T) {
 	}
 }
 
-// lookupScenario runs one playbook in a subprocess carrying env, and returns
-// the structured result the worker recorded along with the scenario's
-// directory (the worker's working directory, so scenarios can inspect files
-// the run created). Inherited STRANGSIBLE_* variables and PYTHONPATH are
-// dropped so each scenario fully owns its configuration.
+// lookupScenario runs one playbook in a fresh directory in a subprocess
+// carrying env; see lookupScenarioIn for the directory-owning variant.
 func lookupScenario(t *testing.T, env map[string]string, playbook string, extraVar ...string) (ansible_playbook_wrapper.Result, string) {
 	t.Helper()
+	return lookupScenarioIn(t, t.TempDir(), env, playbook, extraVar...)
+}
 
-	dir := t.TempDir()
+// lookupScenarioIn runs one playbook in dir in a subprocess carrying env, and
+// returns the structured result the worker recorded along with dir (the
+// worker's working directory, so scenarios can inspect files the run created).
+// Inherited STRANGSIBLE_* variables and PYTHONPATH are dropped so each
+// scenario fully owns its configuration.
+func lookupScenarioIn(t *testing.T, dir string, env map[string]string, playbook string, extraVar ...string) (ansible_playbook_wrapper.Result, string) {
+	t.Helper()
+
 	playbookPath := writePlaybook(t, dir, "lookup.yml", playbook)
 	resultPath := filepath.Join(dir, "result.json")
 
@@ -273,6 +279,61 @@ func TestLookupExternalCreate(t *testing.T) {
 	values, _ := posted["values"].([]any)
 	if len(values) != 1 || values[0] != "generated-api_key" {
 		t.Errorf("POST values = %v, want [generated-api_key]", posted["values"])
+	}
+}
+
+func TestLookupProjectSecretgenDir(t *testing.T) {
+	// The create module sits in the project's own plugins/secretgen directory
+	// next to the playbook, with no PYTHONPATH. This is the worker layout:
+	// the loaded plugin is the embedded copy (installed in the worker's
+	// runtime directory, where no project files exist), so the project's
+	// create module is only reachable relative to the playbook directory.
+	var mu sync.Mutex
+	var posted map[string]any
+	srv := startSecretsServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/proj/secrets" {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode POST body: %v", err)
+			}
+			mu.Lock()
+			posted = body
+			mu.Unlock()
+			writeJSON(t, w, http.StatusCreated, body)
+			return
+		}
+		writeJSON(t, w, http.StatusNotFound, map[string]any{"error": "not found"})
+	})
+
+	dir := t.TempDir()
+	genDir := filepath.Join(dir, "plugins", "secretgen")
+	if err := os.MkdirAll(genDir, 0o700); err != nil {
+		t.Fatalf("create secretgen dir: %v", err)
+	}
+	src := "def generate(name):\n    return \"generated-\" + name\n"
+	if err := os.WriteFile(filepath.Join(genDir, "secretgen.py"), []byte(src), 0o600); err != nil {
+		t.Fatalf("write create module: %v", err)
+	}
+
+	result, _ := lookupScenarioIn(t, dir, map[string]string{
+		"STRANGSIBLE_URL":   srv.URL,
+		"STRANGSIBLE_TOKEN": "test-token",
+	}, `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Assert the project secretgen module was used
+      ansible.builtin.assert:
+        that:
+          - lookup('strangsible_secret', 'adminpw', project='proj', create='secretgen:generate') == 'generated-adminpw'
+`)
+	if result.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, want 0; messages:\n%s", result.ExitCode, resultMessages(result))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posted["name"] != "adminpw" {
+		t.Errorf("POST name = %v, want adminpw", posted["name"])
 	}
 }
 

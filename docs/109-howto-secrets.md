@@ -124,8 +124,10 @@ my-project/
 ├── ansible.cfg
 ├── site.yml
 ├── plugins/
-│   └── lookup/
-│       └── strangsible_secret.py
+│   ├── lookup/
+│   │   └── strangsible_secret.py
+│   └── secretgen/        # optional: create modules, found automatically
+│       └── secretgen.py
 └── strangsible-secrets.yml
 ```
 
@@ -152,14 +154,25 @@ either, so point it at the directory one of two ways:
 
 The plugin itself depends only on the Python standard library and Ansible's
 `LookupBase`; file mode additionally needs PyYAML, which ships with Ansible.
-Outside strangsible there is no worker to inject the project, so pass
-`project=` on every lookup (or set a `strangsible_project` extra var yourself).
+Outside strangsible there is no worker to inject the project, so export
+`STRANGSIBLE_PROJECT` (a `strangsible_project` extra var or `project=` on the
+lookup also work; a `project=` kwarg wins over all of them).
 
-If you use a `create` function, its module must be importable by the
-interpreter: the working directory is not on the module search path, so run
-with `PYTHONPATH` pointing at the directory that holds it, e.g.
-`PYTHONPATH=. ansible-playbook site.yml` for a `secretgen.py` beside the
-playbook.
+If you use a `create` function, modules in a `secretgen` directory are found
+automatically. The plugin searches two places, in order:
+
+1. `dirname(__file__)/../secretgen` — next to the plugin itself (e.g.
+   `plugins/secretgen/` when the plugin lives in the project tree);
+2. `<playbook_dir>/plugins/secretgen` — next to the playbook being run, so
+   the create module is found even when the plugin is installed elsewhere
+   (strangsible installs it from its embedded copy).
+
+`playbook_dir` comes from the variables Ansible passes to lookups, so it is
+the directory of the playbook containing the task. The plugin temporarily
+adds the matching directory to `sys.path` for the import, so no `PYTHONPATH`
+setup is needed. Anything else must be importable by the interpreter: the
+working directory is not on the module search path, so pass it via
+`PYTHONPATH` yourself.
 
 ### File backend
 
