@@ -136,13 +136,23 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
     statusFilter.has(task.status || 'unknown'),
   )
   const loadedStatuses = Object.keys(statusCounts)
+  const sameSet = (left, right) =>
+    left.size === right.size && [...left].every((s) => right.has(s))
   const allSelected =
     loadedStatuses.length > 0 &&
     loadedStatuses.every((status) => statusFilter.has(status))
 
   const toggleStatus = (status) =>
     setStatusFilter((current) => {
-      // Simple on/off toggle per status tag.
+      // From either broad starting point (the default set or "All"), the first
+      // click isolates one status; later clicks add/remove it inclusion-style.
+      // This keeps "click skipped" and "click ok + skipped" meaningful with
+      // skipped hidden by default.
+      const broad =
+        sameSet(current, defaultTaskStatuses()) ||
+        (loadedStatuses.length > 0 &&
+          loadedStatuses.every((s) => current.has(s)))
+      if (broad) return new Set([status])
       const next = new Set(current)
       if (next.has(status)) next.delete(status)
       else next.add(status)
@@ -271,7 +281,11 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
             <Button
               key={status}
               size="compact-xs"
-              variant={statusFilter.has(status) ? 'filled' : 'light'}
+              variant={
+                statusCounts[status] && statusFilter.has(status)
+                  ? 'filled'
+                  : 'light'
+              }
               color={STATUS_COLORS[status] || 'gray'}
               disabled={!statusCounts[status]}
               onClick={() => toggleStatus(status)}
