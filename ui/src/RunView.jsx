@@ -45,8 +45,8 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
   const [error, setError] = useState(null)
-  // Inclusion-style filter: only the statuses in this set are shown. Skipped
-  // tasks are hidden by default; "All" adds them back.
+  // Inclusion-style filter: only the statuses in this set are shown.
+  // Default shows actionable outcomes; "All" enables every status in the run.
   const [statusFilter, setStatusFilter] = useState(() => defaultTaskStatuses())
   const [expandedID, setExpandedID] = useState(null)
   const [rawLogsOpen, setRawLogsOpen] = useState(false)
@@ -87,11 +87,7 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
         const loadedTasks = asArray(detail?.tasks)
         setRun(detail)
         setTasks(loadedTasks)
-        setStatusFilter(
-          defaultTaskStatuses(
-            loadedTasks.map((task) => task.status || 'unknown'),
-          ),
-        )
+        setStatusFilter(defaultTaskStatuses())
         setError(null)
       } catch (err) {
         if (active) setError(err.message)
@@ -140,22 +136,13 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
     statusFilter.has(task.status || 'unknown'),
   )
   const loadedStatuses = Object.keys(statusCounts)
-  const defaults = defaultTaskStatuses(loadedStatuses)
-  const sameSet = (left, right) =>
-    left.size === right.size && [...left].every((s) => right.has(s))
-  const allSelected = sameSet(statusFilter, new Set(loadedStatuses))
+  const allSelected =
+    loadedStatuses.length > 0 &&
+    loadedStatuses.every((status) => statusFilter.has(status))
 
   const toggleStatus = (status) =>
     setStatusFilter((current) => {
-      // From either broad starting point, the first click isolates one status;
-      // later clicks add/remove it inclusion-style. This keeps "click ok" and
-      // "click ok + skipped" meaningful with skipped hidden by default.
-      if (
-        sameSet(current, defaults) ||
-        sameSet(current, new Set(loadedStatuses))
-      ) {
-        return new Set([status])
-      }
+      // Simple on/off toggle per status tag.
       const next = new Set(current)
       if (next.has(status)) next.delete(status)
       else next.add(status)
@@ -284,11 +271,7 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
             <Button
               key={status}
               size="compact-xs"
-              variant={
-                statusCounts[status] && statusFilter.has(status)
-                  ? 'filled'
-                  : 'light'
-              }
+              variant={statusFilter.has(status) ? 'filled' : 'light'}
               color={STATUS_COLORS[status] || 'gray'}
               disabled={!statusCounts[status]}
               onClick={() => toggleStatus(status)}

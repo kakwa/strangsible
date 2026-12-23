@@ -25,13 +25,10 @@ export const TASK_STATUSES = [
   'rescued',
 ]
 
-// All known statuses except skipped. Unknown statuses are added once the run's
-// tasks arrive so they are visible by default too.
-export function defaultTaskStatuses(loadedStatuses = []) {
-  return new Set([
-    ...TASK_STATUSES.filter((status) => status !== 'skipped'),
-    ...loadedStatuses.filter((status) => status && status !== 'skipped'),
-  ])
+// Default task filter: show the actionable outcomes by default. "All" in the
+// UI selects every status present in the run.
+export function defaultTaskStatuses() {
+  return new Set(['ok', 'failed', 'changed'])
 }
 
 export function StatusBadge({ status }) {
