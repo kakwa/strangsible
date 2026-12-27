@@ -14,47 +14,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ProjectConfig is one Ansible project: the project.yml entry merged with
-// the named playbooks of its directory's .strangsible.yml.
+// ProjectConfig is one Ansible project.
 type ProjectConfig struct {
-	// Name is the project's identifier from the project. It is globally
-	// unique and exposed as the project name in the versioned API.
-	Name string
-	// Path is the resolved directory of the Ansible project.
-	Path string
-	// Git is the upstream repository placeholder from the project.
-	Git GitConfig
-	// Retention is this project's run-history policy, overriding the
-	// server default when it enables either rule.
-	Retention RetentionConfig
-	// HostCleanup overrides the server's host-cleanup delay when enabled.
-	HostCleanup HostCleanupConfig
-
-	// WorkingDir is the directory the playbooks run from; Ansible resolves ansible.cfg, relative paths
-	// and roles relative to it. Defaults to Path.
-	WorkingDir string
-
-	// Schedule is the project-level default for jobs without their own (empty inherits server.yml's
-	// schedule). ScheduleJitter is the project-level window inherited by such jobs; nil inherits the server's.
+	Name           string
+	Path           string
+	Git            GitConfig
+	Retention      RetentionConfig
+	HostCleanup    HostCleanupConfig
+	WorkingDir     string
 	Schedule       string
 	ScheduleJitter *time.Duration
-	// Playbooks are the resolved, ordered jobs of this project.
-	Playbooks []PlaybookConfig
-	// Vars are the template variables declared for the project in
-	// project.yml, available in its .strangsible.yml templates.
-	Vars map[string]string
-	// SSHKeys are the resolved static keys to load into the db at startup. PrivateKeyFile holds the
-	// resolved absolute path when the key was declared with a file.
-	SSHKeys []SSHKeySpec
-	// UserCAs are the resolved user certificate authorities the project's
-	// .strangsible.yml references by name through ssh.certificate.
-	UserCAs []SSHCertificateSpec
-	// HostCAs are the resolved host-key verification sources the project's
-	// .strangsible.yml references by name through ssh.host_key.
-	HostCAs []SSHHostKeySpec
-	// Roles are the project-scoped group-to-role mappings from the project's project.yml entry, applied
-	// on top of the server's auth.roles when resolving a user's role for this project.
-	Roles map[string]string
+	Playbooks      []PlaybookConfig
+	Vars           map[string]string
+	SSHKeys        []SSHKeySpec
+	UserCAs        []SSHCertificateSpec
+	HostCAs        []SSHHostKeySpec
+	Roles          map[string]string
 }
 
 // Playbook returns the named playbook of the project.
@@ -67,8 +42,7 @@ func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
 	return PlaybookConfig{}, false
 }
 
-// projectFile is the on-disk shape of a .strangsible.yml. Strict decoding rejects the old flat format
-// (file names list plus project-wide inventory) as well as misspelled keys.
+// projectFile is the on-disk shape of strangsible.yml.
 type projectFile struct {
 	WorkingDir     string         `yaml:"working_dir,omitempty"`
 	Options        OptionsSpec    `yaml:"options,omitempty"`
@@ -77,35 +51,20 @@ type projectFile struct {
 	Playbooks      []PlaybookSpec `yaml:"playbooks"`
 }
 
-// PlaybookSpec is one entry of the `playbooks` list in .strangsible.yml.
+// PlaybookSpec is one entry of the playbooks list in .strangsible.yml.
 type PlaybookSpec struct {
-	// Name identifies the job in the API, web UI and run history.
-	Name string `yaml:"name"`
-	// Playbook is the playbook file to execute, relative to working_dir
-	// (or absolute).
-	Playbook string `yaml:"playbook"`
-	// Inventory is the inventory file or directory, relative to working_dir
-	// (or absolute).
-	Inventory string `yaml:"inventory"`
-	// Schedule is a robfig/cron v3 expression for this job. It overrides
-	// the project-level schedule.
-	Schedule string `yaml:"schedule,omitempty"`
-	// ScheduleJitter is the window over which runs sharing this schedule are spread. It overrides the
-	// project-level window; 0s disables jittering for this job.
-	ScheduleJitter string `yaml:"schedule_jitter,omitempty"`
-	// ExternalFacts, when true, injects every project host's facts into the run under the external_fact
-	// variable keyed by host name, so one playbook can consume another host's facts.
-	ExternalFacts bool `yaml:"external_facts,omitempty"`
-	// Options override the project-level `options` defaults for this job.
-	Options OptionsSpec `yaml:"options,omitempty"`
+	Name           string      `yaml:"name"`
+	Playbook       string      `yaml:"playbook"`
+	Inventory      string      `yaml:"inventory"`
+	Schedule       string      `yaml:"schedule,omitempty"`
+	ScheduleJitter string      `yaml:"schedule_jitter,omitempty"`
+	ExternalFacts  bool        `yaml:"external_facts,omitempty"`
+	Options        OptionsSpec `yaml:"options,omitempty"`
 }
 
-// OptionsSpec is the `options` block, as project-level defaults and per-playbook override. Pointer
-// scalars distinguish "unset" from false/0 so defaults can be overridden explicitly.
+// OptionsSpec is the `options` block.
 type OptionsSpec struct {
-	User string `yaml:"user,omitempty"`
-	// Connection is the Ansible connection plugin for the run; it defaults to strangsible_ssh, the bridge
-	// into the process's SSH multiplexer. Other values (e.g. local) pass through as-is.
+	User                   string   `yaml:"user,omitempty"`
 	Connection             string   `yaml:"connection,omitempty"`
 	Become                 *bool    `yaml:"become,omitempty"`
 	BecomeMethod           string   `yaml:"become_method,omitempty"`
@@ -116,35 +75,22 @@ type OptionsSpec struct {
 	SSH                    *SSHSpec `yaml:"ssh,omitempty"`
 }
 
-// SSHSpec is the YAML shape of the SSH transport options: a semi-trusted repo names credentials and host-key sources only via labels
-// declared in project.yml's ssh block (static_keys, user_cas, host_cas), never a file path; unknown labels fail on load.
+// SSHSpec is the YAML shape of the SSH transport options.
 type SSHSpec struct {
-	// Enabled is accepted for backward compatibility but has no effect:
-	// every playbook runs through the strangsible_ssh connection.
-	Enabled *bool  `yaml:"enabled,omitempty"`
-	User    string `yaml:"user,omitempty"`
-	Port    *int   `yaml:"port,omitempty"`
-	// PrivateKey is the name of an ssh.static_keys entry in project.yml. It
-	// selects the static signer (and certificate subject) for the run.
-	PrivateKey string `yaml:"private_key,omitempty"`
-	UseAgent   *bool  `yaml:"use_agent,omitempty"`
-	Password   string `yaml:"password,omitempty"`
-	// HostKeyPolicy controls how unknown host keys are treated. The
-	// known_hosts and ca policies require ssh.host_key.
+	Enabled       *bool         `yaml:"enabled,omitempty"`
+	User          string        `yaml:"user,omitempty"`
+	Port          *int          `yaml:"port,omitempty"`
+	PrivateKey    string        `yaml:"private_key,omitempty"`
+	UseAgent      *bool         `yaml:"use_agent,omitempty"`
+	Password      string        `yaml:"password,omitempty"`
 	HostKeyPolicy HostKeyPolicy `yaml:"host_key_policy,omitempty"`
-	// HostKey is the name of an ssh.host_cas entry in project.yml; the known_hosts and ca
-	// policies read their verification material from it.
-	HostKey string `yaml:"host_key,omitempty"`
-	// Certificate is the name of an ssh.user_cas entry in project.yml,
-	// enabling short-lived user certificates.
-	Certificate string `yaml:"certificate,omitempty"`
+	HostKey       string        `yaml:"host_key,omitempty"`
+	Certificate   string        `yaml:"certificate,omitempty"`
 }
 
-// PlaybookOptions holds the resolved Ansible and SSH options of one playbook.
+// PlaybookOptions holds the resolved Ansible and SSF options of one playbook.
 type PlaybookOptions struct {
-	User string
-	// Connection is the Ansible connection plugin for the run, always set: it defaults to the
-	// strangsible_ssh bridge into the process's SSH multiplexer.
+	User                   string
 	Connection             string
 	Become                 bool
 	BecomeMethod           string
@@ -157,32 +103,19 @@ type PlaybookOptions struct {
 
 // PlaybookConfig is a validated, resolved entry of a project's playbooks list.
 type PlaybookConfig struct {
-	// Name is the job identifier used by the API, UI and run history.
-	Name string
-	// ProjectName is the project project this job belongs to.
-	ProjectName string
-	// ProjectPath is the project's project directory, used for default SSH
-	// host-key files.
-	ProjectPath string
-	// Playbook is the configured playbook path (relative to WorkingDir).
-	Playbook string
-	// Inventory is the configured inventory path (relative to WorkingDir).
-	Inventory string
-	// WorkingDir is the absolute directory the job runs from.
-	WorkingDir string
-	// Schedule is the resolved robfig/cron v3 expression (empty inherits server.yml's). ScheduleJitter is the
-	// resolved spread window; nil inherits the project's (ultimately the server's), 0s disables jittering.
+	Name           string
+	ProjectName    string
+	ProjectPath    string
+	Playbook       string
+	Inventory      string
+	WorkingDir     string
 	Schedule       string
 	ScheduleJitter *time.Duration
-	// ExternalFacts, when true, makes the worker inject every project host's facts into the run under
-	// the external_fact variable, keyed by host name.
-	ExternalFacts bool
-	// Options are the merged project-level and per-playbook options.
-	Options PlaybookOptions
+	ExternalFacts  bool
+	Options        PlaybookOptions
 }
 
-// SSHKey identifies this playbook's SSH manager; managers are scoped per job so different playbooks can
-// use different credentials and host-key policies, and the host-key approval API uses the same key.
+// SSHKey identifies this playbook's SSH manager.
 func (p PlaybookConfig) SSHKey() string {
 	return p.ProjectName + "/" + p.Name
 }
@@ -204,7 +137,7 @@ func (p PlaybookConfig) InventoryPath() string {
 }
 
 // ArgsWithLimit builds the argument list for one run, restricting Ansible to a host pattern with
-// --limit; the pattern is passed as a separate argv element, never through a shell.
+// --limit.
 func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	args := []string{"--diff", "-i", p.Inventory}
 	if check {
@@ -309,8 +242,7 @@ type SSHConfig struct {
 	Certificate          *CertificateConfig `yaml:"certificate,omitempty"`
 }
 
-// LoadProject reads and validates the .strangsible.yml at path. working_dir, playbook, inventory, schedule and schedule_jitter are Go templates
-// over the project's vars (spec.Vars), built-in Name and Branch (tracked ref, passed on reload after a git sync), and secrets ({{ .Secrets.<name> }}; nil/empty makes any reference a load error).
+// LoadProject reads and validates the .strangsible.yml at path.
 func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string) (ProjectConfig, error) {
 	cfgPath := filepath.Join(path, ".strangsible.yml")
 	//nolint:gosec // G304: path is the configured project directory
@@ -441,12 +373,10 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 	return t, nil
 }
 
-// templateData holds the template variables for a project's .strangsible.yml fields: the project's vars
-// from project.yml plus built-in Name, Branch and stored secrets ({{ .Secrets.<name> }}).
+// templateData holds the template variables of a project.
 type templateData map[string]any
 
-// newTemplateData builds template data for one load: project vars first, then runtime vars (e.g. the tracked ref), then built-in Name, so dynamic values win.
-// Branch is always present (empty without a tracked ref); secrets is always present, so an unstored {{ .Secrets.<name> }} fails with missingkey, not a panic.
+// newTemplateData builds template data for one load.
 func newTemplateData(spec ProjectSpec, vars, secrets map[string]string) templateData {
 	td := templateData{"Branch": ""}
 	for k, v := range spec.Vars {
@@ -463,14 +393,11 @@ func newTemplateData(spec ProjectSpec, vars, secrets map[string]string) template
 	return td
 }
 
-// render substitutes the template variables of d in s. Strings without
-// template actions pass through unchanged. Unknown variables are an error.
+// render substitutes the template variables of d in s.
 func (d templateData) render(s string) (string, error) {
 	if !strings.Contains(s, "{{") {
 		return s, nil
 	}
-	// missingkey=error keeps the fail-fast behavior of the former struct
-	// data: an unknown variable is a load error, not an empty string.
 	tmpl, err := template.New("strangsible").Option("missingkey=error").Parse(s)
 	if err != nil {
 		return "", err
@@ -482,8 +409,7 @@ func (d templateData) render(s string) (string, error) {
 	return buf.String(), nil
 }
 
-// resolveSchedule validates a project or playbook level robfig/cron v3 schedule. In git-backed projects it may be
-// templated, so a branch can select a different cadence.
+// resolveSchedule renders and validates a project or playbook level cron v3 schedule.
 func resolveSchedule(scheduleSpec string, td templateData, where string) (string, error) {
 	raw, err := td.render(scheduleSpec)
 	if err != nil {
@@ -498,8 +424,7 @@ func resolveSchedule(scheduleSpec string, td templateData, where string) (string
 	return raw, nil
 }
 
-// resolveJitter validates a project or playbook schedule_jitter window; like schedule it may be
-// templated. Empty means unset (inherit); 0s disables jittering; a negative duration is rejected.
+// resolveJitter renders and validates a schedule_jitter window.
 func resolveJitter(jitterSpec string, td templateData, where string) (*time.Duration, error) {
 	raw, err := td.render(jitterSpec)
 	if err != nil {
@@ -518,8 +443,7 @@ func resolveJitter(jitterSpec string, td templateData, where string) (*time.Dura
 	return &d, nil
 }
 
-// validName rejects path separators and characters unsafe in a URL segment, SSH-scope, host-key
-// file suffix or secret key.
+// validName rejects path separators and unsafe characters.
 func validName(name string) bool {
 	for i, r := range name {
 		switch {
@@ -535,8 +459,7 @@ func validName(name string) bool {
 // ValidSecretName reports whether name is safe as a {{ .Secrets.<name> }} key, a URL path segment and a database key.
 func ValidSecretName(name string) bool { return validName(name) }
 
-// mergeOptions overlays a project-level options block on the file-level one: every field set in over
-// (non-empty string, non-nil pointer) wins; the ssh block merges recursively.
+// mergeOptions overlays a project-level options block on the file-level one.
 func mergeOptions(base, over OptionsSpec) OptionsSpec {
 	out := base
 	if over.User != "" {
@@ -606,12 +529,10 @@ func mergeSSH(base, over SSHSpec) *SSHSpec {
 	return &out
 }
 
-// DefaultConnection is the connection plugin every playbook runs with: the bridge into the process's
-// Go SSH multiplexer, so no playbook ever shells out to the ssh, sftp or rsync binaries.
+// DefaultConnection is the default connection plugin.
 const DefaultConnection = "strangsible_ssh"
 
-// resolveOptions turns a YAML options block into concrete values, applying SSH defaults: every playbook resolves to a complete SSH configuration (strangsible_ssh is always used). Credentials
-// and host-key material are named only via labels in project.yml (ps; unknown labels are load errors); host-key trust lives in the db per project, so only known_hosts/ca policies need paths.
+// resolveOptions turns a YAML options block into concrete values.
 func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,
@@ -700,8 +621,6 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 		if o.SSH.UseAgent {
 			return o, errors.New("ssh.certificate does not support ssh.use_agent")
 		}
-		// Certificate mode generates an ephemeral subject key per refresh; no
-		// static key file is loaded.
 		o.SSH.PrivateKeyFile = ""
 		o.SSH.PrivateKeyPassphrase = ""
 		o.SSH.Certificate = &cert
@@ -724,8 +643,7 @@ func sshKeyName(k SSHKeySpec) string          { return k.Name }
 func sshCertName(c SSHCertificateSpec) string { return c.Name }
 func sshHostKeyName(h SSHHostKeySpec) string  { return h.Name }
 
-// resolveCertificate converts a CA declared in project.yml into one playbook's runtime config; its validation (backend, TTL
-// bounds, file existence) already happened when project.yml was loaded.
+// resolveCertificate converts a CA into a playbook runtime config.
 func resolveCertificate(spec SSHCertificateSpec) (CertificateConfig, error) {
 	ttl, err := time.ParseDuration(spec.TTL)
 	if err != nil {

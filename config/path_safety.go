@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// CheckedProjectPath resolves a path against base, verifying it stays inside the project checkout and rejecting escapes, ".."
-// and escaping symlinks (missing trailing components allowed). Callers should still confine the open (see api.PlaybookFile).
+// CheckedProjectPath resolves a path against base, verifying it stays inside the project checkout.
 func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if configured == "" {
 		return "", fmt.Errorf("%s: empty path", field)
@@ -16,8 +15,6 @@ func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if strings.ContainsRune(configured, 0) {
 		return "", fmt.Errorf("%s: path contains a NUL byte", field)
 	}
-	// Clean resolves ".." lexically, unlike the OS when a symlink precedes it, so reject ".." outright
-	// instead of checking a different path than the one that will be opened.
 	for _, part := range strings.Split(filepath.ToSlash(configured), "/") {
 		if part == ".." {
 			return "", fmt.Errorf("%s: path %q must not contain '..'", field, configured)
@@ -61,16 +58,13 @@ func CheckedProjectPath(root, base, configured, field string) (string, error) {
 	if !pathWithin(rootReal, canonical) {
 		return "", fmt.Errorf("%s: path %q escapes project checkout through a symlink", field, configured)
 	}
-	// os.Root refuses absolute symlinks even when they point back inside, so reject them at load time:
-	// the configuration cannot pass validation but fail at read time.
 	if err := checkNoAbsoluteSymlink(rootAbs, candidate); err != nil {
 		return "", fmt.Errorf("%s: path %q: %w", field, configured, err)
 	}
 	return candidate, nil
 }
 
-// checkNoAbsoluteSymlink rejects absolute symlink targets along path. Root is
-// trusted and is not inspected; missing components cannot be symlinks yet.
+// checkNoAbsoluteSymlink rejects absolute symlink targets along path.
 func checkNoAbsoluteSymlink(root, path string) error {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
@@ -97,8 +91,7 @@ func checkNoAbsoluteSymlink(root, path string) error {
 	return nil
 }
 
-// canonicalExistingPrefix resolves symlinks in path's longest existing prefix and appends the missing tail lexically, validating
-// paths whose files do not exist yet without letting a symlinked parent escape.
+// canonicalExistingPrefix resolves symlinks in the longest existing prefix of path.
 func canonicalExistingPrefix(path string) (string, error) {
 	current := filepath.Clean(path)
 	var tail []string
