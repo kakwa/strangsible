@@ -12,14 +12,14 @@ import (
 // Project is the database counterpart of one project.yml entry, replaced from
 // the YAML at startup; the file stays the source of truth. Names are unique.
 type Project struct {
-	ID        uint64 `gorm:"primaryKey"`
-	Name      string `gorm:"size:255;not null;uniqueIndex"`
-	Path      string `gorm:"size:1024"`
-	Options   []byte `gorm:"type:jsonb"`
-	Playbooks []byte `gorm:"type:jsonb"`
-	Settings  []byte `gorm:"type:jsonb"`
-	Schedule  string `gorm:"size:255"`
-	Hosts     []Host `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	ID        uint64     `gorm:"primaryKey"`
+	Name      string     `gorm:"size:255;not null;uniqueIndex"`
+	Path      string     `gorm:"size:1024"`
+	Options   []byte     `gorm:"type:jsonb"`
+	Playbooks []byte     `gorm:"type:jsonb"`
+	Settings  []byte     `gorm:"type:jsonb"`
+	Schedule  string     `gorm:"size:255"`
+	PlaybookR []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
 
 func (Project) TableName() string { return "projects" }

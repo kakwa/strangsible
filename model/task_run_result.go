@@ -82,7 +82,8 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 	var rows []row
 	if err := d.gdb.WithContext(ctx).Model(&TaskRunResult{}).
 		Joins("JOIN hosts h ON h.id = task_run_results.host_id").
-		Joins("JOIN projects c ON c.id = h.project_id").
+		Joins("JOIN playbooks p ON p.id = h.playbook_id").
+		Joins("JOIN projects c ON c.id = p.project_id").
 		Select("task_run_results.*, h.name AS hostname, c.name AS hosttarget").
 		Where("task_run_results.run_id = ?", runID).
 		Order("task_run_results.id").

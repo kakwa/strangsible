@@ -31,7 +31,8 @@ func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskSta
 	var rows []row
 	if err := d.gdb.WithContext(ctx).Model(&TaskState{}).
 		Joins("JOIN hosts h ON h.id = task_states.host_id").
-		Joins("JOIN projects c ON c.id = h.project_id").
+		Joins("JOIN playbooks p ON p.id = h.playbook_id").
+		Joins("JOIN projects c ON c.id = p.project_id").
 		Select("task_states.*, h.name AS hostname, c.name AS hosttarget").
 		Where("h.name = ?", host).
 		Find(&rows).Error; err != nil {

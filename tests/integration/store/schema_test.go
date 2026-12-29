@@ -110,7 +110,8 @@ var _ = Describe("Schema", func() {
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM hosts WHERE name = 'web1'`).Scan(&contexts)).To(Succeed())
 		Expect(contexts).To(Equal(2))
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM hosts h
-			JOIN projects c ON c.id = h.project_id
+			JOIN playbooks p ON p.id = h.playbook_id
+			JOIN projects c ON c.id = p.project_id
 			WHERE h.name = 'web1' AND c.name = 'home'`).Scan(&linked)).To(Succeed())
 		Expect(linked).To(Equal(2))
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM host_runs hr
@@ -124,7 +125,8 @@ var _ = Describe("Schema", func() {
 		var changed int
 		Expect(conn.QueryRow(`SELECT hr.status, hr.changed, h.facts::text FROM host_runs hr
 			JOIN hosts h ON h.id = hr.host_id
-			WHERE h.playbook = 'site.yml'`).Scan(&status, &changed, &facts)).To(Succeed())
+			JOIN playbooks p ON p.id = h.playbook_id
+			WHERE p.playbook = 'site.yml'`).Scan(&status, &changed, &facts)).To(Succeed())
 		Expect(status).To(Equal("changed"))
 		Expect(changed).To(Equal(1))
 		testutil.AssertJSONEqual(GinkgoT(), json.RawMessage(facts), json.RawMessage(`{"os":"linux"}`))

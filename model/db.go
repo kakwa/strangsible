@@ -5,11 +5,15 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kakwa/strangsible/utils/cipher"
 	"github.com/kakwa/strangsible/utils/logging"
+	"github.com/kakwa/strangsible/utils/sqlitedsn"
 	"go.uber.org/zap"
+	"gorm.io/driver/postgres"
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -113,7 +117,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	// Runs, recaps, task history, secrets and SSH tables carry foreign keys to
 	// projects, hosts or runs, so deleting a project removes all of its data.
 	if err := gdb.WithContext(ctx).AutoMigrate(
-		&UserRecord{}, &Project{}, &Host{},
+		&UserRecord{}, &Project{}, &Playbook{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
 		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &VersionRecord{},
 	); err != nil {
@@ -177,4 +181,48 @@ func (d *DB) Close() error {
 		return err
 	}
 	return sqlDB.Close()
+}
+
+// dialect is the resolved SQL flavor for one configured DSN.
+type dialect struct {
+	// name is "postgres" or "sqlite"; it identifies the flavor so callers can
+	// apply flavor-specific migration steps.
+	name string
+	// open is the gorm dialector for the resolved flavor.
+	open gorm.Dialector
+}
+
+// dialectorFor returns the gorm dialector matching dsn, so one binary serves
+// either backend: a postgres:// URI selects PostgreSQL, anything else SQLite.
+func dialectorFor(dsn string) (dialect, error) {
+	s := strings.TrimSpace(dsn)
+	if s == "" {
+		return dialect{}, fmt.Errorf("empty database DSN")
+	}
+
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
+		// pgx needs the scheme, so pass the DSN through unchanged.
+		return dialect{name: "postgres", open: postgres.Open(s)}, nil
+	}
+	// sqlitedsn.DSN strips any sqlite:// scheme and appends the shared pragmas.
+	return dialect{name: "sqlite", open: sqlite.Open(sqlitedsn.DSN(s))}, nil
+}
+
+// encValue encrypts v for at-rest storage, or returns it unchanged when
+// encryption is not enabled or the value is empty.
+func (d *DB) encValue(v string) (string, error) {
+	if d.cipher == nil || v == "" {
+		return v, nil
+	}
+	return d.cipher.Encrypt(v)
+}
+
+// decValue decrypts v read from storage, or returns it unchanged when the
+// store has no cipher; a non-empty value lacking the prefix is an error.
+func (d *DB) decValue(v string) (string, error) {
+	if d.cipher == nil || v == "" {
+		return v, nil
+	}
+	return d.cipher.Decrypt(v)
 }

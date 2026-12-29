@@ -33,7 +33,8 @@ func (d *DB) HostRuns(ctx context.Context, host string, limit int) ([]HostRunRec
 	// row per run; a plain SELECT (not DISTINCT ON) is portable to SQLite.
 	q := d.gdb.WithContext(ctx).Model(&HostRun{}).
 		Joins("JOIN hosts h ON h.id = host_runs.host_id").
-		Joins("JOIN projects c ON c.id = h.project_id").
+		Joins("JOIN playbooks p ON p.id = h.playbook_id").
+		Joins("JOIN projects c ON c.id = p.project_id").
 		Joins("JOIN runs r ON r.id = host_runs.run_id").
 		Select("host_runs.*, h.name AS hostname, c.name AS hosttarget, r.playbook, r.started_at, r.duration_ms, r.exit_code, r.success").
 		Where("h.name = ?", host).

@@ -40,13 +40,21 @@ func (SecretRecord) TableName() string { return "secrets" }
 // ErrSecretExists reports a secret-name conflict within one project.
 var ErrSecretExists = errors.New("secret already exists")
 
-// encodeValues marshals the value list and encrypts it for at-rest storage.
-func (d *DB) encodeValues(values []string) (string, error) {
+// encodeValues trims the value list to MaxSecretValues, marshals it, and
+// encrypts it for at-rest storage, returning the stored blob and trimmed list.
+func (d *DB) encodeValues(name string, values []string) (string, []string, error) {
+	if len(values) > MaxSecretValues {
+		values = values[len(values)-MaxSecretValues:]
+	}
 	encoded, err := json.Marshal(values)
 	if err != nil {
-		return "", err
+		return "", nil, fmt.Errorf("encode secret %q: %w", name, err)
 	}
-	return d.encValue(string(encoded))
+	stored, err := d.encValue(string(encoded))
+	if err != nil {
+		return "", nil, fmt.Errorf("encrypt secret %q: %w", name, err)
+	}
+	return stored, values, nil
 }
 
 // decodeValues decrypts the stored blob and parses the value list. A blob that
@@ -61,47 +69,6 @@ func (d *DB) decodeValues(stored string) ([]string, error) {
 		return []string{raw}, nil
 	}
 	return values, nil
-}
-
-// trimSecretValues keeps the most recent MaxSecretValues entries of a value
-// list, evicting the oldest first.
-func trimSecretValues(values []string) []string {
-	if len(values) <= MaxSecretValues {
-		return values
-	}
-	return values[len(values)-MaxSecretValues:]
-}
-
-// fetchSecret loads one secret by name and decrypts its value list into
-// Values; ErrNotFound when the project has no secret of that name.
-func (d *DB) fetchSecret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
-	var secret SecretRecord
-	err := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		First(&secret).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
-		}
-		return SecretRecord{}, err
-	}
-	values, err := d.decodeValues(secret.Value)
-	if err != nil {
-		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
-	}
-	secret.Values = values
-	return secret, nil
-}
-
-// sealValues trims the value list to MaxSecretValues and encrypts it for
-// storage, returning the blob and the trimmed list.
-func (d *DB) sealValues(name string, values []string) (string, []string, error) {
-	values = trimSecretValues(values)
-	stored, err := d.encodeValues(values)
-	if err != nil {
-		return "", nil, fmt.Errorf("encrypt secret %q: %w", name, err)
-	}
-	return stored, values, nil
 }
 
 // ListSecrets returns the secrets stored for one project, in name order,
@@ -127,7 +94,22 @@ func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord,
 // Secret returns one secret by name from a project, value list decrypted into
 // Values; ErrNotFound when the project has no secret of that name.
 func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
-	return d.fetchSecret(ctx, projectID, name)
+	var secret SecretRecord
+	err := d.gdb.WithContext(ctx).
+		Where("project_id = ? AND name = ?", projectID, name).
+		First(&secret).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
+		}
+		return SecretRecord{}, err
+	}
+	values, err := d.decodeValues(secret.Value)
+	if err != nil {
+		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
+	}
+	secret.Values = values
+	return secret, nil
 }
 
 // AddSecret stores a new secret for a project; ErrSecretExists on name conflict.
@@ -139,7 +121,7 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if len(secret.Values) == 0 {
 		return fmt.Errorf("secret %q: requires at least one value", secret.Name)
 	}
-	stored, values, err := d.sealValues(secret.Name, secret.Values)
+	stored, values, err := d.encodeValues(secret.Name, secret.Values)
 	if err != nil {
 		return err
 	}
@@ -160,7 +142,7 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 	if len(values) == 0 {
 		return SecretRecord{}, errors.New("secret requires a value")
 	}
-	secret, err := d.fetchSecret(ctx, projectID, name)
+	secret, err := d.Secret(ctx, projectID, name)
 	if err != nil {
 		return SecretRecord{}, err
 	}
@@ -172,7 +154,7 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 		}
 		merged = append(merged, v)
 	}
-	stored, merged, err := d.sealValues(name, merged)
+	stored, merged, err := d.encodeValues(name, merged)
 	if err != nil {
 		return SecretRecord{}, err
 	}

@@ -179,7 +179,11 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			}
 		}
 
-		hostIDs, err := ensureRunHosts(tx, projectID, in.Run, runHostNames(in), run.FinishedAt)
+		playbookID, err := ensurePlaybook(tx, projectID, in.Run.Playbook, in.Run.Inventory)
+		if err != nil {
+			return err
+		}
+		hostIDs, err := ensureRunHosts(tx, playbookID, runHostNames(in), run.FinishedAt)
 		if err != nil {
 			return err
 		}
