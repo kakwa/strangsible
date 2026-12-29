@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/jobqueue"
 	"github.com/kakwa/strangsible/model"
 	"go.uber.org/zap"
@@ -25,7 +26,6 @@ func TriggerRun(ctx context.Context, st store.Store, enq jobqueue.RunEnqueuer, r
 	record := store.RunRecord{
 		Project:  req.Project,
 		Playbook: req.Playbook,
-		Comment:  req.Comment,
 		Limit:    req.Limit,
 		Check:    req.Check,
 		State:    store.RunStateQueued,
@@ -56,7 +56,7 @@ func TriggerRun(ctx context.Context, st store.Store, enq jobqueue.RunEnqueuer, r
 
 // dropOrphanedRun removes a run record whose queued job was never inserted. A failure only leaves a queued record behind; it
 // must not mask the error the caller is answering with.
-func dropOrphanedRun(ctx context.Context, st store.Store, lg *zap.SugaredLogger, runID uint64) {
+func dropOrphanedRun(ctx context.Context, st store.Store, lg *zap.SugaredLogger, runID uuid.UUID) {
 	if err := st.DeleteRun(ctx, runID); err != nil && !errors.Is(err, store.ErrNotFound) && lg != nil {
 		lg.Warnw("failed to drop run record of a rejected run", "run", runID, "error", err)
 	}

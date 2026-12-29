@@ -74,10 +74,10 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 	if record.LastRuns == nil {
 		record.LastRuns = make(map[string]store.HostRunRecord)
 	}
-	if current, ok := record.LastRuns[run.Playbook]; !ok || run.RunID > current.RunID {
+	if current, ok := record.LastRuns[run.Playbook]; !ok || run.RunID.String() > current.RunID.String() {
 		record.LastRuns[run.Playbook] = run
 	}
-	if record.LastRun == nil || run.RunID > record.LastRun.RunID {
+	if record.LastRun == nil || run.RunID.String() > record.LastRun.RunID.String() {
 		latest := run
 		record.LastRun = &latest
 	}
@@ -140,7 +140,7 @@ func (s *Server) ListHosts(c *echo.Context) error {
 		}
 		synthetic := syntheticHostRun(run, run.Limit)
 		if current, exists := filtered[pos].LastRuns[synthetic.Playbook]; exists &&
-			current.RunID >= synthetic.RunID {
+			current.RunID.String() >= synthetic.RunID.String() {
 			continue
 		}
 		mergeLatestRun(&filtered[pos], synthetic)
@@ -202,20 +202,20 @@ func (s *Server) HostRuns(c *echo.Context) error {
 	if err != nil {
 		return errInternal(err)
 	}
-	seen := make(map[uint64]bool, len(filtered))
+	seen := make(map[string]bool, len(filtered))
 	for _, run := range filtered {
-		seen[run.RunID] = true
+		seen[run.RunID.String()] = true
 	}
 	for _, run := range allRuns {
-		if seen[run.ID] || run.Project != project || run.Playbook != playbook ||
+		if seen[run.ID.String()] || run.Project != project || run.Playbook != playbook ||
 			run.Limit != c.Param("host") {
 			continue
 		}
 		filtered = append(filtered, syntheticHostRun(run, c.Param("host")))
 	}
-	sort.Slice(filtered, func(i, j int) bool { return filtered[i].RunID > filtered[j].RunID })
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].RunID.String() > filtered[j].RunID.String() })
 	page, err := paginate(r, filtered, 10,
-		func(run store.HostRunRecord) cursorKey { return numericKey(run.RunID) })
+		func(run store.HostRunRecord) cursorKey { return stringKey(run.RunID.String()) })
 	if err != nil {
 		return err
 	}

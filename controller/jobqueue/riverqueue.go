@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
@@ -67,7 +68,7 @@ type PlaybookRunArgs struct {
 	// Playbook is the job name within the project (.strangsible.yml name).
 	Playbook string `json:"playbook"`
 	// RunID is the store run this job executes. Empty for legacy callers.
-	RunID uint64 `json:"run_id,omitempty"`
+	RunID uuid.UUID `json:"run_id,omitempty"`
 	// Check requests Ansible's --check (dry-run) mode for this job.
 	Check bool `json:"check,omitempty"`
 }
@@ -80,7 +81,7 @@ type PlaybookWorker struct {
 	river.WorkerDefaults[PlaybookRunArgs]
 	// RunWithID executes the named playbook and records its result; it receives the store run ID and check-mode flag so
 	// the applier updates the record created at enqueue time.
-	RunWithID func(ctx context.Context, project, playbook string, runID uint64, check bool) error
+	RunWithID func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error
 }
 
 // Work implements river.Worker.
@@ -93,7 +94,7 @@ func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArg
 
 // backend is the common surface of the PostgreSQL and SQLite River clients.
 type backend interface {
-	EnqueueRun(context.Context, string, string, uint64, bool) (string, error)
+	EnqueueRun(context.Context, string, string, uuid.UUID, bool) (string, error)
 	CancelRun(context.Context, string) error
 	CancelStale(context.Context, time.Duration) (int64, error)
 	Start(context.Context) error
@@ -121,20 +122,20 @@ type Client struct {
 
 // Open connects at dsn (postgres:// selects PostgreSQL, anything else SQLite), applies River's migrations and builds a
 // client running at most workers concurrent runs; logger is dedicated to River's own logs.
-func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
+func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error, riverLogger *zap.Logger) (*Client, error) {
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
 	sugared := logging.WithComponent(riverLogger, logging.ComponentRiverQueue)
 	slogLogger := slog.New(newZapSlogHandler(sugared.Desugar().Core()))
 
 	if run == nil {
-		run = func(context.Context, string, string, uint64, bool) error {
+		run = func(context.Context, string, string, uuid.UUID, bool) error {
 			return fmt.Errorf("riverqueue: no run function configured")
 		}
 	}
 
 	var queue *Client
-	runWithResult := func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
+	runWithResult := func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error {
 		err := run(ctx, project, playbook, runID, check)
 		if queue == nil {
 			// Defensive: jobs only run after Start, which callers invoke
@@ -158,7 +159,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 	handler := &sshConnectionErrorHandler{}
 
 	riverWorkers := river.NewWorkers()
-	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
+	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error {
 		ctx = ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check)
 		return runWithResult(ctx, project, playbook, runID, check)
 	}})
@@ -430,7 +431,7 @@ type riverBackend[TTx any] struct {
 	close      func()
 }
 
-func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
 	res, err := b.client.Insert(ctx, PlaybookRunArgs{
 		Project: project, Playbook: playbook, RunID: runID, Check: check,
 	}, &river.InsertOpts{Queue: QueueName})
@@ -489,7 +490,7 @@ func sqliteQueryStale(db *sql.DB) func(context.Context, time.Duration) ([]int64,
 
 // EnqueueRun adds a job running the named playbook, carrying runID so the worker can mark the run record. Only one run
 // of a pair may be in flight: marked before insert, released when the run finishes, is canceled, or River gives up.
-func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
 	key := runKey(project, playbook)
 	c.mu.Lock()
 	if _, ok := c.inFlight[key]; ok {

@@ -40,37 +40,6 @@ func (SecretRecord) TableName() string { return "secrets" }
 // ErrSecretExists reports a secret-name conflict within one project.
 var ErrSecretExists = errors.New("secret already exists")
 
-// encodeValues trims the value list to MaxSecretValues, marshals it, and
-// encrypts it for at-rest storage, returning the stored blob and trimmed list.
-func (d *DB) encodeValues(name string, values []string) (string, []string, error) {
-	if len(values) > MaxSecretValues {
-		values = values[len(values)-MaxSecretValues:]
-	}
-	encoded, err := json.Marshal(values)
-	if err != nil {
-		return "", nil, fmt.Errorf("encode secret %q: %w", name, err)
-	}
-	stored, err := d.encValue(string(encoded))
-	if err != nil {
-		return "", nil, fmt.Errorf("encrypt secret %q: %w", name, err)
-	}
-	return stored, values, nil
-}
-
-// decodeValues decrypts the stored blob and parses the value list. A blob that
-// is not a JSON array is one value: pre-list records hold one plaintext value.
-func (d *DB) decodeValues(stored string) ([]string, error) {
-	raw, err := d.decValue(stored)
-	if err != nil {
-		return nil, err
-	}
-	var values []string
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
-		return []string{raw}, nil
-	}
-	return values, nil
-}
-
 // ListSecrets returns the secrets stored for one project, in name order,
 // with each secret's value list decrypted into Values.
 func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error) {
@@ -182,4 +151,35 @@ func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) er
 		return fmt.Errorf("secret %q: %w", name, ErrNotFound)
 	}
 	return nil
+}
+
+// encodeValues trims the value list to MaxSecretValues, marshals it, and
+// encrypts it for at-rest storage, returning the stored blob and trimmed list.
+func (d *DB) encodeValues(name string, values []string) (string, []string, error) {
+	if len(values) > MaxSecretValues {
+		values = values[len(values)-MaxSecretValues:]
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode secret %q: %w", name, err)
+	}
+	stored, err := d.encValue(string(encoded))
+	if err != nil {
+		return "", nil, fmt.Errorf("encrypt secret %q: %w", name, err)
+	}
+	return stored, values, nil
+}
+
+// decodeValues decrypts the stored blob and parses the value list. A blob that
+// is not a JSON array is one value: pre-list records hold one plaintext value.
+func (d *DB) decodeValues(stored string) ([]string, error) {
+	raw, err := d.decValue(stored)
+	if err != nil {
+		return nil, err
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		return []string{raw}, nil
+	}
+	return values, nil
 }

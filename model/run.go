@@ -4,66 +4,54 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 // RunRecord is one playbook execution: the runs-table row and the Store record.
 // Per-host results live in host_runs; ordered task outcomes in task_run_results.
 type RunRecord struct {
-	ID uint64 `gorm:"primaryKey" json:"id"`
-	// ProjectID links the run to its project so deleting a project removes its
-	// history; filled by CreateRun and SaveRun. ProjectRef is the associated row.
-	ProjectID    *uint64   `gorm:"index"`
-	ProjectRef   *Project  `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
-	Project      string    `gorm:"size:255;index" json:"project"`
-	Playbook     string    `gorm:"size:512;index" json:"playbook"`
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `gorm:"index" json:"finished_at"`
-	DurationMS   int64     `json:"duration_ms"`
-	ExitCode     int       `json:"exit_code"`
-	Success      bool      `json:"success"`
-	Hosts        int       `json:"hosts"`
-	ChangedHosts int       `json:"changed_hosts"`
-	FailedHosts  int       `json:"failed_hosts"`
-	// UnreachableHosts counts hosts ansible could not reach at all; ansible exits 4
-	// for them, so they are never part of a successful run nor failed hosts.
-	UnreachableHosts int    `json:"unreachable_hosts"`
-	State            string `gorm:"size:32;index" json:"state,omitempty"`
-	// Canceled records when cancellation was requested for the run.
-	Canceled bool `json:"canceled,omitempty"`
-	// Check records a dry run triggered with --check.
-	Check bool `json:"check,omitempty"`
-	// Comment is the optional note supplied by a manual trigger.
-	Comment string `gorm:"size:1024" json:"comment,omitempty"`
-	// Limit is the Ansible host pattern this run was restricted to. Host-scoped
-	// triggers always set it to the host named in the URL.
-	Limit string `gorm:"column:host_limit;size:512" json:"limit,omitempty"`
-	// JobID is the queue job that executes this run, when available.
-	JobID string `gorm:"size:64;index" json:"job_id,omitempty"`
-	// Inventory is the inventory file/path used by this run. Together with
-	// Project and Playbook it identifies a host's context.
-	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
-	// ErrorMessage explains the failure, with the captured output tail when available;
-	// it survives per-task rows so result-less failures stay diagnosable.
-	ErrorMessage string `gorm:"column:error_message;type:text" json:"error,omitempty"`
+	ID               uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ProjectID        *uint64   `gorm:"index"`
+	PlaybookID       *uint64   `gorm:"index"`
+	Project          string    `gorm:"size:255;index" json:"project"`
+	Playbook         string    `gorm:"size:512;index" json:"playbook"`
+	StartedAt        time.Time `json:"started_at"`
+	FinishedAt       time.Time `gorm:"index" json:"finished_at"`
+	DurationMS       int64     `json:"duration_ms"`
+	ExitCode         int       `json:"exit_code"`
+	Success          bool      `json:"success"`
+	Hosts            int       `json:"hosts"`
+	ChangedHosts     int       `json:"changed_hosts"`
+	FailedHosts      int       `json:"failed_hosts"`
+	UnreachableHosts int       `json:"unreachable_hosts"`
+	State            string    `gorm:"size:32;index" json:"state,omitempty"`
+	Canceled         bool      `json:"canceled,omitempty"`
+	Check            bool      `json:"check,omitempty"`
+	Limit            string    `gorm:"column:host_limit;size:512" json:"limit,omitempty"`
+	JobID            string    `gorm:"size:64;index" json:"job_id,omitempty"`
+	ErrorMessage     string    `gorm:"column:error_message;type:text" json:"error,omitempty"`
 }
 
 func (RunRecord) TableName() string { return "runs" }
 
-// runIDCounter allocates run IDs before the database assigns them. Runs are
-// created before their queue job is inserted, so the ID must come from here.
-var runIDCounter atomic.Uint64
-
-func init() {
-	runIDCounter.Store(uint64(time.Now().UnixNano()))
+func newRunID() (uuid.UUID, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("generate run ID: %w", err)
+	}
+	return id, nil
 }
 
 func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
-	if in.ID == 0 {
-		in.ID = runIDCounter.Add(1)
+	if in.ID == uuid.Nil {
+		id, err := newRunID()
+		if err != nil {
+			return err
+		}
+		in.ID = id
 	}
 	if in.StartedAt.IsZero() {
 		in.StartedAt = time.Now().UTC()
@@ -71,10 +59,8 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 	if in.State == "" {
 		in.State = RunStateQueued
 	}
-	// The FK to projects requires a project row first; create the placeholder when
-	// the startup sync has not run yet (tests, ad-hoc projects).
 	if in.ProjectID == nil {
-		id, err := ensureProject(d.gdb.WithContext(ctx), in.Project)
+		id, err := d.ProjectID(ctx, in.Project)
 		if err != nil {
 			return err
 		}
@@ -95,8 +81,8 @@ func runUpdates(r RunRecord) map[string]any {
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
 		"failed_hosts": r.FailedHosts, "unreachable_hosts": r.UnreachableHosts,
 		"state":    r.State,
-		"canceled": r.Canceled, "check": r.Check, "comment": r.Comment,
-		"host_limit": r.Limit, "job_id": r.JobID, "inventory": r.Inventory,
+		"canceled": r.Canceled, "check": r.Check,
+		"host_limit": r.Limit, "job_id": r.JobID,
 		"error_message": r.ErrorMessage,
 	}
 }
@@ -114,7 +100,7 @@ func (d *DB) UpdateRun(ctx context.Context, in RunRecord) error {
 
 // deleteRuns removes the runs and their dependent rows explicitly (SQLite does
 // not enforce FKs): task-state links are cleared, host runs and results deleted.
-func deleteRuns(tx *gorm.DB, ids []uint64) (hostRuns, taskResults, runs int64, err error) {
+func deleteRuns(tx *gorm.DB, ids []uuid.UUID) (hostRuns, taskResults, runs int64, err error) {
 	if err := tx.Model(&TaskState{}).Where("last_run_id IN ?", ids).
 		Update("last_run_id", nil).Error; err != nil {
 		return 0, 0, 0, fmt.Errorf("clear task state run links: %w", err)
@@ -136,9 +122,9 @@ func deleteRuns(tx *gorm.DB, ids []uint64) (hostRuns, taskResults, runs int64, e
 	return hostRuns, taskResults, res.RowsAffected, nil
 }
 
-func (d *DB) DeleteRun(ctx context.Context, id uint64) error {
+func (d *DB) DeleteRun(ctx context.Context, id uuid.UUID) error {
 	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		_, _, runs, err := deleteRuns(tx, []uint64{id})
+		_, _, runs, err := deleteRuns(tx, []uuid.UUID{id})
 		if err != nil {
 			return err
 		}
@@ -152,18 +138,35 @@ func (d *DB) DeleteRun(ctx context.Context, id uint64) error {
 func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	// Allocate an ID here too so inserting a completed run directly cannot collide
 	// with IDs assigned earlier in the same database.
-	if in.Run.ID == 0 {
-		in.Run.ID = runIDCounter.Add(1)
-	}
-	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Resolved before the run row is inserted or updated: the foreign key
-		// to projects requires the project to exist first.
-		projectID, err := ensureProject(tx, in.Run.Project)
+	if in.Run.ID == uuid.Nil {
+		id, err := newRunID()
 		if err != nil {
 			return err
 		}
+		in.Run.ID = id
+	}
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var project Project
+		if err := tx.Where("name = ?", in.Run.Project).First(&project).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("project %q: %w", in.Run.Project, ErrNotFound)
+			}
+			return err
+		}
 		if in.Run.ProjectID == nil {
-			in.Run.ProjectID = &projectID
+			in.Run.ProjectID = &project.ID
+		}
+
+		var pb Playbook
+		if err := tx.Where("project_id = ? AND name = ?", project.ID, in.Run.Playbook).First(&pb).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("playbook %q in project %q: %w", in.Run.Playbook, in.Run.Project, ErrNotFound)
+			}
+			return err
+		}
+
+		if in.Run.PlaybookID == nil {
+			in.Run.PlaybookID = &pb.ID
 		}
 
 		run, err := finalizeRun(tx, in.Run)
@@ -179,11 +182,7 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			}
 		}
 
-		playbookID, err := ensurePlaybook(tx, projectID, in.Run.Playbook, in.Run.Inventory)
-		if err != nil {
-			return err
-		}
-		hostIDs, err := ensureRunHosts(tx, playbookID, runHostNames(in), run.FinishedAt)
+		hostIDs, err := ensureRunHosts(tx, pb.ID, runHostNames(in), run.FinishedAt)
 		if err != nil {
 			return err
 		}
@@ -219,11 +218,8 @@ func finalizeRun(tx *gorm.DB, run RunRecord) (RunRecord, error) {
 		if run.JobID == "" {
 			run.JobID = existing.JobID
 		}
-		// Comment and host limit are set at queue time; the worker builds a fresh
-		// RunRecord, so keep the originals unless the caller supplies new ones.
-		if run.Comment == "" {
-			run.Comment = existing.Comment
-		}
+		// Host limit is set at queue time; the worker builds a fresh
+		// RunRecord, so keep the original unless the caller supplies a new one.
 		if run.Limit == "" {
 			run.Limit = existing.Limit
 		}
@@ -273,11 +269,11 @@ func (d *DB) ListRuns(ctx context.Context, limit int) ([]RunRecord, error) {
 	return runs, nil
 }
 
-func (d *DB) Run(ctx context.Context, id uint64) (RunRecord, error) {
+func (d *DB) Run(ctx context.Context, id uuid.UUID) (RunRecord, error) {
 	var run RunRecord
-	if err := d.gdb.WithContext(ctx).First(&run, id).Error; err != nil {
+	if err := d.gdb.WithContext(ctx).First(&run, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return RunRecord{}, fmt.Errorf("run %d: %w", id, ErrNotFound)
+			return RunRecord{}, fmt.Errorf("run %s: %w", id, ErrNotFound)
 		}
 		return RunRecord{}, err
 	}
@@ -293,7 +289,7 @@ func (d *DB) PruneRuns(ctx context.Context, project string, policy RetentionPoli
 	}
 
 	type candidate struct {
-		ID         uint64
+		ID         uuid.UUID
 		StartedAt  time.Time
 		FinishedAt time.Time
 	}
@@ -308,7 +304,7 @@ func (d *DB) PruneRuns(ctx context.Context, project string, policy RetentionPoli
 	}
 
 	cutoff := time.Now().UTC().Add(-policy.MaxAge)
-	ids := make([]uint64, 0, len(rows))
+	ids := make([]uuid.UUID, 0, len(rows))
 	keptCount := 0
 	for _, r := range rows {
 		remove := false

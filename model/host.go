@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -107,7 +108,7 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 			TaskCounters: r.TaskCounters,
 		}
 		record.LastRuns[r.Playbook] = run
-		if record.LastRun == nil || run.RunID > record.LastRun.RunID {
+		if record.LastRun == nil || run.RunID.String() > record.LastRun.RunID.String() {
 			latest := run
 			record.LastRun = &latest
 		}
@@ -153,7 +154,7 @@ func ensureRunHosts(tx *gorm.DB, playbookID uint64, names []string, seenAt time.
 
 // saveHostRecaps writes the per-host recap row, refreshing each host's latest
 // appearance and facts; per-task history is written by saveTaskResults.
-func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]uint64) error {
+func saveHostRecaps(tx *gorm.DB, in RunInput, runID uuid.UUID, hostIDs map[string]uint64) error {
 	for _, h := range in.Hosts {
 		status := "ok"
 		switch {

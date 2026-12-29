@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller"
 	"github.com/kakwa/strangsible/controller/jobqueue"
 	"github.com/kakwa/strangsible/model"
@@ -29,7 +29,7 @@ type runTriggerRequest struct {
 // was inserted.
 type runTriggerResponse struct {
 	Status   string `json:"status"`
-	RunID    uint64 `json:"run_id"`
+	RunID    uuid.UUID `json:"run_id"`
 	Project  string `json:"project"`
 	Playbook string `json:"playbook"`
 	Check    bool   `json:"check,omitempty"`
@@ -102,21 +102,21 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 	if s.ctl.Store == nil {
 		return store.RunRecord{}, errRunHistoryStoreUnavailable()
 	}
-	id, err := strconv.ParseUint(c.Param("run"), 10, 64)
+	id, err := uuid.Parse(c.Param("run"))
 	if err != nil {
 		return store.RunRecord{}, errInvalidRunID(c.Param("run"))
 	}
 	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("unknown run %d", id))
+			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("unknown run %s", id))
 		}
 		return store.RunRecord{}, errInternal(err)
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	if run.Project != project || run.Playbook != playbook {
 		return store.RunRecord{}, errUnknownRun(
-			fmt.Sprintf("run %d does not belong to project %q / playbook %q", id, project, playbook))
+			fmt.Sprintf("run %s does not belong to project %q / playbook %q", id, project, playbook))
 	}
 	if host != "" {
 		// A host-scoped trigger stores the host as the run's limit, so a
@@ -135,7 +135,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 			}
 		}
 		if !found {
-			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("run %d has no result for host %q", id, host))
+			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("run %s has no result for host %q", id, host))
 		}
 	}
 	return run, nil
@@ -144,7 +144,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 // runDetailResponse is one run's full payload: metadata plus per-task results.
 // Tasks is never nil; runs without results carry an empty list.
 type runDetailResponse struct {
-	ID               uint64                `json:"id"`
+	ID               uuid.UUID             `json:"id"`
 	Project          string                `json:"project"`
 	Playbook         string                `json:"playbook"`
 	StartedAt        time.Time             `json:"started_at"`
@@ -195,7 +195,7 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		Hosts: run.Hosts, ChangedHosts: run.ChangedHosts, FailedHosts: run.FailedHosts,
 		UnreachableHosts: run.UnreachableHosts,
 		State:            run.State, Canceled: run.Canceled, Check: run.Check,
-		Comment: run.Comment, Limit: run.Limit, Inventory: run.Inventory,
+		Limit: run.Limit,
 		Error: run.ErrorMessage,
 		Tasks: tasks,
 	}
@@ -206,7 +206,7 @@ func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskR
 	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), run.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, errUnknownRun(fmt.Sprintf("unknown run %d", run.ID))
+			return nil, errUnknownRun(fmt.Sprintf("unknown run %s", run.ID))
 		}
 		return nil, errInternal(err)
 	}
@@ -280,7 +280,7 @@ func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 		infos = append(infos, newRunInfo(run))
 	}
 	page, err := paginate(c.Request(), infos, defaultListLimit,
-		func(run runInfo) cursorKey { return numericKey(run.ID) })
+		func(run runInfo) cursorKey { return stringKey(run.ID.String()) })
 	if err != nil {
 		return err
 	}

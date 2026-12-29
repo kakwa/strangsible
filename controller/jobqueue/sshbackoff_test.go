@@ -18,7 +18,7 @@ import (
 // jobRowFor builds a job row whose encoded args name the given pair, the way
 // River hands job state to the error handler.
 func jobRowFor(project, playbook string) *rivertype.JobRow {
-	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: 42})
+	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: "42"})
 	if err != nil {
 		panic(err)
 	}

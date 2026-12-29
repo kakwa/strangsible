@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -13,7 +14,7 @@ import (
 // only the latest state per host/task, this table preserves every run's rows.
 type TaskRunResult struct {
 	ID         uint64 `gorm:"primaryKey"`
-	RunID      uint64 `gorm:"index"`
+	RunID      uuid.UUID `gorm:"type:uuid;index"`
 	HostID     uint64
 	Task       string `gorm:"size:512"`
 	Status     string
@@ -65,11 +66,11 @@ func saveTaskResults(tx *gorm.DB, in RunInput, run RunRecord, hostIDs map[string
 	return changed, nil
 }
 
-func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error) {
+func (d *DB) RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error) {
 	var run RunRecord
-	if err := d.gdb.WithContext(ctx).Select("id").First(&run, runID).Error; err != nil {
+	if err := d.gdb.WithContext(ctx).Select("id").First(&run, "id = ?", runID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("run %d: %w", runID, ErrNotFound)
+			return nil, fmt.Errorf("run %q: %w", runID, ErrNotFound)
 		}
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/utils/logging"
@@ -29,12 +30,12 @@ type runIDKey struct{}
 
 // WithRunID attaches the store run ID to a run's context so the applier can
 // update the record created when the job was enqueued.
-func WithRunID(ctx context.Context, id uint64) context.Context {
+func WithRunID(ctx context.Context, id uuid.UUID) context.Context {
 	return context.WithValue(ctx, runIDKey{}, id)
 }
 
-func runIDFrom(ctx context.Context) uint64 {
-	id, _ := ctx.Value(runIDKey{}).(uint64)
+func runIDFrom(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(runIDKey{}).(uuid.UUID)
 	return id
 }
 
@@ -291,7 +292,6 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		State:            state,
 		Canceled:         canceled,
 		Check:            check,
-		Inventory:        pb.Inventory,
 		ErrorMessage:     failureMessage(failure),
 	}
 
@@ -398,7 +398,7 @@ func playbookError(result Result) error {
 
 // logTaskEvents emits one structured event per task, grouping Ansible's
 // per-host results by task; failures additionally carry the play-level log.
-func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []TaskResult, errs []store.PlaybookLog) {
+func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uuid.UUID, tasks []TaskResult, errs []store.PlaybookLog) {
 	baseFields := []any{
 		"run", runID,
 		"project", pb.ProjectName,
@@ -463,8 +463,8 @@ func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []Tas
 
 // prepareRun marks the enqueued run as running and returns its host pattern;
 // a missing record or store error is only logged, the run still proceeds.
-func (a *Ansible) prepareRun(ctx context.Context, id uint64, started time.Time) string {
-	if id == 0 || a.store == nil {
+func (a *Ansible) prepareRun(ctx context.Context, id uuid.UUID, started time.Time) string {
+	if id == uuid.Nil || a.store == nil {
 		return ""
 	}
 	record, err := a.store.Run(ctx, id)

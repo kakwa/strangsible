@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
@@ -264,7 +265,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Playbook runs flow through a postgres-backed River queue; a River client in this process
 	// dispatches them to the worker pool, and the scheduler below decides when each pair runs.
-	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
+	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error {
 		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), project, playbook)
 	}, riverLG)
 	if err != nil {

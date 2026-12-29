@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
@@ -59,7 +59,7 @@ type playbookInfo struct {
 	Playbook         string     `json:"playbook"`
 	Inventory        string     `json:"inventory"`
 	LastStatus       string     `json:"last_status,omitempty"`
-	LastRunID        uint64     `json:"last_run_id,omitempty"`
+	LastRunID        uuid.UUID  `json:"last_run_id,omitempty"`
 	LastRunAt        *time.Time `json:"last_run_at,omitempty"`
 	Hosts            int        `json:"hosts"`
 	FailedHosts      int        `json:"failed_hosts"`
@@ -251,7 +251,7 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 
 // runInfo is the run summary used by the run list endpoints.
 type runInfo struct {
-	ID               uint64    `json:"id"`
+	ID               uuid.UUID `json:"id"`
 	Playbook         string    `json:"playbook"`
 	StartedAt        time.Time `json:"started_at"`
 	FinishedAt       time.Time `json:"finished_at"`
@@ -282,7 +282,7 @@ func newRunInfo(run store.RunRecord) runInfo {
 		ExitCode: run.ExitCode, Success: run.Success, State: run.State,
 		Hosts: run.Hosts, FailedHosts: run.FailedHosts,
 		UnreachableHosts: run.UnreachableHosts, Check: run.Check,
-		Comment: run.Comment, Limit: run.Limit,
+		Limit: run.Limit,
 	}
 }
 
@@ -332,19 +332,19 @@ func (s *Server) ProjectRun(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := strconv.ParseUint(c.Param("run"), 10, 64)
+	id, err := uuid.Parse(c.Param("run"))
 	if err != nil {
 		return errInvalidRunID(c.Param("run"))
 	}
 	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownRun(fmt.Sprintf("unknown run %d", id))
+			return errUnknownRun(fmt.Sprintf("unknown run %s", id))
 		}
 		return errInternal(err)
 	}
 	if run.Project != t.Name {
-		return errUnknownRun(fmt.Sprintf("run %d does not belong to project %q", id, t.Name))
+		return errUnknownRun(fmt.Sprintf("run %s does not belong to project %q", id, t.Name))
 	}
 	tasks, err := s.runTasksOf(c, run)
 	if err != nil {

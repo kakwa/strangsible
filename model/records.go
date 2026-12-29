@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // ErrNotFound is returned by Store lookups when no record has that ID.
@@ -54,7 +56,7 @@ type TaskCounters struct {
 // HostRunRecord is a host's recap line for one run, joined with the run. The
 // seven recap counters are the shared TaskCounters.
 type HostRunRecord struct {
-	RunID      uint64    `json:"run_id"`
+	RunID      uuid.UUID `json:"run_id"`
 	Project    string    `json:"project"`
 	Host       string    `json:"host"`
 	Playbook   string    `json:"playbook"`
@@ -72,7 +74,7 @@ type TaskStateRecord struct {
 	Host          string     `json:"host"`
 	Task          string     `json:"task"`
 	Status        string     `json:"status"`
-	LastRunID     uint64     `json:"last_run_id"`
+	LastRunID     uuid.UUID  `json:"last_run_id"`
 	LastRunAt     time.Time  `json:"last_run_at"`
 	LastChangedAt *time.Time `json:"last_changed_at,omitempty"`
 	LastDiff      string     `json:"last_diff,omitempty"`
@@ -83,7 +85,7 @@ type TaskStateRecord struct {
 // TaskStateRecord (the latest state), every run keeps its own result rows.
 type TaskRunRecord struct {
 	ID         uint64    `json:"id"`
-	RunID      uint64    `json:"run_id"`
+	RunID      uuid.UUID `json:"run_id"`
 	Project    string    `json:"project"`
 	Host       string    `json:"host"`
 	Task       string    `json:"task"`
@@ -139,11 +141,11 @@ type Store interface {
 	UpdateRun(ctx context.Context, in RunRecord) error
 	// DeleteRun removes one run with its per-run host and task rows and clears
 	// any task-state link; used for runs whose queue job was never inserted.
-	DeleteRun(ctx context.Context, id uint64) error
+	DeleteRun(ctx context.Context, id uuid.UUID) error
 	// ListRuns returns up to limit runs, newest first.
 	ListRuns(ctx context.Context, limit int) ([]RunRecord, error)
 	// Run returns one run by ID.
-	Run(ctx context.Context, id uint64) (RunRecord, error)
+	Run(ctx context.Context, id uuid.UUID) (RunRecord, error)
 	// ListHosts returns all known hosts.
 	ListHosts(ctx context.Context) ([]HostRecord, error)
 	// HostRuns returns up to limit of the host's runs (across all projects),
@@ -154,7 +156,7 @@ type Store interface {
 	HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error)
 	// RunTasks returns every per-task result recorded for one run, in the
 	// order the tasks completed during that run.
-	RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error)
+	RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error)
 	// PruneRuns deletes finished runs of one project per the policy (queued and
 	// running are kept), removing their per-run host and task rows as well.
 	PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error)

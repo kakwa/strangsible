@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	cfg "github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/version"
 	. "github.com/onsi/ginkgo/v2"
@@ -142,31 +143,38 @@ var _ = Describe("SQLite round trip", func() {
 		t3 := t2.Add(24 * time.Hour)
 
 		// Unique-constraint translation must hold on SQLite as on PostgreSQL.
-		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "acme"}})).ToNot(HaveOccurred())
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "acme"}, {Name: "home"}})).ToNot(HaveOccurred())
 		_, err = d.ProjectID(ctx, "acme")
 		Expect(err).ToNot(HaveOccurred())
 		err = d.gdb.WithContext(ctx).Create(&Project{Name: "acme"}).Error
 		Expect(errors.Is(err, gorm.ErrDuplicatedKey)).To(BeTrue())
 
 		save := func(rec RunRecord, hosts []HostRunRecord, tasks []TaskStateRecord,
-			facts map[string]json.RawMessage) (uint64, error) {
+			facts map[string]json.RawMessage) (uuid.UUID, error) {
 			// The queue worker finalizes runs; mark them completed so retention
 			// may consider them.
 			rec.StartedAt = rec.FinishedAt.Add(-10 * time.Second)
 			rec.State = RunStateCompleted
 			in := RunInput{Run: rec, Hosts: hosts, Tasks: tasks, Facts: facts}
 			if err := d.CreateRun(ctx, &in.Run); err != nil {
-				return 0, err
+				return uuid.Nil, err
+			}
+			pid, err := d.ProjectID(ctx, rec.Project)
+			if err != nil {
+				return uuid.Nil, err
+			}
+			if _, err := ensurePlaybook(d.gdb.WithContext(ctx), pid, rec.Playbook, ""); err != nil {
+				return uuid.Nil, err
 			}
 			if err := d.SaveRun(ctx, in); err != nil {
-				return 0, err
+				return uuid.Nil, err
 			}
 			return in.Run.ID, nil
 		}
 
 		// Run 1: two hosts in one context.
 		r1, err := save(
-			RunRecord{Project: "home", Playbook: "site.yml", Inventory: "inv/one",
+			RunRecord{Project: "home", Playbook: "site.yml",
 				FinishedAt: t1, DurationMS: 10000, ExitCode: 0, Success: true,
 				Hosts: 2, ChangedHosts: 1},
 			[]HostRunRecord{
@@ -183,7 +191,7 @@ var _ = Describe("SQLite round trip", func() {
 
 		// Run 2: same hostname, different playbook context, with refreshed facts.
 		r2, err := save(
-			RunRecord{Project: "home", Playbook: "site2.yml", Inventory: "inv/two",
+			RunRecord{Project: "home", Playbook: "site2.yml",
 				FinishedAt: t2, DurationMS: 5000, ExitCode: 0, Success: true, Hosts: 1},
 			[]HostRunRecord{{Project: "home", Host: "web1", Status: "ok", Ok: 5}},
 			nil,
@@ -194,7 +202,7 @@ var _ = Describe("SQLite round trip", func() {
 		// Run 3: back in run 1's context; only db1 answers the recap, so web1's
 		// state is left untouched.
 		r3, err := save(
-			RunRecord{Project: "home", Playbook: "site.yml", Inventory: "inv/one",
+			RunRecord{Project: "home", Playbook: "site.yml",
 				FinishedAt: t3, DurationMS: 7000, ExitCode: 2, Success: false,
 				Hosts: 1, FailedHosts: 1},
 			[]HostRunRecord{{Project: "home", Host: "db1", Status: "failed", Ok: 4, Failed: 1}},
@@ -294,6 +302,9 @@ var _ = Describe("DeleteRun", func() {
 		defer d.Close()
 
 		ctx := context.Background()
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{
+			{Name: "home", Playbooks: []cfg.PlaybookConfig{{Name: "site.yml"}}},
+		})).To(Succeed())
 		rec := RunRecord{Project: "home", Playbook: "site.yml", State: RunStateQueued}
 		Expect(d.CreateRun(ctx, &rec)).ToNot(HaveOccurred())
 		Expect(d.SaveRun(ctx, RunInput{
@@ -331,6 +342,9 @@ var _ = Describe("SaveRun retry", func() {
 		Expect(err).ToNot(HaveOccurred())
 		defer d.Close()
 
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{
+			{Name: "home", Playbooks: []cfg.PlaybookConfig{{Name: "site.yml"}}},
+		})).To(Succeed())
 		run := RunRecord{
 			Project: "home", Playbook: "site.yml", FinishedAt: time.Now().UTC(),
 			ExitCode: 2, Success: false, Hosts: 2,

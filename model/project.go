@@ -16,10 +16,9 @@ type Project struct {
 	Name      string     `gorm:"size:255;not null;uniqueIndex"`
 	Path      string     `gorm:"size:1024"`
 	Options   []byte     `gorm:"type:jsonb"`
-	Playbooks []byte     `gorm:"type:jsonb"`
 	Settings  []byte     `gorm:"type:jsonb"`
 	Schedule  string     `gorm:"size:255"`
-	PlaybookR []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Playbooks []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
 
 func (Project) TableName() string { return "projects" }
@@ -56,18 +55,14 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 		Path: t.Path, Git: t.Git, Retention: t.Retention, HostCleanup: t.HostCleanup,
 		Vars: t.Vars,
 	}
-	playbooks := t.Playbooks
-	if playbooks == nil {
-		playbooks = []cfg.PlaybookConfig{}
-	}
-	optionsB, playbooksB, settingsB := jsonBytes(options), jsonBytes(playbooks), jsonBytes(settings)
+	optionsB, settingsB := jsonBytes(options), jsonBytes(settings)
 
 	var project Project
 	err := tx.Where("name = ?", t.Name).First(&project).Error
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		project = Project{Name: t.Name, Path: t.Path, Options: optionsB,
-			Playbooks: playbooksB, Settings: settingsB, Schedule: t.Schedule,
+			Settings: settingsB, Schedule: t.Schedule,
 		}
 		if err := tx.Create(&project).Error; err != nil {
 			return fmt.Errorf("insert project %q: %w", t.Name, err)
@@ -76,10 +71,15 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 		return err
 	default:
 		if err := tx.Model(&project).Updates(map[string]any{
-			"path": t.Path, "options": optionsB, "playbooks": playbooksB,
+			"path": t.Path, "options": optionsB,
 			"settings": settingsB, "schedule": t.Schedule,
 		}).Error; err != nil {
 			return fmt.Errorf("update project %q: %w", t.Name, err)
+		}
+	}
+	for _, pb := range t.Playbooks {
+		if _, err := ensurePlaybook(tx, project.ID, pb.Name, pb.Inventory); err != nil {
+			return err
 		}
 	}
 	if err := d.syncSSHKeys(tx, project.ID, t.SSHKeys); err != nil {
@@ -118,24 +118,6 @@ func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
 			return 0, fmt.Errorf("project %q: %w", name, ErrNotFound)
 		}
 		return 0, err
-	}
-	return project.ID, nil
-}
-
-// ensureProject returns the project ID for a run's project, creating a
-// placeholder when a run arrives before the startup sync (tests, ad-hoc).
-func ensureProject(tx *gorm.DB, name string) (uint64, error) {
-	var project Project
-	err := tx.Where("name = ?", name).First(&project).Error
-	if err == nil {
-		return project.ID, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, err
-	}
-	project = Project{Name: name, Options: []byte("{}"), Playbooks: []byte("[]"), Settings: []byte("{}")}
-	if err := tx.Create(&project).Error; err != nil {
-		return 0, fmt.Errorf("insert project %q: %w", name, err)
 	}
 	return project.ID, nil
 }

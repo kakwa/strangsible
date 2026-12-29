@@ -483,7 +483,7 @@ func saveRun(
 		exitCode = 2
 	}
 	run := store.RunRecord{
-		Project: project.Name, Playbook: pb.Name, Inventory: pb.Inventory,
+		Project: project.Name, Playbook: pb.Name,
 		StartedAt: started, FinishedAt: finished,
 		DurationMS: finished.Sub(started).Milliseconds(), ExitCode: exitCode,
 		Success: !fail, Hosts: len(hosts), ChangedHosts: changedHosts,
