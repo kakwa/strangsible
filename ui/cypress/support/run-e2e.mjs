@@ -4,6 +4,7 @@
 // managed here: it is spawned before `cypress run` starts, the runner waits
 // for it to answer /api/v1/health, and it is killed when the run finishes.
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -36,10 +37,18 @@ function waitForHealth(timeoutMs) {
 }
 
 // Optional browser selection, e.g. CYPRESS_BROWSER=/usr/bin/chromium.
-// Unset means Cypress picks its default (Chrome in CI, Electron locally).
+// When unset, prefer an installed Chromium/Chrome binary to avoid Electron's
+// deprecation warning in Cypress 16+.
 const args = ['cypress', 'run']
-if (process.env.CYPRESS_BROWSER) {
-  args.push('--browser', process.env.CYPRESS_BROWSER)
+const browser =
+  process.env.CYPRESS_BROWSER ||
+  [
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].find((p) => fs.existsSync(p))
+if (browser) {
+  args.push('--browser', browser)
 }
 
 let code = 1
