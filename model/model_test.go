@@ -320,11 +320,10 @@ var _ = Describe("DeleteRun", func() {
 		Expect(d.gdb.WithContext(ctx).Model(&HostRun{}).
 			Where("run_id = ?", rec.ID).Count(&hostRuns).Error).To(Succeed())
 		Expect(hostRuns).To(BeZero(), "per-host rows should go with the run")
-		// The latest task state survives, but must not link to the deleted run.
-		var linked int64
-		Expect(d.gdb.WithContext(ctx).Model(&TaskState{}).
-			Where("last_run_id = ?", rec.ID).Count(&linked).Error).To(Succeed())
-		Expect(linked).To(BeZero(), "task states must not link to a deleted run")
+		var taskRuns int64
+		Expect(d.gdb.WithContext(ctx).Model(&TaskRun{}).
+			Where("run_id = ?", rec.ID).Count(&taskRuns).Error).To(Succeed())
+		Expect(taskRuns).To(BeZero(), "task runs should go with the run")
 		runs, err := d.ListRuns(ctx, 10)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(runs).To(BeEmpty())
@@ -376,7 +375,7 @@ var _ = Describe("SaveRun retry", func() {
 			return n
 		}
 		Expect(count(&HostRun{})).To(Equal(int64(1)))
-		Expect(count(&TaskRunResult{})).To(Equal(int64(1)))
+		Expect(count(&TaskRun{})).To(Equal(int64(1)))
 		history, err := d.HostRuns(ctx, "web1", 0)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(history).To(HaveLen(1))

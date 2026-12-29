@@ -240,8 +240,7 @@ func (d *DB) PruneHosts(ctx context.Context, project string, delay time.Duration
 			model any
 		}{
 			{"host runs", &HostRun{}},
-			{"task results", &TaskRunResult{}},
-			{"task states", &TaskState{}},
+			{"task runs", &TaskRun{}},
 		} {
 			if err := tx.Where("host_id IN ?", ids).Delete(table.model).Error; err != nil {
 				return fmt.Errorf("delete %s: %w", table.name, err)

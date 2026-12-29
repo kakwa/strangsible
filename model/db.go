@@ -118,7 +118,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	// projects, hosts or runs, so deleting a project removes all of its data.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Playbook{}, &Host{},
-		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
+		&RunRecord{}, &HostRun{}, &TaskRun{}, &TokenRecord{}, &SessionRecord{},
 		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &VersionRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
