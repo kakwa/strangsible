@@ -66,11 +66,11 @@ type SSHMergeModes struct {
 
 // ProjectSSHConfig holds all the SSH settings for git sync & hosts authentication
 type ProjectSSHConfig struct {
-	Modes         SSHMergeModes      `yaml:"modes,omitempty"`
-	KnownHostKeys []GitHostKeySpec   `yaml:"known_host_keys,omitempty"`
-	StaticKeys    []SSHKeySpec       `yaml:"static_keys,omitempty"`
+	Modes         SSHMergeModes        `yaml:"modes,omitempty"`
+	KnownHostKeys []GitHostKeySpec     `yaml:"known_host_keys,omitempty"`
+	StaticKeys    []SSHKeySpec         `yaml:"static_keys,omitempty"`
 	UserCAs       []SSHCertificateSpec `yaml:"user_cas,omitempty"`
-	HostCAs       []SSHHostKeySpec   `yaml:"host_cas,omitempty"`
+	HostCAs       []SSHHostKeySpec     `yaml:"host_cas,omitempty"`
 }
 
 // UnmarshalYAML accepts the `projects` list plus the legacy `collections` and `targets` lists.
@@ -104,14 +104,14 @@ func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
 // ProjectSpec is one project.yml entry. It points at the directory of an
 // Ansible project, which must contain a .strangsible.yml with named playbooks.
 type ProjectSpec struct {
-	Name        string             `yaml:"name"`
-	Path        string             `yaml:"path"`
-	Git         GitConfig          `yaml:"git,omitempty"`
-	Retention   RetentionConfig    `yaml:"retention,omitempty"`
-	HostCleanup HostCleanupConfig  `yaml:"host_cleanup,omitempty"`
-	Vars        map[string]string  `yaml:"vars,omitempty"`
+	Name        string            `yaml:"name"`
+	Path        string            `yaml:"path"`
+	Git         GitConfig         `yaml:"git,omitempty"`
+	Retention   RetentionConfig   `yaml:"retention,omitempty"`
+	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
+	Vars        map[string]string `yaml:"vars,omitempty"`
 	SSH         ProjectSSHConfig  `yaml:"ssh,omitempty"`
-	Roles       map[string]string  `yaml:"roles,omitempty"`
+	Roles       map[string]string `yaml:"roles,omitempty"`
 }
 
 // SSHKeySpec is one private key in project.yml.
@@ -124,11 +124,11 @@ type SSHKeySpec struct {
 
 // SSHCertificateSpec is one short-lived certificate authority in project.yml.
 type SSHCertificateSpec struct {
-	Name        string             `yaml:"name"`
-	Backend     CertificateBackend `yaml:"backend"`
-	TTL         string             `yaml:"ttl,omitempty"`
-	Principals  []string           `yaml:"principals,omitempty"`
-	KeyIDPrefix string             `yaml:"key_id_prefix,omitempty"`
+	Name        string               `yaml:"name"`
+	Backend     CertificateBackend   `yaml:"backend"`
+	TTL         string               `yaml:"ttl,omitempty"`
+	Principals  []string             `yaml:"principals,omitempty"`
+	KeyIDPrefix string               `yaml:"key_id_prefix,omitempty"`
 	Internal    *SSHCertInternalSpec `yaml:"internal,omitempty"`
 }
 
@@ -146,17 +146,17 @@ type SSHHostKeySpec struct {
 
 // GitConfig describes a project's upstream git repository.
 type GitConfig struct {
-	URL           string         `yaml:"url,omitempty"`
-	Ref           string         `yaml:"ref,omitempty"`
-	Branch        string         `yaml:"branch,omitempty"`
-	Token         string         `yaml:"token,omitempty"`
-	SSHKey        string         `yaml:"ssh_key,omitempty"`
-	HostKeyPolicy HostKeyPolicy  `yaml:"host_key_policy,omitempty"`
-	KnownHostsFile string        `yaml:"known_hosts_file,omitempty"`
-	CAFiles       []string       `yaml:"ca_files,omitempty"`
-	HostKeys      []GitHostKeySpec `yaml:"host_keys,omitempty"`
-	SyncInterval  time.Duration  `yaml:"sync_interval,omitempty"`
-	SubmodulesSync bool          `yaml:"submodules_sync,omitempty"`
+	URL            string           `yaml:"url,omitempty"`
+	Ref            string           `yaml:"ref,omitempty"`
+	Branch         string           `yaml:"branch,omitempty"`
+	Token          string           `yaml:"token,omitempty"`
+	SSHKey         string           `yaml:"ssh_key,omitempty"`
+	HostKeyPolicy  HostKeyPolicy    `yaml:"host_key_policy,omitempty"`
+	KnownHostsFile string           `yaml:"known_hosts_file,omitempty"`
+	CAFiles        []string         `yaml:"ca_files,omitempty"`
+	HostKeys       []GitHostKeySpec `yaml:"host_keys,omitempty"`
+	SyncInterval   time.Duration    `yaml:"sync_interval,omitempty"`
+	SubmodulesSync bool             `yaml:"submodules_sync,omitempty"`
 }
 
 // GitHostKeySpec is one host key of a project's git server.

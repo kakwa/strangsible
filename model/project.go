@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/kakwa/strangsible/config"
-	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Project is the database counterpart of one project.yml entry, replaced from
@@ -91,32 +88,6 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	return d.syncGitHostKeys(tx, project.ID, t.Git.HostKeys)
 }
 
-// syncGitHostKeys stores the git server keys declared trusted in project.yml
-// as approved, like syncSSHKeys; API decisions for other hosts are untouched.
-func (d *DB) syncGitHostKeys(tx *gorm.DB, projectID uint64, keys []cfg.GitHostKeySpec) error {
-	for _, key := range keys {
-		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey))
-		if err != nil {
-			return fmt.Errorf("sync git host key %q: %w", key.Host, err)
-		}
-		record := HostKeyRecord{
-			ProjectID:   projectID,
-			Host:        key.Host,
-			Fingerprint: ssh.FingerprintSHA256(pub),
-			PublicKey:   string(ssh.MarshalAuthorizedKey(pub)),
-			Status:      HostKeyApproved,
-			FirstSeen:   time.Now().UTC(),
-		}
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "project_id"}, {Name: "host"}},
-			DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "public_key", "status"}),
-		}).Create(&record).Error; err != nil {
-			return fmt.Errorf("sync git host key %q: %w", key.Host, err)
-		}
-	}
-	return nil
-}
-
 // deleteStaleProjects drops projects removed from the file, with their
 // hosts and history, so a reload cannot leave stale data behind.
 func deleteStaleProjects(tx *gorm.DB, kept map[string]struct{}) error {
@@ -135,6 +106,20 @@ func deleteStaleProjects(tx *gorm.DB, kept map[string]struct{}) error {
 		}
 	}
 	return nil
+}
+
+// ProjectID resolves a project name to the ID of its row. An unknown
+// name is ErrNotFound.
+func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
+	var project Project
+	err := d.gdb.WithContext(ctx).Where("name = ?", name).First(&project).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, fmt.Errorf("project %q: %w", name, ErrNotFound)
+		}
+		return 0, err
+	}
+	return project.ID, nil
 }
 
 // ensureProject returns the project ID for a run's project, creating a

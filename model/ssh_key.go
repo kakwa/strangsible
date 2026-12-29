@@ -32,20 +32,6 @@ func (SSHKeyRecord) TableName() string { return "ssh_keys" }
 // ErrSSHKeyExists reports a key-name conflict within one project.
 var ErrSSHKeyExists = errors.New("ssh key already exists")
 
-// ProjectID resolves a project name to the ID of its row. An unknown
-// name is ErrNotFound.
-func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
-	var project Project
-	err := d.gdb.WithContext(ctx).Where("name = ?", name).First(&project).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, fmt.Errorf("project %q: %w", name, ErrNotFound)
-		}
-		return 0, err
-	}
-	return project.ID, nil
-}
-
 // ListSSHKeys returns the keys stored for one project, in name order, with
 // the private key material and passphrases decrypted.
 func (d *DB) ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error) {

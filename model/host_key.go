@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kakwa/strangsible/config"
+	"golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -114,6 +116,32 @@ func (d *DB) RejectHostKey(ctx context.Context, projectID uint64, host string) e
 	}
 	if res.RowsAffected == 0 {
 		return ErrNoPendingHostKey
+	}
+	return nil
+}
+
+// syncGitHostKeys stores the git server keys declared trusted in project.yml
+// as approved, like syncSSHKeys; API decisions for other hosts are untouched.
+func (d *DB) syncGitHostKeys(tx *gorm.DB, projectID uint64, keys []cfg.GitHostKeySpec) error {
+	for _, key := range keys {
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey))
+		if err != nil {
+			return fmt.Errorf("sync git host key %q: %w", key.Host, err)
+		}
+		record := HostKeyRecord{
+			ProjectID:   projectID,
+			Host:        key.Host,
+			Fingerprint: ssh.FingerprintSHA256(pub),
+			PublicKey:   string(ssh.MarshalAuthorizedKey(pub)),
+			Status:      HostKeyApproved,
+			FirstSeen:   time.Now().UTC(),
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "project_id"}, {Name: "host"}},
+			DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "public_key", "status"}),
+		}).Create(&record).Error; err != nil {
+			return fmt.Errorf("sync git host key %q: %w", key.Host, err)
+		}
 	}
 	return nil
 }

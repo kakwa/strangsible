@@ -211,3 +211,13 @@ func jsonBytes(v any) []byte {
 	}
 	return b
 }
+
+// deref turns a nullable scan column into its zero value when the SQL join
+// produced no matching run.
+func deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
