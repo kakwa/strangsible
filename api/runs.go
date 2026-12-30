@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/queue"
 	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
@@ -75,7 +75,7 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 			Comment: req.Comment, Limit: req.Limit, Check: req.Check},
 		s.logger)
 	if err != nil {
-		return mapErr(err, jobqueue.ErrRunInFlight,
+		return mapErr(err, queue.ErrRunInFlight,
 			probConflict.new(fmt.Sprintf("a run of %s/%s is already in flight", project, playbook)))
 	}
 

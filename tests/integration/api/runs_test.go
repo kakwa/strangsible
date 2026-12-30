@@ -10,8 +10,8 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/queue"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -107,10 +107,10 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook stri
 	return "job-1", nil
 }
 
-func newRunTestServer(t GinkgoTInterface, st *store.DB, enq jobqueue.RunEnqueuer) *api.Server {
+func newRunTestServer(t GinkgoTInterface, st *store.DB, enq queue.RunEnqueuer) *api.Server {
 	t.Helper()
 	syncTestProjects(t, st)
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st, Enqueuer: enq}, nil, zap.NewNop())
 }
 
@@ -200,7 +200,7 @@ var _ = Describe("Playbook Run Trigger", func() {
 	It("answers 409 and drops the reserved run record when the pair is in flight", func() {
 		st := testutil.OpenDB(GinkgoT(), "api-trigger-inflight")
 		GinkgoT().Cleanup(func() { _ = st.Close() })
-		enq := &recordingEnqueuer{err: jobqueue.ErrRunInFlight}
+		enq := &recordingEnqueuer{err: queue.ErrRunInFlight}
 		s := newRunTestServer(GinkgoT(), st, enq)
 
 		rec := postJSON(GinkgoT(), s, siteRunsPath, `{"comment":"duplicate"}`, nil)

@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/queue"
 	"github.com/kakwa/strangsible/model"
 	"go.uber.org/zap"
 )
@@ -21,8 +21,8 @@ type RunRequest struct {
 }
 
 // TriggerRun creates a queued run record, enqueues the playbook job and stores the job ID on the record. When a run of the pair
-// is in flight the record is dropped and jobqueue.ErrRunInFlight is returned unchanged, so the caller decides how to answer.
-func TriggerRun(ctx context.Context, st *store.DB, enq jobqueue.RunEnqueuer, req RunRequest, lg *zap.SugaredLogger) (store.RunRecord, error) {
+// is in flight the record is dropped and queue.ErrRunInFlight is returned unchanged, so the caller decides how to answer.
+func TriggerRun(ctx context.Context, st *store.DB, enq queue.RunEnqueuer, req RunRequest, lg *zap.SugaredLogger) (store.RunRecord, error) {
 	record := store.RunRecord{
 		Project:  req.Project,
 		Playbook: req.Playbook,
@@ -40,7 +40,7 @@ func TriggerRun(ctx context.Context, st *store.DB, enq jobqueue.RunEnqueuer, req
 	}
 	jobID, err := enq.EnqueueRun(ctx, req.Project, req.Playbook, record.ID, req.Check)
 	if err != nil {
-		if errors.Is(err, jobqueue.ErrRunInFlight) {
+		if errors.Is(err, queue.ErrRunInFlight) {
 			// The record was reserved for a job that will never run. Drop
 			// it: retention pruning keeps queued runs forever.
 			dropOrphanedRun(ctx, st, lg, record.ID)

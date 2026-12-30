@@ -10,7 +10,7 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,7 +34,7 @@ func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	seedUser(t, st.Users(), "carol", "s3cret")
 	seedUser(t, st.Users(), "dave", "s3cret", "secret-manager")
 	seedUser(t, st.Users(), "bot", "s3cret", "machine")
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: st},
 		&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())
@@ -202,7 +202,7 @@ var _ = Describe("Roles Not Configured", func() {
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		GinkgoT().Cleanup(func() { _ = st.Close() })
 		seedUser(GinkgoT(), st.Users(), "carol", "s3cret")
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions()}, zap.NewNop())
@@ -224,7 +224,7 @@ var _ = Describe("Open Mode", func() {
 		GinkgoT().Cleanup(func() { _ = st.Close() })
 		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Roles: rs}, zap.NewNop())
 
@@ -250,7 +250,7 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		// admin role, which is exactly the gate under test.
 		raw, _, err := st.Tokens().Create(context.Background(), "bob", "bob-ci", time.Hour)
 		Expect(err).ToNot(HaveOccurred())
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())
@@ -281,7 +281,7 @@ var _ = Describe("Per-Project Roles", func() {
 		raw, err := st.Sessions().Create(context.Background(), user, role, groups)
 		Expect(err).ToNot(HaveOccurred())
 		cookie := &http.Cookie{Name: api.SessionCookie, Value: raw}
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())

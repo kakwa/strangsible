@@ -13,63 +13,63 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestMaintenance(t *testing.T) {
+func TestHousekeeping(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "Maintenance Suite")
+	RunSpecs(t, "Housekeeping Suite")
 }
 
-type cleanupCall struct {
+type pruneHostsCall struct {
 	project string
 	delay   time.Duration
 }
 
-type stubStore struct {
-	calls []cleanupCall
+type stubHostPruner struct {
+	calls []pruneHostsCall
 }
 
-func (s *stubStore) PruneHosts(_ context.Context, project string, delay time.Duration) (int64, error) {
-	s.calls = append(s.calls, cleanupCall{project: project, delay: delay})
+func (s *stubHostPruner) PruneHosts(_ context.Context, project string, delay time.Duration) (int64, error) {
+	s.calls = append(s.calls, pruneHostsCall{project: project, delay: delay})
 	return 1, nil
 }
 
-var _ = Describe("HostCleanup", func() {
+var _ = Describe("PruneHostsJob", func() {
 	It("applies per-project delay over the server default", func() {
-		st := &stubStore{}
+		st := &stubHostPruner{}
 		projects := []cfg.ProjectConfig{
 			{Name: "home"},
 			{Name: "edge", HostCleanup: cfg.HostCleanupConfig{Delay: 6 * time.Hour}},
 		}
-		m := NewHostCleanup(st, cfg.HostCleanupConfig{Delay: 24 * time.Hour, Interval: time.Minute},
+		j := NewPruneHostsJob(st, cfg.HostCleanupConfig{Delay: 24 * time.Hour, Interval: time.Minute},
 			func() []cfg.ProjectConfig { return projects }, zap.NewNop())
-		Expect(m).NotTo(BeNil())
-		m.Once(context.Background())
+		Expect(j).NotTo(BeNil())
+		j.Once(context.Background())
 
 		Expect(st.calls).To(HaveLen(2))
-		Expect(st.calls[0]).To(Equal(cleanupCall{"home", 24 * time.Hour}))
-		Expect(st.calls[1]).To(Equal(cleanupCall{"edge", 6 * time.Hour}))
+		Expect(st.calls[0]).To(Equal(pruneHostsCall{"home", 24 * time.Hour}))
+		Expect(st.calls[1]).To(Equal(pruneHostsCall{"edge", 6 * time.Hour}))
 	})
 
 	It("is disabled when no delay is configured", func() {
-		st := &stubStore{}
+		st := &stubHostPruner{}
 		projects := []cfg.ProjectConfig{{Name: "home"}}
-		Expect(NewHostCleanup(st, cfg.HostCleanupConfig{}, func() []cfg.ProjectConfig { return projects }, zap.NewNop())).To(BeNil())
+		Expect(NewPruneHostsJob(st, cfg.HostCleanupConfig{}, func() []cfg.ProjectConfig { return projects }, zap.NewNop())).To(BeNil())
 
-		var m *Task
-		m.Once(context.Background())
-		m.Run(context.Background())
+		var j *Job
+		j.Once(context.Background())
+		j.Run(context.Background())
 		Expect(st.calls).To(BeEmpty())
 	})
 })
 
-var _ = Describe("Task", func() {
+var _ = Describe("Job", func() {
 	It("runs one pass immediately and one per interval until cancelled", func() {
 		var calls int32
-		t := newTask(10*time.Millisecond, true, func(context.Context) {
+		j := newJob(10*time.Millisecond, true, func(context.Context) {
 			atomic.AddInt32(&calls, 1)
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		done := Start(ctx, t)
+		done := j.Start(ctx)
 
 		deadline := time.Now().Add(3 * time.Second)
 		for atomic.LoadInt32(&calls) < 3 && time.Now().Before(deadline) {
@@ -82,35 +82,36 @@ var _ = Describe("Task", func() {
 
 	It("returns immediately when the context is already cancelled", func() {
 		var calls int32
-		t := newTask(time.Hour, true, func(context.Context) {
+		j := newJob(time.Hour, true, func(context.Context) {
 			atomic.AddInt32(&calls, 1)
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		t.Run(ctx)
+		j.Run(ctx)
 		Expect(atomic.LoadInt32(&calls)).To(Equal(int32(1)))
 	})
 
 	It("Once performs exactly one pass", func() {
 		var calls int32
-		t := newTask(time.Hour, true, func(context.Context) {
+		j := newJob(time.Hour, true, func(context.Context) {
 			atomic.AddInt32(&calls, 1)
 		})
-		t.Once(context.Background())
+		j.Once(context.Background())
 		Expect(atomic.LoadInt32(&calls)).To(Equal(int32(1)))
 	})
 
-	It("Start yields a closed channel for a nil task", func() {
-		Expect(Start(context.Background(), nil)).To(BeClosed())
+	It("Start yields a closed channel for a nil job", func() {
+		var j *Job
+		Expect(j.Start(context.Background())).To(BeClosed())
 	})
 
-	It("newTask returns nil when the pass is disabled", func() {
-		Expect(newTask(time.Minute, false, nil)).To(BeNil())
+	It("newJob returns nil when the pass is disabled", func() {
+		Expect(newJob(time.Minute, false, nil)).To(BeNil())
 	})
 })
 
-// fakeGitSyncer is a project_manager.Syncer stand-in for the GitSync tests.
-type fakeGitSyncer struct {
+// fakeProjectSyncer is a projects.Syncer stand-in for the SyncProjectsJob tests.
+type fakeProjectSyncer struct {
 	mu       sync.Mutex
 	projects []cfg.ProjectConfig
 	syncs    map[string]int32
@@ -118,13 +119,13 @@ type fakeGitSyncer struct {
 	changed  bool
 }
 
-func (f *fakeGitSyncer) Projects() []cfg.ProjectConfig {
+func (f *fakeProjectSyncer) Projects() []cfg.ProjectConfig {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.projects
 }
 
-func (f *fakeGitSyncer) Sync(_ context.Context, project, _ string) (string, bool, error) {
+func (f *fakeProjectSyncer) Sync(_ context.Context, project, _ string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.syncs == nil {
@@ -134,13 +135,13 @@ func (f *fakeGitSyncer) Sync(_ context.Context, project, _ string) (string, bool
 	return "rev", f.changed, f.err
 }
 
-func (f *fakeGitSyncer) count(project string) int32 {
+func (f *fakeProjectSyncer) count(project string) int32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.syncs[project]
 }
 
-func (f *fakeGitSyncer) setChanged(changed bool) {
+func (f *fakeProjectSyncer) setChanged(changed bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.changed = changed
@@ -151,20 +152,20 @@ func gitProject(name string, interval time.Duration) cfg.ProjectConfig {
 	return cfg.ProjectConfig{Name: name, Git: cfg.GitConfig{URL: "https://example.com/" + name + ".git", SyncInterval: interval}}
 }
 
-var _ = Describe("GitSync", func() {
+var _ = Describe("SyncProjectsJob", func() {
 	It("pulls only projects with a positive sync_interval, on their interval", func() {
-		syncer := &fakeGitSyncer{projects: []cfg.ProjectConfig{
+		syncer := &fakeProjectSyncer{projects: []cfg.ProjectConfig{
 			gitProject("fast", 10*time.Millisecond),
 			gitProject("manual", 0),
 			{Name: "local"},
 		}}
 		var refreshes int32
-		g := NewGitSync(syncer, func(context.Context) error {
+		j := NewSyncProjectsJob(syncer, func(context.Context) error {
 			atomic.AddInt32(&refreshes, 1)
 			return nil
 		}, zap.NewNop())
 		ctx, cancel := context.WithCancel(context.Background())
-		done := g.Start(ctx)
+		done := j.Start(ctx)
 
 		deadline := time.Now().Add(3 * time.Second)
 		for syncer.count("fast") < 2 && time.Now().Before(deadline) {
@@ -178,14 +179,14 @@ var _ = Describe("GitSync", func() {
 	})
 
 	It("refreshes only when a pull changed the checkout", func() {
-		syncer := &fakeGitSyncer{projects: []cfg.ProjectConfig{gitProject("site", 10*time.Millisecond)}}
+		syncer := &fakeProjectSyncer{projects: []cfg.ProjectConfig{gitProject("site", 10*time.Millisecond)}}
 		var refreshes int32
-		g := NewGitSync(syncer, func(context.Context) error {
+		j := NewSyncProjectsJob(syncer, func(context.Context) error {
 			atomic.AddInt32(&refreshes, 1)
 			return nil
 		}, zap.NewNop())
 		ctx, cancel := context.WithCancel(context.Background())
-		done := g.Start(ctx)
+		done := j.Start(ctx)
 
 		deadline := time.Now().Add(3 * time.Second)
 		for syncer.count("site") < 2 && time.Now().Before(deadline) {
@@ -204,10 +205,10 @@ var _ = Describe("GitSync", func() {
 	})
 
 	It("keeps pulling after a sync or refresh failure", func() {
-		syncer := &fakeGitSyncer{projects: []cfg.ProjectConfig{gitProject("site", 10*time.Millisecond)}, err: context.DeadlineExceeded}
-		g := NewGitSync(syncer, func(context.Context) error { return nil }, zap.NewNop())
+		syncer := &fakeProjectSyncer{projects: []cfg.ProjectConfig{gitProject("site", 10*time.Millisecond)}, err: context.DeadlineExceeded}
+		j := NewSyncProjectsJob(syncer, func(context.Context) error { return nil }, zap.NewNop())
 		ctx, cancel := context.WithCancel(context.Background())
-		done := g.Start(ctx)
+		done := j.Start(ctx)
 
 		deadline := time.Now().Add(3 * time.Second)
 		for syncer.count("site") < 2 && time.Now().Before(deadline) {
@@ -218,17 +219,17 @@ var _ = Describe("GitSync", func() {
 		Expect(syncer.count("site")).To(BeNumerically(">=", 2))
 	})
 
-	It("Start yields a closed channel for a nil GitSync", func() {
-		var g *GitSync
-		Expect(g.Start(context.Background())).To(BeClosed())
+	It("Start yields a closed channel for a nil SyncProjectsJob", func() {
+		var j *SyncProjectsJob
+		Expect(j.Start(context.Background())).To(BeClosed())
 	})
 
 	It("Run returns when the context is already cancelled", func() {
-		syncer := &fakeGitSyncer{projects: []cfg.ProjectConfig{gitProject("site", time.Hour)}}
-		g := NewGitSync(syncer, func(context.Context) error { return nil }, zap.NewNop())
+		syncer := &fakeProjectSyncer{projects: []cfg.ProjectConfig{gitProject("site", time.Hour)}}
+		j := NewSyncProjectsJob(syncer, func(context.Context) error { return nil }, zap.NewNop())
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		g.Run(ctx)
+		j.Run(ctx)
 		Expect(syncer.count("site")).To(BeZero())
 	})
 })

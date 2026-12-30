@@ -10,7 +10,7 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -53,7 +53,7 @@ func syncTestProjects(t GinkgoTInterface, st *store.DB) {
 // newProjectServer builds a server with both test projects over the store.
 func newProjectServer(st *store.DB) *api.Server {
 	syncTestProjects(GinkgoT(), st)
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 

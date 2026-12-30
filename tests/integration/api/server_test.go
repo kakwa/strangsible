@@ -9,18 +9,18 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	"go.uber.org/zap"
 )
 
-// stubExecutor satisfies ansible_playbook_wrapper.Executor. The HTTP server does not execute
+// stubExecutor satisfies playbook.Executor. The HTTP server does not execute
 // playbooks; it only records their results in the store.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
-	return ansible_playbook_wrapper.Result{}, nil
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (playbook.Result, error) {
+	return playbook.Result{}, nil
 }
 
 // newTestServer builds a server with the package's standard test projects over
@@ -29,7 +29,7 @@ func newTestServer(t GinkgoTInterface) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
 	syncTestProjects(t, st)
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 

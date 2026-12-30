@@ -10,7 +10,7 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -22,7 +22,7 @@ import (
 func newTokenTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
 	syncTestProjects(t, d)
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, d, zap.NewNop())
 	return api.New(serverCfg,
 		&controller.Controller{Applier: apr, Store: d},
 		&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
@@ -180,7 +180,7 @@ var _ = Describe("Token Management With Auth Disabled", func() {
 		// management no longer needs a session or user token.
 		d := testutil.OpenDB(GinkgoT(), "auth-disabled")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, d, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{AuthDisable: true},
 			&controller.Controller{Applier: apr, Store: d},
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())

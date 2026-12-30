@@ -11,8 +11,8 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/projects"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,7 +24,7 @@ import (
 // using the given server configuration.
 func newAuthTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New(serverCfg, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())
 }
 
@@ -149,9 +149,9 @@ var _ = Describe("Login Flow", func() {
 	})
 })
 
-func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manager.Syncer) *api.Server {
+func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer projects.Syncer) *api.Server {
 	t.Helper()
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: d, Syncer: syncer},
 		&api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())

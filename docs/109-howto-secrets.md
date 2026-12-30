@@ -115,7 +115,7 @@ ansible-playbook site.yml   # lookup('strangsible_secret', 'db_password', projec
 Playbooks run by strangsible need no setup — the runner installs the plugin
 into every embedded interpreter automatically. To use it with plain
 `ansible-playbook`, copy the single file from the repository
-(`controller/ansible_playbook_wrapper/plugins/lookup/strangsible_secret.py`)
+(`controller/ansible/plugins/lookup/strangsible_secret.py`)
 into a lookup directory of your choice, commonly `plugins/lookup/` next to
 your playbooks:
 

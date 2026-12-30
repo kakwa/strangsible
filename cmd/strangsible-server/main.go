@@ -18,14 +18,15 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/ansible"
 	"github.com/kakwa/strangsible/controller/housekeeping"
-	"github.com/kakwa/strangsible/controller/jobmanager"
-	"github.com/kakwa/strangsible/controller/jobqueue"
-	"github.com/kakwa/strangsible/controller/jobworker"
-	"github.com/kakwa/strangsible/controller/project_manager"
-	"github.com/kakwa/strangsible/controller/sandbox"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/projects"
+	"github.com/kakwa/strangsible/controller/queue"
 	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/controller/worker/pool"
+	"github.com/kakwa/strangsible/controller/worker/sandbox"
+	workerserver "github.com/kakwa/strangsible/controller/worker/server"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/utils/cipher"
 	"github.com/kakwa/strangsible/utils/logging"
@@ -159,8 +160,8 @@ func run(cmd *cobra.Command, args []string) error {
 
 	var (
 		d               *store.DB
-		mgr             *jobmanager.Manager
-		jobQueue        *jobqueue.Client
+		mgr             *pool.Manager
+		jobQueue        *queue.Client
 		initialSyncDone chan struct{}
 		syncCtx         context.Context
 		cancelSync      context.CancelFunc
@@ -196,7 +197,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Git-backed projects are cloned into their configured path and pinned to their tracked ref. A
 	// failure is reported, not fatal: the project can be synced later via the project hook endpoint.
-	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar(), d, d)
+	projectMgr := projects.New(conf.Projects, apiLG.Desugar(), d, d)
 
 	// project.yml is the source of truth: replace database rows first so IDs, options and the
 	// stored key pool match the live configuration before the initial sync reads them.
@@ -221,7 +222,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// lookup plugin uses it to read the project's secrets from this server's API;
 	// the token is valid for that project only and dies with the server process.
 	workerTokens := auth.NewWorkerTokens()
-	workerOpts = append(workerOpts, jobmanager.WithWorkerEnv(func(project string) map[string]string {
+	workerOpts = append(workerOpts, pool.WithWorkerEnv(func(project string) map[string]string {
 		if project == "" {
 			return nil // shared pool: no single project to scope a token to
 		}
@@ -233,7 +234,7 @@ func run(cmd *cobra.Command, args []string) error {
 		return map[string]string{"STRANGSIBLE_TOKEN": tok.Raw}
 	}))
 	workdir := conf.Server.WorkdirPath(serverConfigPath)
-	mgr, err = jobmanager.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
+	mgr, err = pool.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, pool.WithWorkdir(workdir))...)
 	if err != nil {
 		return fail("failed to start workers: %w", err)
 	}
@@ -250,7 +251,7 @@ func run(cmd *cobra.Command, args []string) error {
 	var tokens auth.TokenStore = d.Tokens()
 	var sessions auth.SessionStore = d.Sessions()
 
-	apr := ansible_playbook_wrapper.NewAnsible(projectMgr.Projects(), mgr, st, lg)
+	apr := playbook.New(projectMgr.Projects(), mgr, st, lg)
 	refreshProjects := func(rctx context.Context) error {
 		dctx, cancel := context.WithTimeout(rctx, 15*time.Second)
 		defer cancel()
@@ -283,15 +284,15 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Playbook runs flow through a River queue; PlaybookWorker already attaches
 	// runID and check to ctx before invoking this callback.
-	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
+	jobQueue, err = queue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
 		return apr.Trigger(ctx, project, playbook)
 	}, riverLG)
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}
 	jobProvider, runScheduled := scheduleCallbacks(projectMgr, st, jobQueue, conf.Server.ScheduleJitter, lg)
-	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
-	var syncer project_manager.Syncer
+	sched := queue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
+	var syncer projects.Syncer
 	if projectMgr.HasGit() {
 		syncer = projectMgr
 	}
@@ -355,13 +356,11 @@ func run(cmd *cobra.Command, args []string) error {
 		close(done)
 	}()
 
-	retentionDone := housekeeping.Start(ctx,
-		housekeeping.NewRetention(st, conf.Server.Retention, projectMgr.Projects, dbLG.Desugar()))
-	cleanupDone := housekeeping.Start(ctx,
-		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
+	pruneRunsDone := housekeeping.NewPruneRunsJob(st, conf.Server.Retention, projectMgr.Projects, dbLG.Desugar()).Start(ctx)
+	pruneHostsDone := housekeeping.NewPruneHostsJob(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()).Start(ctx)
 	// Git-backed projects with git.sync_interval pull on that interval; a changed checkout refreshes
 	// the database rows and the applier's project view so playbooks match the fresh checkout.
-	gitSyncDone := housekeeping.NewGitSync(projectMgr, refreshProjects, dbLG.Desugar()).Start(ctx)
+	syncProjectsDone := housekeeping.NewSyncProjectsJob(projectMgr, refreshProjects, dbLG.Desugar()).Start(ctx)
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -382,7 +381,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err := srv.ListenAndServe(ctx); err != nil {
 		apiLG.Errorw("server failed", "error", err)
 	}
-	shutdown(stop, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone, mgr, st, jobQueue, lg)
+	shutdown(stop, done, pruneRunsDone, pruneHostsDone, syncProjectsDone, initialSyncDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangsible stopped")
 	return err
 }
@@ -400,34 +399,34 @@ func openEncryptedStore(ctx context.Context, dsn, key string, lg, dbQueryLG *zap
 
 // workerOptions builds the manager options: workers are always pinned to projects, and when
 // sandboxing is enabled a Landlock manifest is applied to each worker process.
-func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger) ([]jobmanager.ManagerOption, error) {
+func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger) ([]pool.ManagerOption, error) {
 	names := make([]string, 0, len(projects))
 	for _, t := range projects {
 		names = append(names, t.Name)
 	}
-	opts := []jobmanager.ManagerOption{jobmanager.WithProjects(names)}
+	opts := []pool.ManagerOption{pool.WithProjects(names)}
 	if !conf.Server.Sandbox.IsEnabled() {
 		return opts, nil
 	}
-	if !sandboxing.KernelSupported() {
+	if !sandbox.KernelSupported() {
 		logging.WithComponent(lg, logging.ComponentWorkerManager).
 			Warnw("Landlock is not supported by this kernel: project sandboxing will not be enforced")
 	}
-	manifests, err := sandboxing.Build(conf.Server.Sandbox, projects, serverConfigPath, projectConfigPath, conf.Server.Database.DSN)
+	manifests, err := sandbox.Build(conf.Server.Sandbox, projects, serverConfigPath, projectConfigPath, conf.Server.Database.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("build sandbox policies: %w", err)
 	}
-	return append(opts, jobmanager.WithSandbox(manifests)), nil
+	return append(opts, pool.WithSandbox(manifests)), nil
 }
 
 // scheduleCallbacks returns the job provider (reads the live project list per reconcile, so git-
 // backed projects gain playbooks only after a sync), the callback, and serverJitter (server.yml's schedule_jitter, last level of jitter inheritance).
-func scheduleCallbacks(projectMgr *project_manager.Manager, st *store.DB, jobQueue *jobqueue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
-	provider := func() []jobqueue.Job {
-		var jobs []jobqueue.Job
+func scheduleCallbacks(projectMgr *projects.Manager, st *store.DB, jobQueue *queue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []queue.Job, func(context.Context, string, string) error) {
+	provider := func() []queue.Job {
+		var jobs []queue.Job
 		for _, t := range projectMgr.Projects() {
 			for _, pb := range t.Playbooks {
-				jobs = append(jobs, jobqueue.Job{
+				jobs = append(jobs, queue.Job{
 					Project:  t.Name,
 					Playbook: pb.Name,
 					Schedule: pb.Schedule,
@@ -449,7 +448,7 @@ func scheduleCallbacks(projectMgr *project_manager.Manager, st *store.DB, jobQue
 		_, err := controller.TriggerRun(ctx, st, jobQueue,
 			controller.RunRequest{Project: project, Playbook: playbook},
 			logging.WithComponent(lg, logging.ComponentRiverQueue))
-		if errors.Is(err, jobqueue.ErrRunInFlight) {
+		if errors.Is(err, queue.ErrRunInFlight) {
 			// A manual run (or an earlier tick's run) is still in flight
 			// for this pair; skip this one.
 			logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
@@ -484,14 +483,14 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	// A sandboxed worker is pinned to one project. Its manifest is read and applied before any SSH
 	// manager or embedded interpreter is created, so no sibling project's credentials enter the process.
-	var manifest sandboxing.Manifest
+	var manifest sandbox.Manifest
 	if sandboxManifestPath != "" {
 		var err error
-		manifest, err = sandboxing.ReadFile(sandboxManifestPath)
+		manifest, err = sandbox.ReadFile(sandboxManifestPath)
 		if err != nil {
 			return err
 		}
-		sandboxing.SetEnv(manifest.Env)
+		sandbox.SetEnv(manifest.Env)
 	}
 
 	conf, err := cfg.Load(serverConfigPath, projectConfigPath)
@@ -534,10 +533,10 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	workerLG := logging.WithComponent(workerBase, logging.ComponentWorker)
 
 	if sandboxManifestPath != "" {
-		if !sandboxing.KernelSupported() {
+		if !sandbox.KernelSupported() {
 			workerLG.Warnw("Landlock is not supported by this kernel: sandboxing is not enforced")
 		}
-		if err := sandboxing.Apply(manifest); err != nil {
+		if err := sandbox.Apply(manifest); err != nil {
 			return fmt.Errorf("apply sandbox: %w", err)
 		}
 	}
@@ -551,7 +550,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	defer func() { _ = keyStore.Close() }()
 
 	// The worker shares the master's checkouts and secrets store; it never syncs git, so it passes no key store.
-	projectMgr := project_manager.New(conf.Projects, workerBase, nil, keyStore)
+	projectMgr := projects.New(conf.Projects, workerBase, nil, keyStore)
 	if err := projectMgr.Reload(); err != nil {
 		workerLG.Warnw("failed to resolve projects at startup; will retry when a run needs them", "error", err)
 	}
@@ -608,7 +607,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	runner, err := ansible_playbook_wrapper.NewRunner(multi, workdir)
+	runner, err := ansible.NewRunner(multi, workdir)
 	if err != nil {
 		return fmt.Errorf("failed to initialize embedded Python: %w", err)
 	}
@@ -616,13 +615,13 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	// The store resolves the stored facts of every project host for runs that opt into external facts;
 	// only the flag crosses the wire — the facts themselves stay in this process.
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
+	srv := workerserver.NewRPCServer(workerserver.NewServer(runner, multi, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
 
 	ctx, stop := signal.NotifyContext(commandContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	workerLG.Infow("starting worker", "socket", socketPath)
-	return jobworker.Serve(ctx, socketPath, srv, workerBase, 10*time.Second)
+	return workerserver.Serve(ctx, socketPath, srv, workerBase, 10*time.Second)
 }
 
 // localServerURL builds the URL the worker's embedded lookup plugins use to reach this
@@ -651,12 +650,12 @@ func localServerURL(srv cfg.ServerConfig) string {
 
 // shutdown stops the scheduler, drains the job queue (waiting for in-flight runs to finish and be
 // recorded), then terminates workers and closes the store: in-progress runs still write to it.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st *store.DB, jobQueue *jobqueue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, pruneRunsDone, pruneHostsDone, syncProjectsDone, initialSyncDone <-chan struct{}, mgr *pool.Manager, st *store.DB, jobQueue *queue.Client, lg *zap.Logger) {
 	stop()
 	<-done
-	<-retentionDone
-	<-cleanupDone
-	<-gitSyncDone
+	<-pruneRunsDone
+	<-pruneHostsDone
+	<-syncProjectsDone
 	<-initialSyncDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))

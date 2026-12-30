@@ -10,7 +10,7 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -29,7 +29,7 @@ func newSecretsTestServer(t GinkgoTInterface) (*api.Server, *store.DB) {
 		t.Fatalf("SyncProjects: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 	s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 	return s, st
 }
@@ -151,7 +151,7 @@ var _ = Describe("Secret Session Requirement", func() {
 		d := testutil.OpenDB(GinkgoT(), "secrets-auth")
 		Expect(d.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+		apr := playbook.New(testProjects, stubExecutor{}, d, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: d},
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())

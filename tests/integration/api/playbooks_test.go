@@ -11,7 +11,7 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,7 +33,7 @@ func newPlaybookFileServer(t GinkgoTInterface, dir string) *api.Server {
 		}},
 	}}
 	st := testutil.OpenDB(t, "playbook-files")
-	apr := ansible_playbook_wrapper.NewAnsible(projects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(projects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
@@ -181,7 +181,7 @@ var _ = Describe("Playbook File Containment", func() {
 				WorkingDir: dir, ProjectPath: dir,
 			}},
 		}}
-		apr := ansible_playbook_wrapper.NewAnsible(projects, stubExecutor{}, nil, zap.NewNop())
+		apr := playbook.New(projects, stubExecutor{}, nil, zap.NewNop())
 		return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr}, nil, zap.NewNop())
 	}
 

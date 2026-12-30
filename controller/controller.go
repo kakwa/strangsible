@@ -3,17 +3,17 @@
 package controller
 
 import (
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangsible/controller/jobqueue"
-	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/projects"
+	"github.com/kakwa/strangsible/controller/queue"
 	"github.com/kakwa/strangsible/model"
 )
 
 // Controller holds the controller-layer components the API server depends on. Every field may be nil when its feature is not in
 // use: Enqueuer when run triggering is unavailable, Syncer when a project has no git upstream.
 type Controller struct {
-	Applier  *ansible_playbook_wrapper.Ansible
+	Applier  *playbook.Applier
 	Store    *store.DB
-	Enqueuer jobqueue.RunEnqueuer
-	Syncer   project_manager.Syncer
+	Enqueuer queue.RunEnqueuer
+	Syncer   projects.Syncer
 }

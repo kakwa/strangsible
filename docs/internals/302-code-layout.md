@@ -17,15 +17,17 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 │   └── strangsible-server/              serve/worker commands, user provisioning, shutdown
 ├── config/             YAML loading, validation and sample files
 ├── controller/         application logic, one package per subsystem
-│   ├── ansible_playbook_wrapper/     embedded CPython runner, output/result recording
-│   ├── housekeeping/                 retention, host cleanup
-│   ├── jobmanager/                   worker pool supervision
-│   ├── jobprotocol/                  master/worker RPC types
-│   ├── jobqueue/                     cron and River queue reconciliation
-│   ├── jobworker/                    worker-side JSON-RPC
-│   ├── project_manager/              git checkouts and config reload via go-git
-│   ├── sandbox/                      Landlock worker isolation
-│   └── ssh/                          SSH managers, certificates, host-key policies
+│   ├── ansible/                      worker-side embedded CPython runner, callbacks and plugins
+│   ├── housekeeping/                 retention, host cleanup and periodic git sync
+│   ├── playbook/                     master-side run orchestration and result persistence
+│   ├── projects/                     git checkouts and config reload via go-git
+│   ├── queue/                        cron scheduler and River job queue
+│   ├── ssh/                          SSH managers, certificates, host-key policies and pipe bridge
+│   └── worker/                       master/worker execution boundary
+│       ├── pool/                     master-side worker pool supervision and RPC client
+│       ├── protocol/                 master/worker JSON-RPC wire types
+│       ├── sandbox/                  Landlock worker isolation
+│       └── server/                   worker-side JSON-RPC server and external facts
 ├── docker-compose/     local dependency stack (PostgreSQL, LDAP, Keycloak, SSH)
 │   ├── keycloak/                     OIDC realm configuration
 │   ├── ldap/                         OpenLDAP certs and seed LDIF
@@ -58,9 +60,9 @@ Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `m
 Responsibilities:
 
 - **`api`** handles routing, auth, request/response types, pagination and OpenAPI.
-- **`jobqueue`** reconciles cron into River jobs; **`jobmanager`** supervises workers; **`jobworker`** executes a run on the worker side.
-- **`ansible_playbook_wrapper`** embeds CPython/Ansible and records output and task results.
-- **`project_manager`** performs git operations with go-git and reloads project config.
+- **`queue`** reconciles cron into River jobs; **`playbook`** dispatches runs and persists results; **`worker/pool`** supervises workers; **`worker/server`** executes runs on the worker side under **`worker/sandbox`** isolation.
+- **`ansible`** embeds CPython/Ansible and its Python plugins (isolated to the worker side).
+- **`projects`** performs git operations with go-git and reloads project config.
 - **`ssh`** builds one manager per playbook scope with certificate and host-key providers.
 - **`model`** is the only database layer.
 - **`utils/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangsible:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.

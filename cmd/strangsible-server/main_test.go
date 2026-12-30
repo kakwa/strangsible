@@ -22,11 +22,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangsible/controller/jobmanager"
-	"github.com/kakwa/strangsible/controller/jobqueue"
-	"github.com/kakwa/strangsible/controller/project_manager"
-	"github.com/kakwa/strangsible/controller/sandbox"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/projects"
+	"github.com/kakwa/strangsible/controller/queue"
+	"github.com/kakwa/strangsible/controller/worker/pool"
+	"github.com/kakwa/strangsible/controller/worker/sandbox"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	"github.com/kakwa/strangsible/version"
@@ -293,7 +293,7 @@ var _ = Describe("server CLI helpers", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(opts).To(HaveLen(2))
 
-			// Malformed file: URI triggers a sandboxing.Build error.
+			// Malformed file: URI triggers a sandbox.Build error.
 			conf.Server.Database.DSN = "file://%zz"
 			_, err = workerOptions(conf, projects, zap.NewNop())
 			Expect(err).To(MatchError(ContainSubstring("build sandbox policies")))
@@ -309,7 +309,7 @@ var _ = Describe("server CLI helpers", func() {
 			pbJitter := 15 * time.Second
 			projJitter := 2 * time.Minute
 			srvJitter := 5 * time.Minute
-			projects := []cfg.ProjectConfig{
+			projs := []cfg.ProjectConfig{
 				{
 					Name:           "home",
 					Path:           dir,
@@ -327,22 +327,22 @@ var _ = Describe("server CLI helpers", func() {
 					},
 				},
 			}
-			Expect(st.SyncProjects(ctx, projects)).To(Succeed())
+			Expect(st.SyncProjects(ctx, projs)).To(Succeed())
 
-			projectMgr := project_manager.New(projects, zap.NewNop(), st, st)
+			projectMgr := projects.New(projs, zap.NewNop(), st, st)
 
 			// Queue 1 (not started): first enqueue marks home/site in flight;
 			// second scheduled trigger sees ErrRunInFlight and skips cleanly.
-			q1, err := jobqueue.Open(ctx, filepath.Join(dir, "q1.db"), 1, nil, zap.NewNop())
+			q1, err := queue.Open(ctx, filepath.Join(dir, "q1.db"), 1, nil, zap.NewNop())
 			Expect(err).ToNot(HaveOccurred())
 			defer q1.Close()
 
 			provider, runScheduled := scheduleCallbacks(projectMgr, st, q1, &srvJitter, zap.NewNop())
 			jobs := provider()
 			Expect(jobs).To(ConsistOf(
-				jobqueue.Job{Project: "home", Playbook: "site", Schedule: "@every 5m", Jitter: 15 * time.Second},
-				jobqueue.Job{Project: "home", Playbook: "backup", Schedule: "@every 1h", Jitter: 2 * time.Minute},
-				jobqueue.Job{Project: "edge", Playbook: "apply", Schedule: "@every 10m", Jitter: 5 * time.Minute},
+				queue.Job{Project: "home", Playbook: "site", Schedule: "@every 5m", Jitter: 15 * time.Second},
+				queue.Job{Project: "home", Playbook: "backup", Schedule: "@every 1h", Jitter: 2 * time.Minute},
+				queue.Job{Project: "edge", Playbook: "apply", Schedule: "@every 10m", Jitter: 5 * time.Minute},
 			))
 
 			Expect(runScheduled(ctx, "home", "site")).To(Succeed())
@@ -361,9 +361,9 @@ var _ = Describe("server CLI helpers", func() {
 
 			// Queue 2 (started with a handler returning ErrSSHConnection): triggers
 			// SSH backoff so runScheduled skips without creating another run.
-			q2, err := jobqueue.Open(ctx, filepath.Join(dir, "q2.db"), 1,
+			q2, err := queue.Open(ctx, filepath.Join(dir, "q2.db"), 1,
 				func(context.Context, string, string, uuid.UUID, bool) error {
-					return fmt.Errorf("dial: %w", ansible_playbook_wrapper.ErrSSHConnection)
+					return fmt.Errorf("dial: %w", playbook.ErrSSHConnection)
 				}, zap.NewNop())
 			Expect(err).ToNot(HaveOccurred())
 			defer q2.Close()
@@ -418,7 +418,7 @@ var _ = Describe("server CLI helpers", func() {
 			Expect(os.WriteFile(projectConfigPath, []byte(fmt.Sprintf("projects:\n  - name: demo\n    path: %q\n", projDir)), 0o600)).To(Succeed())
 
 			manifestPath := filepath.Join(dir, "manifest.json")
-			Expect((sandboxing.Manifest{Project: "unknown-project"}).WriteFile(manifestPath)).To(Succeed())
+			Expect((sandbox.Manifest{Project: "unknown-project"}).WriteFile(manifestPath)).To(Succeed())
 			sandboxManifestPath = manifestPath
 			Expect(runWorker(nil, nil)).To(MatchError(`sandbox manifest names unknown project "unknown-project"`))
 		})
@@ -477,7 +477,7 @@ var _ = Describe("server CLI helpers", func() {
 
 			dialCtx, dialCancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer dialCancel()
-			cli, err := jobmanager.Dial(dialCtx, sockPath)
+			cli, err := pool.Dial(dialCtx, sockPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -504,7 +504,7 @@ var _ = Describe("server CLI helpers", func() {
 			projDir := filepath.Join(dir, "demo")
 			writeLocalProject(GinkgoT(), projDir)
 
-			// Point workdir at a regular file so jobmanager.NewManager fails
+			// Point workdir at a regular file so pool.NewManager fails
 			// immediately inside MkdirAll, exercising run()'s fail() cleanup.
 			blocker := filepath.Join(dir, "not-a-dir")
 			Expect(os.WriteFile(blocker, []byte("x"), 0o600)).To(Succeed())

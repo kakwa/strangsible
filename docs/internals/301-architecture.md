@@ -13,10 +13,10 @@ flowchart TB
     subgraph master["strangsible-server serve (master)"]
         direction TB
         http["config, HTTP (/api/v1, UI, Swagger)"]
-        pm["project_manager: git checkout/sync/reload"]
-        jm["jobmanager: worker supervision"]
+        pm["projects: git checkout/sync/reload"]
+        jm["worker/pool: worker supervision"]
         hk["housekeeping: retention, host cleanup"]
-        sch["scheduler + River client"]
+        sch["queue: scheduler + River client"]
     end
 
     subgraph worker["strangsible-server worker --socket ... (× workers per project)"]

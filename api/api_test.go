@@ -13,7 +13,7 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	"github.com/kakwa/strangsible/tests/testutil"
 	"github.com/labstack/echo/v5"
 	"github.com/moogar0880/problems"
@@ -75,8 +75,8 @@ var echoParamPattern = regexp.MustCompile(`:([\w]+)`)
 
 type openAPIExecutor struct{}
 
-func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
-	return ansible_playbook_wrapper.Result{}, nil
+func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (playbook.Result, error) {
+	return playbook.Result{}, nil
 }
 
 // newOpenAPITestServer builds a server with no store: the documentation
@@ -88,7 +88,7 @@ func newOpenAPITestServer(users auth.UserStore, serverCfg *cfg.ServerConfig) *Se
 			{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
 		},
 	}}
-	apr := ansible_playbook_wrapper.NewAnsible(projects, openAPIExecutor{}, nil, zap.NewNop())
+	apr := playbook.New(projects, openAPIExecutor{}, nil, zap.NewNop())
 	return New(serverCfg, &controller.Controller{Applier: apr}, &Authenticator{Users: users}, zap.NewNop())
 }
 

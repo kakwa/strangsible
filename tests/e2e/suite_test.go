@@ -22,7 +22,7 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	cfg "github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -52,12 +52,12 @@ var e2eProjects = []cfg.ProjectConfig{
 	},
 }
 
-// stubExecutor satisfies ansible_playbook_wrapper.Executor. The API server
+// stubExecutor satisfies playbook.Executor. The API server
 // never executes playbooks itself; it only records their results.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
-	return ansible_playbook_wrapper.Result{}, nil
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (playbook.Result, error) {
+	return playbook.Result{}, nil
 }
 
 type enqueueCall struct {
@@ -108,7 +108,7 @@ func newE2EStack(t GinkgoTInterface, label string) *e2EStack {
 	if err != nil {
 		t.Fatalf("NewRoleSettings: %v", err)
 	}
-	apr := ansible_playbook_wrapper.NewAnsible(e2eProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(e2eProjects, stubExecutor{}, st, zap.NewNop())
 	enq := &recordingEnqueuer{}
 	s := api.New(
 		&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},

@@ -13,7 +13,7 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	"github.com/kakwa/strangsible/utils/cipher"
@@ -49,7 +49,7 @@ func encryptedServer(t GinkgoTInterface, st *store.DB) *api.Server {
 	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
 		t.Fatalf("SyncProjects: %v", err)
 	}
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 

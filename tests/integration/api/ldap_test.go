@@ -11,7 +11,7 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	cfg "github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/playbook"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -51,7 +51,7 @@ func liveLDAPClient(t GinkgoTInterface, url string) *auth.LDAPClient {
 // admin.
 func newLDAPTestServer(t GinkgoTInterface, d *store.DB, client *auth.LDAPClient, roles *auth.RoleSettings) *api.Server {
 	t.Helper()
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New(
 		&cfg.ServerConfig{Auth: cfg.AuthConfig{LDAP: cfg.LDAPServerConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: d},

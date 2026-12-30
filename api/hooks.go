@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/projects"
 	"github.com/labstack/echo/v5"
 )
 
@@ -51,9 +51,9 @@ func (s *Server) Hook(c *echo.Context) error {
 	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), project, req.Branch)
 	if err != nil {
 		switch {
-		case errors.Is(err, project_manager.ErrUnknownTarget):
+		case errors.Is(err, projects.ErrUnknownTarget):
 			return probUnknownProject.new(project)
-		case errors.Is(err, project_manager.ErrNotGit):
+		case errors.Is(err, projects.ErrNotGit):
 			return probInvalidRequest.new(err)
 		default:
 			return probBadGateway.new(err)

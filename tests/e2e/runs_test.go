@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/kakwa/strangsible/controller/jobqueue"
+	"github.com/kakwa/strangsible/controller/queue"
 	store "github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -72,7 +72,7 @@ var _ = Describe("Run Triggers", func() {
 		Expect(s.post(GinkgoT(), siteRuns, "", auth).Status).To(Equal(http.StatusAccepted))
 
 		// The queue reports the pair already in flight.
-		s.Enqueue.err = jobqueue.ErrRunInFlight
+		s.Enqueue.err = queue.ErrRunInFlight
 		resp := s.post(GinkgoT(), siteRuns, "", auth)
 		Expect(resp.Status).To(Equal(http.StatusConflict), "body %s", resp.Body)
 		Expect(resp.problem(GinkgoT()).Type).To(ContainSubstring("conflict"))

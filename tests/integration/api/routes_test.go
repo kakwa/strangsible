@@ -12,8 +12,8 @@ import (
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
-	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangsible/controller/project_manager"
+	"github.com/kakwa/strangsible/controller/playbook"
+	"github.com/kakwa/strangsible/controller/projects"
 	"github.com/kakwa/strangsible/controller/ssh"
 	store "github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
@@ -52,10 +52,10 @@ func (f *fakeSyncer) Sync(_ context.Context, project, branch string) (string, bo
 
 func (f *fakeSyncer) Projects() []cfg.ProjectConfig { return f.projects }
 
-func newSyncTestServer(t GinkgoTInterface, syncer project_manager.Syncer) (*api.Server, *ansible_playbook_wrapper.Ansible) {
+func newSyncTestServer(t GinkgoTInterface, syncer projects.Syncer) (*api.Server, *playbook.Applier) {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, st, zap.NewNop())
 	s := api.New(&cfg.ServerConfig{AuthDisable: true},
 		&controller.Controller{Applier: apr, Store: st, Syncer: syncer}, nil, zap.NewNop())
 	return s, apr
@@ -109,7 +109,7 @@ var _ = Describe("Project Hook Success", func() {
 
 var _ = Describe("Project Hook Errors", func() {
 	var s *api.Server
-	errs := &fakeSyncer{syncErr: fmt.Errorf("%w: %q", project_manager.ErrUnknownTarget, "ghost")}
+	errs := &fakeSyncer{syncErr: fmt.Errorf("%w: %q", projects.ErrUnknownTarget, "ghost")}
 
 	BeforeEach(func() {
 		s, _ = newSyncTestServer(GinkgoT(), errs)
@@ -131,7 +131,7 @@ var _ = Describe("Project Hook Errors", func() {
 	}
 
 	It("answers 400 when the project is not a git repo", func() {
-		errs.syncErr = fmt.Errorf("%w: %q", project_manager.ErrNotGit, "local")
+		errs.syncErr = fmt.Errorf("%w: %q", projects.ErrNotGit, "local")
 		Expect(postHook(GinkgoT(), s, homeHook, `{}`, nil).Code).To(Equal(http.StatusBadRequest))
 	})
 
@@ -148,7 +148,7 @@ var _ = Describe("Project Hook Errors", func() {
 
 func newSSHServerWithStore(t GinkgoTInterface, st *store.DB) *api.Server {
 	t.Helper()
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := playbook.New(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
@@ -293,7 +293,7 @@ var _ = Describe("ListenAndServe", func() {
 		st := testutil.OpenDB(GinkgoT(), "server")
 		s := api.New(&cfg.ServerConfig{ListenAddr: "127.0.0.1:0", AuthDisable: true},
 			&controller.Controller{
-				Applier: ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop()),
+				Applier: playbook.New(testTargets, stubExecutor{}, st, zap.NewNop()),
 				Store:   st,
 			}, nil, zap.NewNop())
 

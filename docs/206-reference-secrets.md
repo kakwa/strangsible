@@ -52,7 +52,7 @@ described in [List responses and pagination](./internals/304-api-pagination.md).
 ## Lookup plugin
 
 Playbooks read secrets with the `strangsible_secret` lookup plugin
-(`controller/ansible_playbook_wrapper/plugins/lookup/strangsible_secret.py`,
+(`controller/ansible/plugins/lookup/strangsible_secret.py`,
 installed into every embedded interpreter; see
 [Installing the plugin in your own playbooks](./109-howto-secrets.md) for
 using it with plain `ansible-playbook`). The current value of a secret is
