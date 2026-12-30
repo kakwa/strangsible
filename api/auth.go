@@ -66,7 +66,7 @@ func (s *Server) initAuth() {
 	s.authOn = true
 	var n int
 	if s.authn.Users != nil {
-		n, _ = s.authn.Users.Count(context.Background()) //nolint:errcheck // store errors only affect the log line below
+		n, _ = s.authn.Users.CountUsers(context.Background()) //nolint:errcheck // store errors only affect the log line below
 	}
 	switch {
 	case n > 0:

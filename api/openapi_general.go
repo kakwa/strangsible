@@ -22,6 +22,6 @@ func swaggerGeneralInfo() {} //nolint:unused // anchors the swag annotation grou
 func swaggerSessionCookieScheme() {} //nolint:unused // anchors the swag annotation group above
 
 // @securityDefinitions.bearerauth userBearer
-// @bearerFormat                  st_
+// @bearerFormat                  ust_
 // @description                   Project-scoped personal access token created through POST /api/v1/projects/{project}/tokens.
 func swaggerUserBearerScheme() {} //nolint:unused // anchors the swag annotation group above
