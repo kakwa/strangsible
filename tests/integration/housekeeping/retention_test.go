@@ -46,7 +46,10 @@ var _ = Describe("Retention", func() {
 			{Name: "edge", Playbooks: []cfg.PlaybookConfig{{Name: "site", Inventory: "inventory.ini"}}},
 		})).To(Succeed())
 
-		id1, id2, id3, id4 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		id1 := uuid.Must(uuid.NewV7())
+		id2 := uuid.Must(uuid.NewV7())
+		id3 := uuid.Must(uuid.NewV7())
+		id4 := uuid.Must(uuid.NewV7())
 		seedRun(GinkgoT(), st, id1, "home", now.Add(-72*time.Hour))
 		seedRun(GinkgoT(), st, id2, "home", now.Add(-time.Hour))
 		seedRun(GinkgoT(), st, id3, "edge", now.Add(-2*time.Hour))
