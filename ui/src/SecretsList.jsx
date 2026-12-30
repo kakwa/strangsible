@@ -5,103 +5,74 @@ import {
   Button,
   Card,
   Code,
-  Center,
   Group,
   Input,
-  Loader,
   PasswordInput,
   Stack,
   Table,
   Text,
   Title,
 } from '@mantine/core'
-import { asArray, projectPath, readJSON, requestError } from './api'
+import { apiJSON, asArray, projectPath } from './api'
 import { fmtTime } from './format'
+import { ResourceTable } from './ResourceTable'
+import { useAction } from './useAction'
+import { useResource } from './useResource'
 
 // SecretsList is project-scoped: it stores and deletes the secret values
 // that playbooks reference through the `secrets:` list in .strangsible.yml.
 // The API never returns values: the view only confirms the identity of a
 // stored secret and manages the rows in the list.
 export function SecretsList({ project }) {
-  const [secrets, setSecrets] = useState(null)
-  const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(null) // 'create' | a deleted name
-  const [error, setError] = useState(null)
   const [created, setCreated] = useState(null) // { name }
-  const [refresh, setRefresh] = useState(0)
+  const { busy, error, run } = useAction()
 
   const base = project ? projectPath(project, 'secrets') : null
 
-  useEffect(() => {
-    setSecrets(null)
-    // `created` survives refreshes: create/delete bump `refresh`, and
-    // clearing it here would wipe the confirmation alert in the same tick it
-    // was set. It is only reset when the project changes (or the secret is
-    // deleted, see `remove`).
-    if (!base) {
-      setCreated(null)
-      return undefined
-    }
-    let active = true
-    const load = async () => {
-      try {
-        const res = await fetch(base)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        if (active) {
-          setSecrets(asArray(await readJSON(res)))
-          setLoadError(null)
-        }
-      } catch (err) {
-        if (active) setLoadError(err.message)
-      }
-    }
-    load()
-    return () => {
-      active = false
-    }
-  }, [base, refresh])
+  const {
+    data: secrets,
+    loading,
+    error: loadError,
+    reload,
+  } = useResource(
+    base ? (signal) => apiJSON(base, { signal }).then(asArray) : null,
+    [base],
+  )
 
-  const create = async (event) => {
+  // `created` survives refreshes: create/delete call `reload()`, and clearing
+  // it on every load would wipe the confirmation alert immediately. Reset it
+  // only when the project clears (or the secret is deleted).
+  useEffect(() => {
+    if (!base) setCreated(null)
+  }, [base])
+
+  const create = (event) => {
     event.preventDefault()
-    if (!base || busy) return
-    setBusy('create')
-    setError(null)
-    try {
-      const res = await fetch(base, {
+    if (!base) return
+    run('create', async () => {
+      const trimmed = name.trim()
+      await apiJSON(base, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), values: [value] }),
+        body: { name: trimmed, values: [value] },
       })
-      if (!res.ok) throw await requestError(res)
-      setCreated({ name: name.trim() })
+      setCreated({ name: trimmed })
       setName('')
       setValue('')
-      setRefresh((n) => n + 1)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(null)
-    }
+      reload()
+    })
   }
 
-  const remove = async (secretName) => {
-    if (!base || busy) return
-    setBusy(secretName)
-    setError(null)
-    try {
-      const res = await fetch(`${base}/${encodeURIComponent(secretName)}`, {
+  const remove = (secretName) => {
+    if (!base) return
+    run(secretName, async () => {
+      await apiJSON(`${base}/${encodeURIComponent(secretName)}`, {
         method: 'DELETE',
       })
-      if (!res.ok) throw await requestError(res)
       if (created && created.name === secretName) setCreated(null)
-      setRefresh((n) => n + 1)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(null)
-    }
+      reload()
+    })
   }
 
   if (!project) {
@@ -149,7 +120,7 @@ export function SecretsList({ project }) {
               <Button
                 type="submit"
                 loading={busy === 'create'}
-                disabled={!name.trim() || !value || busy}
+                disabled={!name.trim() || !value || Boolean(busy)}
               >
                 Store
               </Button>
@@ -180,60 +151,40 @@ export function SecretsList({ project }) {
             {loadError}
           </Alert>
         )}
-        <Table mt={loadError ? 'sm' : undefined}>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Updated</Table.Th>
-              <Table.Th>Actions</Table.Th>
+        <ResourceTable
+          mt={loadError ? 'sm' : undefined}
+          columns={['Name', 'Updated', 'Actions']}
+          items={secrets}
+          loading={loading}
+          hideEmpty={Boolean(loadError)}
+          empty="No secrets stored for this project."
+          renderRow={(secret) => (
+            <Table.Tr key={secret.name}>
+              <Table.Td>
+                <Code>{secret.name}</Code>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {fmtTime(secret.updated_at)}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Group gap="xs">
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="red"
+                    loading={busy === secret.name}
+                    disabled={busy !== null}
+                    onClick={() => remove(secret.name)}
+                  >
+                    Delete
+                  </Button>
+                </Group>
+              </Table.Td>
             </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {secrets === null && (
-              <Table.Tr>
-                <Table.Td colSpan={3}>
-                  <Center py="md">
-                    <Loader size="sm" />
-                  </Center>
-                </Table.Td>
-              </Table.Tr>
-            )}
-            {secrets !== null &&
-              secrets.map((secret) => (
-                <Table.Tr key={secret.name}>
-                  <Table.Td>
-                    <Code>{secret.name}</Code>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {fmtTime(secret.updated_at)}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Group gap="xs">
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="red"
-                        loading={busy === secret.name}
-                        disabled={busy !== null}
-                        onClick={() => remove(secret.name)}
-                      >
-                        Delete
-                      </Button>
-                    </Group>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            {secrets !== null && secrets.length === 0 && !loadError && (
-              <Table.Tr>
-                <Table.Td colSpan={3}>
-                  No secrets stored for this project.
-                </Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
+          )}
+        />
       </Card>
     </Stack>
   )

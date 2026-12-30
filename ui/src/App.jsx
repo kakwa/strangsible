@@ -26,15 +26,17 @@ import {
   Routes,
   useLocation,
   useNavigate,
-  useParams,
   useSearchParams,
 } from 'react-router-dom'
 import { NavbarSegmented } from './NavbarSegmented'
 import LoginScreen from './LoginScreen'
 import { fetchMe, logout } from './auth'
 import {
+  V1,
+  apiJSON,
   asArray,
   asObject,
+  buildHref,
   normalizeHosts,
   normalizePlaybooks,
   projectPath,
@@ -57,42 +59,48 @@ import { TokensList } from './TokensList'
 // Elements is a large bundle; load it only when the API reference is opened.
 const ApiScreen = lazy(() => import('./ApiScreen.jsx'))
 
-const V1 = '/api/v1'
+// Navbar section labels mapped to their canonical paths.
+// /api-spec instead of /api: the dev server proxies /api/* to the backend.
+const SECTION_PATHS = {
+  Dashboard: '/',
+  Hosts: '/hosts',
+  Playbooks: '/playbooks',
+  Tokens: '/tokens',
+  'SSH keys': '/ssh/keys',
+  'Host keys': '/ssh/host-keys',
+  Secrets: '/secrets',
+  API: '/api-spec',
+}
+
+const PATH_SECTIONS = Object.fromEntries(
+  Object.entries(SECTION_PATHS).map(([label, path]) => [path, label]),
+)
+
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
 
 // Maps a URL path to the section and (optionally) the selected host. The
 // project is a query parameter so every scoped screen is bookmarkable.
 function sectionFromPath(pathname) {
-  const safeDecode = (s) => {
-    try {
-      return decodeURIComponent(s)
-    } catch {
-      return s
-    }
-  }
   const hostMatch = pathname.match(/^\/hosts\/(.+)$/)
   if (hostMatch) {
     return { section: 'Hosts', selectedHost: safeDecode(hostMatch[1]) }
   }
-  if (pathname === '/hosts') return { section: 'Hosts', selectedHost: null }
   const runMatch = pathname.match(/^\/runs\/([^/]+)$/)
   if (runMatch) {
     return { section: `Run #${safeDecode(runMatch[1])}`, selectedHost: null }
   }
-  if (pathname === '/playbooks')
-    return { section: 'Playbooks', selectedHost: null }
   // /playbooks/:playbook stays on the Playbooks section so the navbar keeps
   // its highlight while the run history of one playbook is displayed.
-  if (pathname.match(/^\/playbooks\/([^/]+)$/))
+  if (/^\/playbooks\/([^/]+)$/.test(pathname)) {
     return { section: 'Playbooks', selectedHost: null }
-  if (pathname === '/tokens') return { section: 'Tokens', selectedHost: null }
-  if (pathname === '/ssh/keys')
-    return { section: 'SSH keys', selectedHost: null }
-  if (pathname === '/ssh/host-keys')
-    return { section: 'Host keys', selectedHost: null }
-  if (pathname === '/secrets') return { section: 'Secrets', selectedHost: null }
-  // /api-spec instead of /api: the dev server proxies /api/* to the backend.
-  if (pathname === '/api-spec') return { section: 'API', selectedHost: null }
-  return { section: 'Dashboard', selectedHost: null }
+  }
+  return { section: PATH_SECTIONS[pathname] || 'Dashboard', selectedHost: null }
 }
 
 export default function App() {
@@ -185,7 +193,7 @@ function AppInner({ me, onLogout }) {
           kind: 'hostkeys',
           title: 'SSH host keys to validate',
           text: `${pendingKeys} host key${pendingKeys === 1 ? '' : 's'} awaiting a decision in ${entry.project}`,
-          href: `/ssh/host-keys?project=${encodeURIComponent(entry.project)}`,
+          href: buildHref('/ssh/host-keys', { project: entry.project }),
         })
       }
       const failing = (entry.hosts || []).filter(
@@ -198,7 +206,7 @@ function AppInner({ me, onLogout }) {
           kind: 'failingHosts',
           title: 'Failing hosts',
           text: `${failing.length} host${failing.length === 1 ? '' : 's'} failing in ${entry.project}`,
-          href: `/hosts?project=${encodeURIComponent(entry.project)}`,
+          href: buildHref('/hosts', { project: entry.project }),
         })
       }
     }
@@ -222,15 +230,28 @@ function AppInner({ me, onLogout }) {
   const hosts = hostsPage.items
   const playbooks = playbooksPage.items
 
+  const updateParam = useCallback(
+    (key, value, replace = true) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (value) next.set(key, value)
+          else next.delete(key)
+          return next
+        },
+        { replace },
+      )
+    },
+    [setParams],
+  )
+
   // /api/v1/projects is the single discovery read; it returns the flat list of
   // projects. No stats endpoint and no extra per-project listing is needed to
   // discover the scope.
   const refreshProjects = useCallback(async () => {
     if (noAccess) return
     try {
-      const res = await fetch(`${V1}/projects`)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const raw = asArray(await readJSON(res))
+      const raw = asArray(await apiJSON(`${V1}/projects`))
       setProjects(raw.filter((p) => p?.name))
       setError(null)
     } catch (err) {
@@ -248,12 +269,8 @@ function AppInner({ me, onLogout }) {
     if (!projects || projects.length === 0) return
     const valid = projects.some((p) => p.name === selectedProject)
     const project = valid ? selectedProject : projects[0].name
-    if (project === selectedProject) return
-    const next = new URLSearchParams(params)
-    if (project) next.set('project', project)
-    else next.delete('project')
-    setParams(next, { replace: true })
-  }, [projects, params, selectedProject, setParams])
+    if (project !== selectedProject) updateParam('project', project, true)
+  }, [projects, selectedProject, updateParam])
 
   // Per-project data: detail, hosts, playbooks and host keys. The first
   // three are also the source of every dashboard count; there is no stats
@@ -265,31 +282,23 @@ function AppInner({ me, onLogout }) {
       try {
         const entries = await Promise.all(
           projects.map(async (project) => {
-            const [detailRes, hostsRes, playbooksRes, hostkeysRes] =
+            const [detail, projectHosts, projectPlaybooks, hostkeys] =
               await Promise.all([
-                fetch(projectPath(project.name)),
-                fetch(projectPath(project.name, 'hosts')),
-                fetch(projectPath(project.name, 'playbooks')),
-                fetch(projectPath(project.name, 'hostkeys')),
+                apiJSON(projectPath(project.name)),
+                apiJSON(projectPath(project.name, 'hosts')),
+                apiJSON(projectPath(project.name, 'playbooks')),
+                // Host keys only feed the notification tray: a failure here
+                // must not take the whole UI down.
+                apiJSON(projectPath(project.name, 'hostkeys')).catch(() => []),
               ])
-            if (!detailRes.ok || !hostsRes.ok || !playbooksRes.ok) {
-              throw new Error(
-                `HTTP ${detailRes.status}/${hostsRes.status}/${playbooksRes.status}`,
-              )
-            }
             return [
               project.name,
               {
                 project: project.name,
-                detail: asObject(await detailRes.json()),
-                hosts: normalizeHosts(await hostsRes.json()),
-                playbooks: normalizePlaybooks(await playbooksRes.json()),
-                // Host keys only feed the notification tray: a failure here
-                // must not take the whole UI down, so an unusable answer is
-                // an empty list.
-                hostkeys: hostkeysRes.ok
-                  ? asArray(await readJSON(hostkeysRes))
-                  : [],
+                detail: asObject(detail),
+                hosts: normalizeHosts(projectHosts),
+                playbooks: normalizePlaybooks(projectPlaybooks),
+                hostkeys: asArray(hostkeys),
               },
             ]
           }),
@@ -308,78 +317,44 @@ function AppInner({ me, onLogout }) {
   }, [projects, dataReloadKey])
 
   const setScope = (project) => {
-    const next = new URLSearchParams(params)
-    if (project) next.set('project', project)
-    else next.delete('project')
-    next.delete('playbook')
-    next.delete('host')
-    next.delete('match')
-    next.delete('group')
-    setParams(next)
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (project) next.set('project', project)
+      else next.delete('project')
+      for (const key of ['playbook', 'host', 'match', 'group']) {
+        next.delete(key)
+      }
+      return next
+    })
   }
 
   const setPlaybook = useCallback(
-    (name, replace = false) => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          if (name) next.set('playbook', name)
-          else next.delete('playbook')
-          return next
-        },
-        { replace },
-      )
-    },
-    [setParams],
+    (name, replace = false) => updateParam('playbook', name, replace),
+    [updateParam],
   )
-
   const setMatch = useCallback(
-    (value) => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          if (value) next.set('match', value)
-          else next.delete('match')
-          return next
-        },
-        { replace: true },
-      )
-    },
-    [setParams],
+    (value) => updateParam('match', value, true),
+    [updateParam],
   )
-
   const setGroup = useCallback(
-    (value) => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          if (value) next.set('group', value)
-          else next.delete('group')
-          return next
-        },
-        { replace: true },
-      )
-    },
-    [setParams],
+    (value) => updateParam('group', value, true),
+    [updateParam],
   )
 
   // Navigation keeps the current scope so switching sections does not lose
   // the selected project.
   const withScope = (path) => `${path}${location.search || ''}`
-  const runHref = (run, { playbook: pb = '', host: h = '' } = {}) => {
-    const next = new URLSearchParams()
-    if (selectedProject) next.set('project', selectedProject)
-    if (pb) next.set('playbook', pb)
-    if (h) next.set('host', h)
-    const query = next.toString()
-    return `/runs/${encodeURIComponent(run)}${query ? `?${query}` : ''}`
-  }
+  const runHref = (run, { playbook: pb = '', host: h = '' } = {}) =>
+    buildHref(`/runs/${encodeURIComponent(run)}`, {
+      project: selectedProject,
+      playbook: pb,
+      host: h,
+    })
   const openHost = (name, playbook = '') => {
     closeMobile()
     const next = new URLSearchParams(location.search)
     if (playbook) next.set('playbook', playbook)
-    const query = next.toString()
-    navigate(`/hosts/${encodeURIComponent(name)}${query ? `?${query}` : ''}`)
+    navigate(buildHref(`/hosts/${encodeURIComponent(name)}`, next))
   }
   const refreshData = useCallback(() => {
     refreshProjects()
@@ -421,17 +396,8 @@ function AppInner({ me, onLogout }) {
     const next = new URLSearchParams(location.search)
     next.delete('match')
     next.delete('group')
-    const query = next.toString()
-    const target = (path) => `${path}${query ? `?${query}` : ''}`
     refreshData()
-    if (label === 'Hosts') navigate(target('/hosts'))
-    else if (label === 'Playbooks') navigate(target('/playbooks'))
-    else if (label === 'Tokens') navigate(target('/tokens'))
-    else if (label === 'SSH keys') navigate(target('/ssh/keys'))
-    else if (label === 'Host keys') navigate(target('/ssh/host-keys'))
-    else if (label === 'Secrets') navigate(target('/secrets'))
-    else if (label === 'API') navigate(target('/api-spec'))
-    else navigate(target('/'))
+    navigate(buildHref(SECTION_PATHS[label] || '/', next))
   }
 
   if (projects === null && !error) {

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/kakwa/strangsible/auth"
@@ -61,13 +60,8 @@ func (s *SessionStore) Create(ctx context.Context, username string, role auth.Ro
 }
 
 func (s *SessionStore) Lookup(ctx context.Context, raw string) (*auth.Session, error) {
-	var rec SessionRecord
-	if err := s.db.WithContext(ctx).
-		Where("token_hash = ?", auth.SessionKey(raw)).
-		First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, auth.ErrNotFound
-		}
+	rec, err := firstWhere[SessionRecord](s.db.WithContext(ctx), auth.ErrNotFound, "token_hash = ?", auth.SessionKey(raw))
+	if err != nil {
 		return nil, err
 	}
 	now := time.Now()

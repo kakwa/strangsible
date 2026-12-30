@@ -4,11 +4,12 @@ package jobmanager
 
 import (
 	"context"
-
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -284,26 +285,18 @@ func safeName(name string) string {
 }
 
 // workerEnv builds the worker's environment from parent, with extra's entries
-// replacing any inherited entry of the same key. The extra keys are appended in
-// sorted order so the child environment is deterministic.
+// replacing any inherited entry of the same key, appended in sorted key order.
 func workerEnv(parent []string, extra map[string]string) []string {
-	keys := make([]string, 0, len(extra))
-	for k := range extra {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	skip := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		skip[k] = true
-	}
-	out := make([]string, 0, len(parent)+len(keys))
+	out := make([]string, 0, len(parent)+len(extra))
 	for _, e := range parent {
-		if k, _, ok := strings.Cut(e, "="); ok && skip[k] {
-			continue
+		if k, _, ok := strings.Cut(e, "="); ok {
+			if _, override := extra[k]; override {
+				continue
+			}
 		}
 		out = append(out, e)
 	}
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
 		out = append(out, k+"="+extra[k])
 	}
 	return out

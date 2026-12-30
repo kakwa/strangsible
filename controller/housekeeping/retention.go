@@ -9,34 +9,29 @@ import (
 	"go.uber.org/zap"
 )
 
+// RunPruner is the minimal store surface needed by run retention.
+type RunPruner interface {
+	PruneRuns(ctx context.Context, project string, policy store.RetentionPolicy) (store.PruneResult, error)
+}
+
 // NewRetention returns a task pruning old runs, or nil when retention is disabled; projects is a provider rather than
 // a snapshot so a git-backed project's reloaded policy is picked up on the next pass.
-func NewRetention(st store.Store, conf cfg.RetentionConfig, projects func() []cfg.ProjectConfig, logger *zap.Logger) *Task {
+func NewRetention(st RunPruner, conf cfg.RetentionConfig, projects func() []cfg.ProjectConfig, logger *zap.Logger) *Task {
 	sugar := logging.Sugar(logger)
-	enabled := conf.Enabled()
-	for _, t := range projects() {
-		if t.Retention.Enabled() {
-			enabled = true
-			break
-		}
-	}
-	return newTask(conf.Interval, enabled, func(ctx context.Context) {
-		for _, project := range projects() {
-			policy := store.RetentionPolicy{
-				MaxAge:   conf.MaxAge,
-				MaxCount: conf.MaxCount,
-			}
+	return newProjectTask(conf.Interval, conf.Enabled(), projects,
+		func(p cfg.ProjectConfig) bool { return p.Retention.Enabled() },
+		func(ctx context.Context, project cfg.ProjectConfig) {
+			policy := store.RetentionPolicy{MaxAge: conf.MaxAge, MaxCount: conf.MaxCount}
 			if project.Retention.Enabled() {
-				policy.MaxAge = project.Retention.MaxAge
-				policy.MaxCount = project.Retention.MaxCount
+				policy = store.RetentionPolicy{MaxAge: project.Retention.MaxAge, MaxCount: project.Retention.MaxCount}
 			}
 			if !policy.Enabled() {
-				continue
+				return
 			}
 			res, err := st.PruneRuns(ctx, project.Name, policy)
 			if err != nil {
 				sugar.Warnw("run retention failed", "project", project.Name, "error", err)
-				continue
+				return
 			}
 			if res.Runs > 0 {
 				sugar.Infow("purged old runs",
@@ -45,6 +40,5 @@ func NewRetention(st store.Store, conf cfg.RetentionConfig, projects func() []cf
 					"host_runs", res.HostRuns,
 					"task_results", res.TaskResults)
 			}
-		}
-	})
+		})
 }

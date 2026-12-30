@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  apiJSON,
   asObject,
   normalizeHosts,
   normalizePlaybooks,
   projectPath,
-  readJSON,
-  requestError,
 } from './api'
 
 const PAGE_SIZE = 50
+
+async function fetchPage(url, resource) {
+  const page = await apiJSON(url)
+  return {
+    items:
+      resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page),
+    links: asObject(page?._links),
+  }
+}
 
 // usePagedList walks a project list endpoint with the cursors advertised by
 // the API. `match` is sent to the server so filtering happens before paging;
@@ -44,16 +52,13 @@ export function usePagedList(
     if (resource === 'hosts' && groupFilter) qs.set('group', groupFilter)
     ;(async () => {
       try {
-        const res = await fetch(`${projectPath(project, resource)}?${qs}`)
-        if (!res.ok) throw await requestError(res)
-        const page = await readJSON(res)
-        if (!active) return
-        setItems(
-          resource === 'hosts'
-            ? normalizeHosts(page)
-            : normalizePlaybooks(page),
+        const page = await fetchPage(
+          `${projectPath(project, resource)}?${qs}`,
+          resource,
         )
-        setLinks(asObject(page?._links))
+        if (!active) return
+        setItems(page.items)
+        setLinks(page.links)
         setError(null)
       } catch (err) {
         if (active) setError(err.message)
@@ -73,22 +78,18 @@ export function usePagedList(
     inFlight.current = true
     setLoadingMore(true)
     try {
-      const res = await fetch(links.next)
-      if (!res.ok) throw await requestError(res)
-      const page = await readJSON(res)
-      const incoming =
-        resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page)
+      const page = await fetchPage(links.next, resource)
       setItems((current) => {
         const seen = new Set(current.map((item) => item.name))
         const merged = [...current]
-        for (const item of incoming) {
+        for (const item of page.items) {
           if (seen.has(item.name)) continue
           seen.add(item.name)
           merged.push(item)
         }
         return merged
       })
-      setLinks(asObject(page?._links))
+      setLinks(page.links)
       setError(null)
     } catch (err) {
       setError(err.message)

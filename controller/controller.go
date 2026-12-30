@@ -13,7 +13,7 @@ import (
 // use: Enqueuer when run triggering is unavailable, Syncer when a project has no git upstream.
 type Controller struct {
 	Applier  *ansible_playbook_wrapper.Ansible
-	Store    store.Store
+	Store    *store.DB
 	Enqueuer jobqueue.RunEnqueuer
 	Syncer   project_manager.Syncer
 }

@@ -80,11 +80,8 @@ func (u *UserStore) CreateUser(ctx context.Context, name, passwordHash string, r
 }
 
 func (u *UserStore) GetUser(ctx context.Context, name string) (*auth.User, error) {
-	var rec UserRecord
-	if err := u.db.WithContext(ctx).Where("name = ?", name).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, auth.ErrNotFound
-		}
+	rec, err := firstWhere[UserRecord](u.db.WithContext(ctx), auth.ErrNotFound, "name = ?", name)
+	if err != nil {
 		return nil, err
 	}
 	return &auth.User{Name: rec.Name, Roles: splitRoles(rec.Roles), Hash: rec.Hash}, nil
@@ -116,11 +113,7 @@ func (u *UserStore) UpdateUser(ctx context.Context, name, passwordHash string, r
 			return fmt.Errorf("db: %w", err)
 		}
 	}
-	var rec UserRecord
-	if err := u.db.WithContext(ctx).Where("name = ?", name).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return auth.ErrNotFound
-		}
+	if _, err := firstWhere[UserRecord](u.db.WithContext(ctx), auth.ErrNotFound, "name = ?", name); err != nil {
 		return err
 	}
 	updates := map[string]any{}
@@ -137,14 +130,7 @@ func (u *UserStore) UpdateUser(ctx context.Context, name, passwordHash string, r
 }
 
 func (u *UserStore) RemoveUser(ctx context.Context, name string) error {
-	res := u.db.WithContext(ctx).Where("name = ?", name).Delete(&UserRecord{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return auth.ErrNotFound
-	}
-	return nil
+	return deleteWhere[UserRecord](u.db.WithContext(ctx), auth.ErrNotFound, "name = ?", name)
 }
 
 func (u *UserStore) Close() error { return nil }

@@ -60,31 +60,13 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 	}
 
 	// Load host runs newest-first and keep the latest per (project, host, playbook).
-	type runRow struct {
-		HostRun
-		Project    string    `gorm:"column:project"`
-		HostName   string    `gorm:"column:hostname"`
-		Playbook   string    `gorm:"column:playbook"`
-		StartedAt  time.Time `gorm:"column:started_at"`
-		DurationMS int64     `gorm:"column:duration_ms"`
-		ExitCode   int       `gorm:"column:exit_code"`
-		Success    bool      `gorm:"column:success"`
-	}
-	var runRows []runRow
-	if err := d.gdb.WithContext(ctx).Model(&HostRun{}).
-		Joins("JOIN hosts h ON h.id = host_runs.host_id").
-		Joins("JOIN playbooks p ON p.id = h.playbook_id").
-		Joins("JOIN projects c ON c.id = p.project_id").
-		Joins("JOIN playbook_runs r ON r.id = host_runs.run_id").
-		Select("host_runs.*, c.name AS project, h.name AS hostname, r.playbook, r.started_at, r.duration_ms, r.exit_code, r.success").
-		Order("r.id DESC").
-		Scan(&runRows).Error; err != nil {
+	var runRows []HostRunRecord
+	if err := d.hostRunsQuery(ctx).Scan(&runRows).Error; err != nil {
 		return nil, err
 	}
 
-	for _, r := range runRows {
-		key := r.Project + "\x00" + r.HostName
-		pos, ok := index[key]
+	for _, run := range runRows {
+		pos, ok := index[run.Project+"\x00"+run.Host]
 		if !ok {
 			continue
 		}
@@ -92,22 +74,10 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 		if record.LastRuns == nil {
 			record.LastRuns = make(map[string]HostRunRecord)
 		}
-		if _, exists := record.LastRuns[r.Playbook]; exists {
+		if _, exists := record.LastRuns[run.Playbook]; exists {
 			continue
 		}
-		run := HostRunRecord{
-			RunID:        r.RunID,
-			Project:      r.Project,
-			Host:         r.HostName,
-			Playbook:     r.Playbook,
-			StartedAt:    r.StartedAt,
-			DurationMS:   r.DurationMS,
-			ExitCode:     r.ExitCode,
-			Success:      r.Success,
-			Status:       r.Status,
-			TaskCounters: r.TaskCounters,
-		}
-		record.LastRuns[r.Playbook] = run
+		record.LastRuns[run.Playbook] = run
 		if record.LastRun == nil || run.RunID.String() > record.LastRun.RunID.String() {
 			latest := run
 			record.LastRun = &latest

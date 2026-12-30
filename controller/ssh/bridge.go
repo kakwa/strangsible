@@ -34,27 +34,11 @@ type bridgeResponse struct {
 	Error  string          `json:"error,omitempty"`
 }
 
-type execResponse struct {
-	ReturnCode int    `json:"return_code"`
-	Stdout     string `json:"stdout"`
-	Stderr     string `json:"stderr"`
-}
-
-type fetchResponse struct {
-	Content string `json:"content"`
-}
-
-type rsyncResponse struct {
-	ReturnCode       int    `json:"return_code"`
-	Stderr           string `json:"stderr"`
-	Changed          bool   `json:"changed"`
-	Files            int64  `json:"files"`
-	Deletions        int64  `json:"deletions"`
-	FilesCreated     int64  `json:"files_created"`
-	FilesDeleted     int64  `json:"files_deleted"`
-	FilesModified    int64  `json:"files_modified"`
-	MetadataModified int64  `json:"metadata_modified"`
-	Summary          string `json:"summary"`
+func nonNilBytes(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
 }
 
 // Bridge connects the (possibly forked) Ansible Python workers to the Go SSH
@@ -168,11 +152,8 @@ func (b *Bridge) handle(req bridgeRequest) bridgeResponse {
 			resp.Error = err.Error()
 			return resp
 		}
-		payload, _ := json.Marshal(execResponse{
-			ReturnCode: result.ReturnCode,
-			Stdout:     base64.StdEncoding.EncodeToString(result.Stdout),
-			Stderr:     base64.StdEncoding.EncodeToString(result.Stderr),
-		})
+		result.Stdout, result.Stderr = nonNilBytes(result.Stdout), nonNilBytes(result.Stderr)
+		payload, _ := json.Marshal(result)
 		resp.OK, resp.Result = true, payload
 	case "put":
 		content, err := base64.StdEncoding.DecodeString(req.Content)
@@ -191,7 +172,9 @@ func (b *Bridge) handle(req bridgeRequest) bridgeResponse {
 			resp.Error = err.Error()
 			return resp
 		}
-		payload, _ := json.Marshal(fetchResponse{Content: base64.StdEncoding.EncodeToString(content)})
+		payload, _ := json.Marshal(struct {
+			Content []byte `json:"content"`
+		}{Content: nonNilBytes(content)})
 		resp.OK, resp.Result = true, payload
 	case "rsync":
 		result, err := b.multi.Rsync(req.Endpoint, req.Args, req.LocalPath, req.RemotePath, req.Sender, req.RsyncPath)
@@ -199,18 +182,8 @@ func (b *Bridge) handle(req bridgeRequest) bridgeResponse {
 			resp.Error = err.Error()
 			return resp
 		}
-		payload, _ := json.Marshal(rsyncResponse{
-			ReturnCode:       result.ReturnCode,
-			Stderr:           base64.StdEncoding.EncodeToString(result.Stderr),
-			Changed:          result.Changed,
-			Files:            result.Files,
-			Deletions:        result.Deletions,
-			FilesCreated:     result.FilesCreated,
-			FilesDeleted:     result.FilesDeleted,
-			FilesModified:    result.FilesModified,
-			MetadataModified: result.MetadataModified,
-			Summary:          result.Summary,
-		})
+		result.Stderr = nonNilBytes(result.Stderr)
+		payload, _ := json.Marshal(result)
 		resp.OK, resp.Result = true, payload
 	default:
 		resp.Error = fmt.Sprintf("unknown operation %q", req.Op)

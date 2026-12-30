@@ -245,12 +245,21 @@ func run(cmd *cobra.Command, args []string) error {
 		managerLG.Errorw("a worker slot is permanently down; playbook runs will fail until the master is restarted")
 	}()
 
-	var st store.Store = d
+	st := d
 	var users auth.UserStore = d.Users()
 	var tokens auth.TokenStore = d.Tokens()
 	var sessions auth.SessionStore = d.Sessions()
 
 	apr := ansible_playbook_wrapper.NewAnsible(projectMgr.Projects(), mgr, st, lg)
+	refreshProjects := func(rctx context.Context) error {
+		dctx, cancel := context.WithTimeout(rctx, 15*time.Second)
+		defer cancel()
+		if err := d.SyncProjects(dctx, projectMgr.Projects()); err != nil {
+			return err
+		}
+		apr.UpdateProjects(projectMgr.Projects())
+		return nil
+	}
 
 	initialSyncDone = make(chan struct{})
 	syncCtx, cancelSync = context.WithCancel(ctx)
@@ -264,21 +273,18 @@ func run(cmd *cobra.Command, args []string) error {
 			if syncCtx.Err() != nil {
 				return
 			}
-			dctx, cancel := context.WithTimeout(syncCtx, 15*time.Second)
-			defer cancel()
-			if err := d.SyncProjects(dctx, projectMgr.Projects()); err != nil {
+			if err := refreshProjects(syncCtx); err != nil {
 				apiLG.Errorw("failed to refresh projects in database", "error", err)
 			}
-			apr.UpdateProjects(projectMgr.Projects())
 		}()
 	} else {
 		close(initialSyncDone)
 	}
 
-	// Playbook runs flow through a postgres-backed River queue; a River client in this process
-	// dispatches them to the worker pool, and the scheduler below decides when each pair runs.
-	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error {
-		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), project, playbook)
+	// Playbook runs flow through a River queue; PlaybookWorker already attaches
+	// runID and check to ctx before invoking this callback.
+	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
+		return apr.Trigger(ctx, project, playbook)
 	}, riverLG)
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
@@ -355,16 +361,7 @@ func run(cmd *cobra.Command, args []string) error {
 		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
 	// Git-backed projects with git.sync_interval pull on that interval; a changed checkout refreshes
 	// the database rows and the applier's project view so playbooks match the fresh checkout.
-	gitSyncDone := housekeeping.NewGitSync(projectMgr,
-		func(rctx context.Context) error {
-			dctx, cancel := context.WithTimeout(rctx, 15*time.Second)
-			defer cancel()
-			if err := d.SyncProjects(dctx, projectMgr.Projects()); err != nil {
-				return err
-			}
-			apr.UpdateProjects(projectMgr.Projects())
-			return nil
-		}, dbLG.Desugar()).Start(ctx)
+	gitSyncDone := housekeeping.NewGitSync(projectMgr, refreshProjects, dbLG.Desugar()).Start(ctx)
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -425,7 +422,7 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 
 // scheduleCallbacks returns the job provider (reads the live project list per reconcile, so git-
 // backed projects gain playbooks only after a sync), the callback, and serverJitter (server.yml's schedule_jitter, last level of jitter inheritance).
-func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
+func scheduleCallbacks(projectMgr *project_manager.Manager, st *store.DB, jobQueue *jobqueue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
 	provider := func() []jobqueue.Job {
 		var jobs []jobqueue.Job
 		for _, t := range projectMgr.Projects() {
@@ -547,17 +544,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	// The worker's managers consult the stored private keys on every dial, so the store opens before
 	// the transport; project rows are resolved lazily per dial (the startup sync may still be in flight).
-	keyOpts := []store.OpenOption{store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG)}
-	// The worker reads the same rows as the master, so the same cipher is required; the key is
-	// required in server.yml and validated at config load.
-	c, cerr := cipher.NewFromBase64(conf.Server.Encryption.Key)
-	if cerr != nil {
-		return fmt.Errorf("failed to parse encryption key: %w", cerr)
-	}
-	keyOpts = append(keyOpts, store.WithCipher(c))
-	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, keyOpts...)
-	cancel()
+	keyStore, err := openEncryptedStore(context.Background(), conf.Server.Database.DSN, conf.Server.Encryption.Key, workerBase, workerQueryLG)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
@@ -664,7 +651,7 @@ func localServerURL(srv cfg.ServerConfig) string {
 
 // shutdown stops the scheduler, drains the job queue (waiting for in-flight runs to finish and be
 // recorded), then terminates workers and closes the store: in-progress runs still write to it.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, gitSyncDone, initialSyncDone <-chan struct{}, mgr *jobmanager.Manager, st *store.DB, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone

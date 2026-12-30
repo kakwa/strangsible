@@ -55,16 +55,13 @@ func userCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = d.Close() }()
-			if err := d.Users().CreateUser(context.Background(), args[0], hash, roles...); err != nil {
-				return err
-			}
-			fmt.Printf("created user %q\n", args[0])
-			return nil
+			return withUsers(serverConfigPath, func(u *store.UserStore) error {
+				if err := u.CreateUser(context.Background(), args[0], hash, roles...); err != nil {
+					return err
+				}
+				fmt.Printf("created user %q\n", args[0])
+				return nil
+			})
 		},
 	}
 	add.Flags().StringSlice("role", nil, "role(s) for the account (repeatable or comma-separated)")
@@ -96,19 +93,13 @@ func userCmd() *cobra.Command {
 			if roles == nil && hash == "" {
 				return errors.New("nothing to change: pass --role, --password-stdin, or run on a terminal")
 			}
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = d.Close() }()
-			if err := d.Users().UpdateUser(context.Background(), args[0], hash, roles); err != nil {
-				if errors.Is(err, auth.ErrNotFound) {
-					return fmt.Errorf("user %q not found", args[0])
+			return withUsers(serverConfigPath, func(u *store.UserStore) error {
+				if err := mapUserErr(args[0], u.UpdateUser(context.Background(), args[0], hash, roles)); err != nil {
+					return err
 				}
-				return err
-			}
-			fmt.Printf("updated user %q\n", args[0])
-			return nil
+				fmt.Printf("updated user %q\n", args[0])
+				return nil
+			})
 		},
 	}
 	update.Flags().StringSlice("role", nil, "replace the account's roles (repeatable or comma-separated; --role \"\" clears them)")
@@ -119,19 +110,16 @@ func userCmd() *cobra.Command {
 		Short: "List UI accounts.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = d.Close() }()
-			all, err := d.Users().ListUsers(context.Background())
-			if err != nil {
-				return err
-			}
-			for _, u := range all {
-				fmt.Printf("%s\t%s\n", u.Name, strings.Join(u.Roles, ", "))
-			}
-			return nil
+			return withUsers(serverConfigPath, func(u *store.UserStore) error {
+				all, err := u.ListUsers(context.Background())
+				if err != nil {
+					return err
+				}
+				for _, user := range all {
+					fmt.Printf("%s\t%s\n", user.Name, strings.Join(user.Roles, ", "))
+				}
+				return nil
+			})
 		},
 	}
 
@@ -140,24 +128,34 @@ func userCmd() *cobra.Command {
 		Short: "Delete a UI account.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = d.Close() }()
-			if err := d.Users().RemoveUser(context.Background(), args[0]); err != nil {
-				if errors.Is(err, auth.ErrNotFound) {
-					return fmt.Errorf("user %q not found", args[0])
+			return withUsers(serverConfigPath, func(u *store.UserStore) error {
+				if err := mapUserErr(args[0], u.RemoveUser(context.Background(), args[0])); err != nil {
+					return err
 				}
-				return err
-			}
-			fmt.Printf("removed user %q\n", args[0])
-			return nil
+				fmt.Printf("removed user %q\n", args[0])
+				return nil
+			})
 		},
 	}
 
 	cmd.AddCommand(add, update, list, remove)
 	return cmd
+}
+
+func withUsers(serverConfigPath string, fn func(*store.UserStore) error) error {
+	d, err := openDB(serverConfigPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return fn(d.Users())
+}
+
+func mapUserErr(name string, err error) error {
+	if errors.Is(err, auth.ErrNotFound) {
+		return fmt.Errorf("user %q not found", name)
+	}
+	return err
 }
 
 // passwordForAdd resolves the password for `user add`: the --password-stdin

@@ -58,14 +58,14 @@ type Ansible struct {
 	mu       sync.RWMutex
 	projects map[string]cfg.ProjectConfig
 	exec     Executor
-	store    store.Store
+	store    *store.DB
 	logger   *zap.SugaredLogger
 	dbLogger *zap.SugaredLogger
 }
 
 // NewAnsible returns an Applier for the given projects. Runs are executed by
 // the given executor (a pool of worker processes in production).
-func NewAnsible(projects []cfg.ProjectConfig, exec Executor, st store.Store, logger *zap.Logger) *Ansible {
+func NewAnsible(projects []cfg.ProjectConfig, exec Executor, st *store.DB, logger *zap.Logger) *Ansible {
 	a := &Ansible{
 		projects: map[string]cfg.ProjectConfig{},
 		exec:     exec,
@@ -371,7 +371,7 @@ func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uuid.UUID, tasks []
 			}
 		}
 		if failed && len(errs) > 0 {
-			fields = append(fields, "error_logs", playbookLogArray(errs))
+			fields = append(fields, "error_logs", errs)
 		}
 		if failed {
 			a.logger.Errorw("playbook task applied", fields...)

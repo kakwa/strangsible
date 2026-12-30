@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -27,76 +26,45 @@ type TaskRun struct {
 
 func (TaskRun) TableName() string { return "task_runs" }
 
-func (d *DB) RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error) {
-	var run RunRecord
-	if err := d.gdb.WithContext(ctx).Select("id").First(&run, "id = ?", runID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("run %s: %w", runID, ErrNotFound)
-		}
-		return nil, err
-	}
-
-	type row struct {
-		TaskRun
-		HostName   string `gorm:"column:hostname"`
-		HostTarget string `gorm:"column:hosttarget"`
-	}
-	var rows []row
-	if err := d.gdb.WithContext(ctx).Model(&TaskRun{}).
+func (d *DB) taskRunsQuery(ctx context.Context) *gorm.DB {
+	return d.gdb.WithContext(ctx).Model(&TaskRun{}).
 		Joins("JOIN hosts h ON h.id = task_runs.host_id").
 		Joins("JOIN playbooks p ON p.id = h.playbook_id").
 		Joins("JOIN projects c ON c.id = p.project_id").
-		Select("task_runs.*, h.name AS hostname, c.name AS hosttarget").
-		Where("task_runs.run_id = ?", runID).
-		Order("task_runs.id").
-		Find(&rows).Error; err != nil {
+		Select("task_runs.*, c.name AS project, h.name AS host")
+}
+
+func (d *DB) RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error) {
+	if _, err := firstWhere[RunRecord](d.gdb.WithContext(ctx).Select("id"),
+		fmt.Errorf("run %s: %w", runID, ErrNotFound), "id = ?", runID); err != nil {
 		return nil, err
 	}
-	out := make([]TaskRunRecord, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, TaskRunRecord{
-			ID:         r.ID,
-			RunID:      r.RunID,
-			Project:    r.HostTarget,
-			Host:       r.HostName,
-			Task:       r.Task,
-			Status:     r.Status,
-			Diff:       r.Diff,
-			Error:      r.Error,
-			FinishedAt: r.FinishedAt,
-		})
+	out := []TaskRunRecord{}
+	if err := d.taskRunsQuery(ctx).Where("task_runs.run_id = ?", runID).Order("task_runs.id").Scan(&out).Error; err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error) {
-	type row struct {
-		TaskRun
-		HostName   string `gorm:"column:hostname"`
-		HostTarget string `gorm:"column:hosttarget"`
-	}
-	var rows []row
-	if err := d.gdb.WithContext(ctx).Model(&TaskRun{}).
-		Joins("JOIN hosts h ON h.id = task_runs.host_id").
-		Joins("JOIN playbooks p ON p.id = h.playbook_id").
-		Joins("JOIN projects c ON c.id = p.project_id").
-		Select("task_runs.*, h.name AS hostname, c.name AS hosttarget").
+	var rows []TaskRunRecord
+	if err := d.taskRunsQuery(ctx).
 		Where("h.name = ?", host).
 		Order("task_runs.finished_at DESC, task_runs.id DESC").
-		Find(&rows).Error; err != nil {
+		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	seen := make(map[string]struct{}, len(rows))
 	out := make([]TaskStateRecord, 0, len(rows))
 	for _, r := range rows {
-		key := r.HostTarget + "\x00" + r.HostName + "\x00" + r.Task
+		key := r.Project + "\x00" + r.Host + "\x00" + r.Task
 		if _, ok := seen[key]; ok {
 			continue
 		}
 		seen[key] = struct{}{}
 		rec := TaskStateRecord{
-			Project:   r.HostTarget,
-			Host:      r.HostName,
+			Project:   r.Project,
+			Host:      r.Host,
 			Task:      r.Task,
 			Status:    r.Status,
 			LastRunID: r.RunID,

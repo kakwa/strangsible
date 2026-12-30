@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { IconPlayerPlay, IconRefresh } from '@tabler/icons-react'
+import { IconPlayerPlay } from '@tabler/icons-react'
 import {
-  ActionIcon,
   Alert,
   Button,
   Card,
@@ -15,11 +14,14 @@ import {
   Title,
 } from '@mantine/core'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { asArray, playbookHostPath, readJSON, triggerRun } from './api'
+import { apiJSON, asArray, playbookHostPath, triggerRun } from './api'
 import { CodeView } from './CodeView'
 import { fmtAgo, fmtTime, parseFacts } from './format'
+import { RefreshButton } from './RefreshButton'
+import { ResourceTable } from './ResourceTable'
 import { StatusBadge } from './StatusBadge'
 import { TextLink } from './TextLink'
+import { useAction } from './useAction'
 
 // HostView reads runs from the playbook-scoped host URL. The playbook is an
 // explicit selector because runs are no longer available through a global
@@ -41,10 +43,14 @@ export function HostView({
   const [error, setError] = useState(null)
   const [manualPlaybook, setManualPlaybook] = useState(Boolean(initialPlaybook))
   const [autoChecked, setAutoChecked] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const {
+    busy,
+    error: actionError,
+    clearError: clearActionError,
+    run: runAction,
+  } = useAction()
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
   const optionsKey = options.join('\u0000')
 
@@ -52,15 +58,13 @@ export function HostView({
     setPlaybook(initialPlaybook || '')
     setManualPlaybook(Boolean(initialPlaybook))
     setAutoChecked(false)
-    setActionError(null)
+    clearActionError()
     setNotice(null)
-  }, [project, host, initialPlaybook])
+  }, [project, host, initialPlaybook, clearActionError])
 
-  const runOnHost = async () => {
-    setBusy(true)
-    setActionError(null)
+  const runOnHost = () => {
     setNotice(null)
-    try {
+    runAction(async () => {
       const result = await triggerRun(
         playbookHostPath(project, playbook, host, 'runs'),
       )
@@ -81,11 +85,7 @@ export function HostView({
         ...current,
       ])
       setRefreshKey((n) => n + 1)
-    } catch (err) {
-      setActionError(err.message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   useEffect(() => {
@@ -108,11 +108,11 @@ export function HostView({
       Boolean(record?.last_runs?.[name] || record?.last_run?.playbook === name)
     const refresh = async () => {
       try {
-        const res = await fetch(
-          playbookHostPath(project, playbook, host, `runs?limit=10`),
+        const data = asArray(
+          await apiJSON(
+            playbookHostPath(project, playbook, host, 'runs?limit=10'),
+          ),
         )
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = asArray(await readJSON(res))
         if (!active) return
         if (
           data.length === 0 &&
@@ -120,16 +120,9 @@ export function HostView({
           !autoChecked &&
           options.length > 1
         ) {
-          let found = ''
-          for (const name of options) {
-            if (name === playbook) continue
-            if (!active) return
-            if (await hasRuns(name)) {
-              found = name
-              break
-            }
-          }
-          if (!active) return
+          const found = options.find(
+            (name) => name !== playbook && hasRuns(name),
+          )
           setAutoChecked(true)
           if (found) {
             setPlaybook(found)
@@ -213,15 +206,10 @@ export function HostView({
             <Group justify="space-between" mb="sm" wrap="wrap">
               <Group gap="xs" align="center" wrap="wrap">
                 <Title order={5}>Playbook runs</Title>
-                <ActionIcon
-                  variant="subtle"
-                  color="gray"
-                  aria-label="Refresh host runs"
-                  title="Refresh"
+                <RefreshButton
+                  label="Refresh host runs"
                   onClick={() => setRefreshKey((n) => n + 1)}
-                >
-                  <IconRefresh size={16} />
-                </ActionIcon>
+                />
               </Group>
               <Button
                 aria-label={`Run ${playbook} on ${host}`}
@@ -229,7 +217,7 @@ export function HostView({
                 variant="light"
                 color="blue"
                 leftSection={<IconPlayerPlay size={14} />}
-                loading={busy}
+                loading={Boolean(busy)}
                 disabled={!playbook}
                 onClick={runOnHost}
               >
@@ -251,66 +239,56 @@ export function HostView({
                 {notice}
               </Alert>
             )}
-            <Table>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Run</Table.Th>
-                  <Table.Th>Started</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>ok</Table.Th>
-                  <Table.Th>changed</Table.Th>
-                  <Table.Th>failed</Table.Th>
-                  <Table.Th>unreachable</Table.Th>
-                  <Table.Th>skipped</Table.Th>
+            <ResourceTable
+              columns={[
+                'Run',
+                'Started',
+                'Status',
+                'ok',
+                'changed',
+                'failed',
+                'unreachable',
+                'skipped',
+              ]}
+              items={runs}
+              empty={
+                options.length === 0
+                  ? 'No playbooks configured for this project'
+                  : `No runs recorded for this host in ${playbook || 'this playbook'} yet`
+              }
+              renderRow={(r) => (
+                <Table.Tr key={r.run_id}>
+                  <Table.Td>
+                    <TextLink
+                      to={runHref(r.run_id, { playbook, host })}
+                      title="View tasks for this run"
+                    >
+                      #{r.run_id}
+                    </TextLink>
+                  </Table.Td>
+                  <Table.Td>{fmtTime(r.started_at)}</Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={r.status} />
+                  </Table.Td>
+                  <Table.Td>{r.ok}</Table.Td>
+                  <Table.Td>{r.changed}</Table.Td>
+                  <Table.Td>
+                    <Text component="span" c={r.failed > 0 ? 'red' : 'inherit'}>
+                      {r.failed}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text
+                      component="span"
+                      c={r.unreachable > 0 ? 'orange' : 'inherit'}
+                    >
+                      {r.unreachable}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>{r.skipped}</Table.Td>
                 </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {runs.map((r) => (
-                  <Table.Tr key={r.run_id}>
-                    <Table.Td>
-                      <TextLink
-                        to={runHref(r.run_id, { playbook, host })}
-                        title="View tasks for this run"
-                      >
-                        #{r.run_id}
-                      </TextLink>
-                    </Table.Td>
-                    <Table.Td>{fmtTime(r.started_at)}</Table.Td>
-                    <Table.Td>
-                      <StatusBadge status={r.status} />
-                    </Table.Td>
-                    <Table.Td>{r.ok}</Table.Td>
-                    <Table.Td>{r.changed}</Table.Td>
-                    <Table.Td>
-                      <Text
-                        component="span"
-                        c={r.failed > 0 ? 'red' : 'inherit'}
-                      >
-                        {r.failed}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text
-                        component="span"
-                        c={r.unreachable > 0 ? 'orange' : 'inherit'}
-                      >
-                        {r.unreachable}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>{r.skipped}</Table.Td>
-                  </Table.Tr>
-                ))}
-                {runs.length === 0 && (
-                  <Table.Tr>
-                    <Table.Td colSpan={8}>
-                      {options.length === 0
-                        ? 'No playbooks configured for this project'
-                        : `No runs recorded for this host in ${playbook || 'this playbook'} yet`}
-                    </Table.Td>
-                  </Table.Tr>
-                )}
-              </Table.Tbody>
-            </Table>
+              )}
+            />
           </Card>
         </Tabs.Panel>
 

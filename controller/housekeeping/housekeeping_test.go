@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/kakwa/strangsible/config"
-	"github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -25,7 +24,6 @@ type cleanupCall struct {
 }
 
 type stubStore struct {
-	store.Store
 	calls []cleanupCall
 }
 

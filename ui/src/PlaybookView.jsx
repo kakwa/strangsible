@@ -1,12 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
+import { IconAlertCircle, IconPlayerPlay } from '@tabler/icons-react'
 import {
-  IconAlertCircle,
-  IconPlayerPlay,
-  IconRefresh,
-} from '@tabler/icons-react'
-import {
-  ActionIcon,
   Alert,
   Badge,
   Button,
@@ -18,10 +13,14 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { asArray, playbookPath, readJSON, triggerRun } from './api'
+import { apiJSON, asArray, buildHref, playbookPath, triggerRun } from './api'
 import { fmtDuration, fmtTime } from './format'
+import { RefreshButton } from './RefreshButton'
+import { ResourceTable } from './ResourceTable'
 import { StatusBadge, runState } from './StatusBadge'
 import { TextLink } from './TextLink'
+import { useAction } from './useAction'
+import { useResource } from './useResource'
 
 // PlaybookView lists the recent runs of a single playbook, mirroring the
 // per-host run history: the header card names the playbook and links back to
@@ -29,55 +28,33 @@ import { TextLink } from './TextLink'
 export function PlaybookView({ runHref, onBack }) {
   const { playbook } = useParams()
   const project = useSearchParams()[0].get('project') || ''
-  const [runs, setRuns] = useState(null)
-  const [error, setError] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [refreshKey, setRefreshKey] = useState(0)
   const [triggered, setTriggered] = useState(null)
-  const [runError, setRunError] = useState(null)
-  const [running, setRunning] = useState(false)
+  const {
+    busy: running,
+    error: runError,
+    clearError: clearRunError,
+    run: runAction,
+  } = useAction()
 
-  const hostsHref = project
-    ? `/hosts?project=${encodeURIComponent(project)}&playbook=${encodeURIComponent(playbook)}`
-    : `/hosts?playbook=${encodeURIComponent(playbook)}`
+  const hostsHref = buildHref('/hosts', { project, playbook })
 
-  useEffect(() => {
-    if (!project) return
-    const controller = new AbortController()
-    setLoading(true)
-    setError(null)
-    fetch(playbookPath(project, playbook, 'runs?limit=10'), {
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        const payload = await readJSON(res)
-        if (!controller.signal.aborted) {
-          // readJSON quotes long integer literals so run ids survive the JS
-          // number precision limit; keep them strings throughout.
-          setRuns(asArray(payload))
-        }
-      })
-      .catch((err) => {
-        if (err.name !== 'AbortError' && !controller.signal.aborted) {
-          setError(err)
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
-      })
-    return () => controller.abort()
-  }, [project, playbook, refreshKey])
+  const {
+    data: runs,
+    loading,
+    error,
+    reload,
+  } = useResource(
+    project
+      ? (signal) =>
+          apiJSON(playbookPath(project, playbook, 'runs?limit=10'), {
+            signal,
+          }).then(asArray)
+      : null,
+    [project, playbook],
+  )
 
-  const onRefresh = useCallback(() => {
-    setRefreshKey((n) => n + 1)
-  }, [])
-
-  const trigger = useCallback(async () => {
-    setRunning(true)
-    setRunError(null)
-    try {
+  const trigger = () =>
+    runAction(async () => {
       // The run is queued server-side and appears in the list after the
       // refresh below; prepend a placeholder so the queue is visible now.
       setTriggered({
@@ -86,15 +63,14 @@ export function PlaybookView({ runHref, onBack }) {
         state: 'queued',
         success: false,
       })
-      await triggerRun(playbookPath(project, playbook, 'runs'))
-      setRefreshKey((n) => n + 1)
-    } catch (err) {
-      setTriggered(null)
-      setRunError(err)
-    } finally {
-      setRunning(false)
-    }
-  }, [project, playbook])
+      try {
+        await triggerRun(playbookPath(project, playbook, 'runs'))
+        reload()
+      } catch (err) {
+        setTriggered(null)
+        throw err
+      }
+    })
 
   if (!project) {
     return (
@@ -105,38 +81,6 @@ export function PlaybookView({ runHref, onBack }) {
       </Card>
     )
   }
-
-  const rows = (runs || []).map((r) => (
-    <Table.Tr key={r.id}>
-      <Table.Td>
-        <TextLink to={runHref(r.id, { playbook })}>#{r.id}</TextLink>
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm">{fmtTime(r.started_at)}</Text>
-      </Table.Td>
-      <Table.Td>
-        <StatusBadge status={runState(r)} />
-      </Table.Td>
-      <Table.Td>
-        <Text size="sm">{fmtDuration(r.duration_ms)}</Text>
-      </Table.Td>
-      <Table.Td>{r.hosts ?? '—'}</Table.Td>
-      <Table.Td>
-        <Text size="sm" c={(r.failed_hosts || 0) > 0 ? 'red' : 'dimmed'}>
-          {r.failed_hosts ?? 0}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Text
-          size="sm"
-          c={(r.unreachable_hosts || 0) > 0 ? 'orange' : 'dimmed'}
-        >
-          {r.unreachable_hosts ?? 0}
-        </Text>
-      </Table.Td>
-      <Table.Td>{r.check ? <Badge color="gray">check</Badge> : null}</Table.Td>
-    </Table.Tr>
-  ))
 
   const queuedRow = triggered ? (
     <Table.Tr key={triggered.id}>
@@ -185,10 +129,10 @@ export function PlaybookView({ runHref, onBack }) {
           color="red"
           variant="light"
           title="Could not trigger the run"
-          onClose={() => setRunError(null)}
+          onClose={clearRunError}
           closable
         >
-          {runError.message}
+          {runError}
         </Alert>
       ) : null}
 
@@ -196,13 +140,7 @@ export function PlaybookView({ runHref, onBack }) {
         <Group justify="space-between" mb="md" wrap="wrap">
           <Group gap="xs" align="center" wrap="wrap">
             <Title order={4}>Runs</Title>
-            <ActionIcon
-              variant="subtle"
-              onClick={onRefresh}
-              aria-label="Refresh"
-            >
-              <IconRefresh size={16} />
-            </ActionIcon>
+            <RefreshButton label="Refresh" onClick={reload} />
           </Group>
           <Button
             aria-label={`Run ${playbook}`}
@@ -210,7 +148,7 @@ export function PlaybookView({ runHref, onBack }) {
             variant="light"
             color="blue"
             leftSection={<IconPlayerPlay size={14} />}
-            loading={running}
+            loading={Boolean(running)}
             onClick={trigger}
           >
             Run Playbook
@@ -227,39 +165,68 @@ export function PlaybookView({ runHref, onBack }) {
             variant="light"
             title="Could not load the run history"
           >
-            {error.message}
+            {error}
           </Alert>
         ) : (
-          <Table.ScrollContainer minWidth={820}>
-            <Table verticalSpacing="sm" highlightOnHover>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Run</Table.Th>
-                  <Table.Th>Started</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Duration</Table.Th>
-                  <Table.Th>Hosts</Table.Th>
-                  <Table.Th>Failed</Table.Th>
-                  <Table.Th>Unreachable</Table.Th>
-                  <Table.Th>Mode</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {queuedRow}
-                {rows.length ? (
-                  rows
-                ) : (
-                  <Table.Tr>
-                    <Table.Td colSpan={8} ta="center">
-                      <Text size="sm" c="dimmed">
-                        No runs for this playbook yet
-                      </Text>
-                    </Table.Td>
-                  </Table.Tr>
-                )}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
+          <ResourceTable
+            minWidth={820}
+            verticalSpacing="sm"
+            highlightOnHover
+            columns={[
+              'Run',
+              'Started',
+              'Status',
+              'Duration',
+              'Hosts',
+              'Failed',
+              'Unreachable',
+              'Mode',
+            ]}
+            items={runs}
+            prefixRows={queuedRow}
+            emptyProps={{ ta: 'center' }}
+            empty={
+              <Text size="sm" c="dimmed">
+                No runs for this playbook yet
+              </Text>
+            }
+            renderRow={(r) => (
+              <Table.Tr key={r.id}>
+                <Table.Td>
+                  <TextLink to={runHref(r.id, { playbook })}>#{r.id}</TextLink>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm">{fmtTime(r.started_at)}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <StatusBadge status={runState(r)} />
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm">{fmtDuration(r.duration_ms)}</Text>
+                </Table.Td>
+                <Table.Td>{r.hosts ?? '—'}</Table.Td>
+                <Table.Td>
+                  <Text
+                    size="sm"
+                    c={(r.failed_hosts || 0) > 0 ? 'red' : 'dimmed'}
+                  >
+                    {r.failed_hosts ?? 0}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text
+                    size="sm"
+                    c={(r.unreachable_hosts || 0) > 0 ? 'orange' : 'dimmed'}
+                  >
+                    {r.unreachable_hosts ?? 0}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  {r.check ? <Badge color="gray">check</Badge> : null}
+                </Table.Td>
+              </Table.Tr>
+            )}
+          />
         )}
       </Card>
     </Stack>

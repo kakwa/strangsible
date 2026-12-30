@@ -227,11 +227,11 @@ func (s *ServerConfig) validate() error {
 	if s.Workers <= 0 {
 		s.Workers = 1
 	}
-	if err := validateRetention("server", &s.Retention); err != nil {
+	if err := validateInterval("server", "retention.interval", s.Retention.Interval); err != nil {
 		return err
 	}
 	applyRetentionDefaults(&s.Retention)
-	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
+	if err := validateInterval("server", "host_cleanup.interval", s.HostCleanup.Interval); err != nil {
 		return err
 	}
 	applyHostCleanupDefaults(&s.HostCleanup)
@@ -300,10 +300,9 @@ func validateLogLevel(where, field string, level *string, def string) error {
 	return nil
 }
 
-// validateRetention checks a retention block.
-func validateRetention(where string, r *RetentionConfig) error {
-	if r.Interval < 0 {
-		return fmt.Errorf("%s: retention.interval must not be negative", where)
+func validateInterval(where, field string, d time.Duration) error {
+	if d < 0 {
+		return fmt.Errorf("%s: %s must not be negative", where, field)
 	}
 	return nil
 }
@@ -322,14 +321,6 @@ func applyRetentionDefaults(r *RetentionConfig) {
 	if r.Interval == 0 {
 		r.Interval = time.Hour
 	}
-}
-
-// validateHostCleanup checks a host cleanup block.
-func validateHostCleanup(where string, h *HostCleanupConfig) error {
-	if h.Interval < 0 {
-		return fmt.Errorf("%s: host_cleanup.interval must not be negative", where)
-	}
-	return nil
 }
 
 // applyHostCleanupDefaults fills a configured server host cleanup block with defaults.

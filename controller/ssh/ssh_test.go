@@ -558,26 +558,20 @@ var _ = Describe("Bridge", func() {
 		It("runs a command and returns its streams and exit code", func() {
 			r := send(bridgeRequest{Op: "exec", Endpoint: ep, Command: "echo out; echo err 1>&2; exit 2"})
 			Expect(r.OK).To(BeTrue(), r.Error)
-			var ex execResponse
+			var ex ExecResult
 			Expect(json.Unmarshal(r.Result, &ex)).To(Succeed())
 			Expect(ex.ReturnCode).To(Equal(2))
-			stdout, err := base64.StdEncoding.DecodeString(ex.Stdout)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stdout).To(Equal([]byte("out\n")))
-			stderr, err := base64.StdEncoding.DecodeString(ex.Stderr)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stderr).To(Equal([]byte("err\n")))
+			Expect(ex.Stdout).To(Equal([]byte("out\n")))
+			Expect(ex.Stderr).To(Equal([]byte("err\n")))
 		})
 
 		It("streams stdin to the command", func() {
 			stdin := base64.StdEncoding.EncodeToString([]byte("ping"))
 			r := send(bridgeRequest{Op: "exec", Endpoint: ep, Command: "cat", Stdin: stdin})
 			Expect(r.OK).To(BeTrue(), r.Error)
-			var ex execResponse
+			var ex ExecResult
 			Expect(json.Unmarshal(r.Result, &ex)).To(Succeed())
-			stdout, err := base64.StdEncoding.DecodeString(ex.Stdout)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stdout).To(Equal([]byte("ping")))
+			Expect(ex.Stdout).To(Equal([]byte("ping")))
 		})
 
 		It("rejects a request whose stdin is not valid base64", func() {
@@ -610,11 +604,11 @@ var _ = Describe("Bridge", func() {
 
 			r = send(bridgeRequest{Op: "fetch", Endpoint: ep, Path: "file.txt"})
 			Expect(r.OK).To(BeTrue(), r.Error)
-			var fr fetchResponse
+			var fr struct {
+				Content []byte `json:"content"`
+			}
 			Expect(json.Unmarshal(r.Result, &fr)).To(Succeed())
-			got, err := base64.StdEncoding.DecodeString(fr.Content)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(got).To(Equal([]byte("payload")))
+			Expect(fr.Content).To(Equal([]byte("payload")))
 		})
 
 		It("rejects a put whose content is not valid base64", func() {
@@ -641,7 +635,7 @@ var _ = Describe("Bridge", func() {
 				LocalPath: local + "/", RemotePath: "dest", Sender: true, RsyncPath: "rsync",
 			})
 			Expect(r.OK).To(BeTrue(), r.Error)
-			var rr rsyncResponse
+			var rr RsyncResult
 			Expect(json.Unmarshal(r.Result, &rr)).To(Succeed())
 			Expect(rr.ReturnCode).To(Equal(0))
 
@@ -681,11 +675,9 @@ var _ = Describe("Bridge", func() {
 
 			r := send(bridgeRequest{Op: "exec", Endpoint: ep, Command: "echo alive"})
 			Expect(r.OK).To(BeTrue(), r.Error)
-			var ex execResponse
+			var ex ExecResult
 			Expect(json.Unmarshal(r.Result, &ex)).To(Succeed())
-			stdout, err := base64.StdEncoding.DecodeString(ex.Stdout)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stdout).To(Equal([]byte("alive\n")))
+			Expect(ex.Stdout).To(Equal([]byte("alive\n")))
 		})
 
 		It("stops serving when the request pipe closes", func() {
@@ -1138,7 +1130,6 @@ var _ = Describe("StoredKeyProvider", func() {
 		Expect(expires).To(BeZero())
 		Expect(signers).To(HaveLen(1))
 		Expect(signers[0].PublicKey()).To(Equal(pub1))
-		Expect(provider.Close()).To(Succeed())
 
 		// A second key is picked up on the next dial without a restart.
 		pem2, pub2 := keyPEMPair(GinkgoT())

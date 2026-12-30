@@ -32,27 +32,31 @@ func (SSHKeyRecord) TableName() string { return "ssh_keys" }
 // ErrSSHKeyExists reports a key-name conflict within one project.
 var ErrSSHKeyExists = errors.New("ssh key already exists")
 
+// cryptSSHKey transforms a key record's sensitive fields in place via fn.
+func cryptSSHKey(fn func(string) (string, error), key *SSHKeyRecord, verb string) error {
+	pk, err := fn(key.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("%s ssh key %q: %w", verb, key.Name, err)
+	}
+	pp, err := fn(key.Passphrase)
+	if err != nil {
+		return fmt.Errorf("%s ssh key %q: %w", verb, key.Name, err)
+	}
+	key.PrivateKey, key.Passphrase = pk, pp
+	return nil
+}
+
 // ListSSHKeys returns the keys stored for one project, in name order, with
 // the private key material and passphrases decrypted.
 func (d *DB) ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error) {
-	var keys []SSHKeyRecord
-	if err := d.gdb.WithContext(ctx).
-		Where("project_id = ?", projectID).
-		Order("name").
-		Find(&keys).Error; err != nil {
+	keys, err := listByProject[SSHKeyRecord](d.gdb.WithContext(ctx), projectID, "name")
+	if err != nil {
 		return nil, err
 	}
 	for i := range keys {
-		pk, err := d.decValue(keys[i].PrivateKey)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt ssh key %q: %w", keys[i].Name, err)
+		if err := cryptSSHKey(d.decValue, &keys[i], "decrypt"); err != nil {
+			return nil, err
 		}
-		keys[i].PrivateKey = pk
-		pp, err := d.decValue(keys[i].Passphrase)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt ssh key %q: %w", keys[i].Name, err)
-		}
-		keys[i].Passphrase = pp
 	}
 	return keys, nil
 }
@@ -66,17 +70,9 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 	if key.PrivateKey == "" {
 		return errors.New("ssh key requires private key material")
 	}
-	// Encrypt the key material before it touches the database.
-	pk, err := d.encValue(key.PrivateKey)
-	if err != nil {
-		return fmt.Errorf("encrypt ssh key %q: %w", key.Name, err)
+	if err := cryptSSHKey(d.encValue, &key, "encrypt"); err != nil {
+		return err
 	}
-	key.PrivateKey = pk
-	pp, err := d.encValue(key.Passphrase)
-	if err != nil {
-		return fmt.Errorf("encrypt ssh key %q: %w", key.Name, err)
-	}
-	key.Passphrase = pp
 	if err := d.gdb.WithContext(ctx).Create(&key).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return fmt.Errorf("ssh key %q: %w", key.Name, ErrSSHKeyExists)
@@ -90,20 +86,14 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 // are left alone, but the file overwrites stored material for keys it declares.
 func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) error {
 	for _, key := range keys {
-		// Encrypt the key material before it touches the database.
-		pk, err := d.encValue(key.PrivateKey)
-		if err != nil {
-			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
-		}
-		pp, err := d.encValue(key.Passphrase)
-		if err != nil {
-			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
-		}
 		record := SSHKeyRecord{
 			ProjectID:  projectID,
 			Name:       key.Name,
-			PrivateKey: pk,
-			Passphrase: pp,
+			PrivateKey: key.PrivateKey,
+			Passphrase: key.Passphrase,
+		}
+		if err := cryptSSHKey(d.encValue, &record, "sync"); err != nil {
+			return err
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "name"}},
@@ -118,14 +108,12 @@ func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) e
 // DeleteSSHKey removes one key by name from a project. It returns
 // ErrNotFound when the project has no key of that name.
 func (d *DB) DeleteSSHKey(ctx context.Context, projectID uint64, name string) error {
-	res := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		Delete(&SSHKeyRecord{})
-	if res.Error != nil {
-		return fmt.Errorf("delete ssh key %q: %w", name, res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("ssh key %q: %w", name, ErrNotFound)
+	if err := deleteWhere[SSHKeyRecord](d.gdb.WithContext(ctx),
+		fmt.Errorf("ssh key %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return fmt.Errorf("delete ssh key %q: %w", name, err)
 	}
 	return nil
 }

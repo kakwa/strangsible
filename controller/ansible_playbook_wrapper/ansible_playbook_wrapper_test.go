@@ -207,7 +207,7 @@ var _ = Describe("aggregateTaskHosts", func() {
 			{Host: "dns", Status: "changed", Diff: "+x"},
 			{Host: "web", Status: "ok"},
 		})
-		want := taskHostArray{
+		want := []taskHostResult{
 			{Host: "dns", Status: "changed", Diff: "+x", Items: 3},
 			{Host: "web", Status: "failed", Error: "boom", Items: 2},
 		}

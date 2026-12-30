@@ -169,6 +169,14 @@ type Runner struct {
 	pluginDir string
 }
 
+// prependEnvPath prepends dir to the path-list environment variable key.
+func prependEnvPath(key, dir string) error {
+	if existing := os.Getenv(key); existing != "" {
+		dir += string(os.PathListSeparator) + existing
+	}
+	return os.Setenv(key, dir)
+}
+
 // NewRunner starts the embedded interpreter's worker thread; workdir must exist
 // and be writable. Paths given to Python are absolute: runs chdir per playbook.
 func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
@@ -194,11 +202,7 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		return nil, err
 	}
 
-	callbackPath := filepath.Join(dir, "callback")
-	if existing := os.Getenv("ANSIBLE_CALLBACK_PLUGINS"); existing != "" {
-		callbackPath += string(os.PathListSeparator) + existing
-	}
-	if err := os.Setenv("ANSIBLE_CALLBACK_PLUGINS", callbackPath); err != nil {
+	if err := prependEnvPath("ANSIBLE_CALLBACK_PLUGINS", filepath.Join(dir, "callback")); err != nil {
 		return fail(err)
 	}
 	enabled := os.Getenv("ANSIBLE_CALLBACKS_ENABLED")
@@ -230,11 +234,7 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 	// The strangsible_secret lookup reads the secret store; lookups need no
 	// enabled list, only a search path, set before import. Our directory goes
 	// first so the embedded plugin shadows a same-named project plugin.
-	lookupPath := filepath.Join(dir, "lookup")
-	if existing := os.Getenv("ANSIBLE_LOOKUP_PLUGINS"); existing != "" {
-		lookupPath += string(os.PathListSeparator) + existing
-	}
-	if err := os.Setenv("ANSIBLE_LOOKUP_PLUGINS", lookupPath); err != nil {
+	if err := prependEnvPath("ANSIBLE_LOOKUP_PLUGINS", filepath.Join(dir, "lookup")); err != nil {
 		return fail(err)
 	}
 

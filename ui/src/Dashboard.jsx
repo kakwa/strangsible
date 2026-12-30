@@ -1,11 +1,5 @@
+import { IconActivity, IconBook, IconServer } from '@tabler/icons-react'
 import {
-  IconActivity,
-  IconBook,
-  IconRefresh,
-  IconServer,
-} from '@tabler/icons-react'
-import {
-  ActionIcon,
   Card,
   Group,
   SimpleGrid,
@@ -16,6 +10,8 @@ import {
   Title,
 } from '@mantine/core'
 import { fmtAgo, playbookNames } from './format'
+import { RefreshButton } from './RefreshButton'
+import { ResourceTable } from './ResourceTable'
 
 function Stat({ label, value, icon: Icon, children }) {
   return (
@@ -88,42 +84,22 @@ export function Dashboard({ data, onRefresh }) {
         <Group justify="space-between" mb="sm">
           <Title order={4}>Projects</Title>
           {onRefresh && (
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              aria-label="Refresh projects"
-              title="Refresh"
-              onClick={onRefresh}
-            >
-              <IconRefresh size={16} />
-            </ActionIcon>
+            <RefreshButton label="Refresh projects" onClick={onRefresh} />
           )}
         </Group>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Project</Table.Th>
-              <Table.Th>Hosts</Table.Th>
-              <Table.Th>Playbooks</Table.Th>
-              <Table.Th>Configured playbooks</Table.Th>
+        <ResourceTable
+          columns={['Project', 'Hosts', 'Playbooks', 'Configured playbooks']}
+          items={entries}
+          empty="No projects configured"
+          renderRow={(e) => (
+            <Table.Tr key={e.project}>
+              <Table.Td>{e.project}</Table.Td>
+              <Table.Td>{(e.hosts || []).length}</Table.Td>
+              <Table.Td>{(e.playbooks || []).length}</Table.Td>
+              <Table.Td>{namesOf(e).join(', ') || '—'}</Table.Td>
             </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {entries.map((e) => (
-              <Table.Tr key={e.project}>
-                <Table.Td>{e.project}</Table.Td>
-                <Table.Td>{(e.hosts || []).length}</Table.Td>
-                <Table.Td>{(e.playbooks || []).length}</Table.Td>
-                <Table.Td>{namesOf(e).join(', ') || '—'}</Table.Td>
-              </Table.Tr>
-            ))}
-            {entries.length === 0 && (
-              <Table.Tr>
-                <Table.Td colSpan={4}>No projects configured</Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
+          )}
+        />
       </Card>
     </Stack>
   )

@@ -43,11 +43,8 @@ var ErrSecretExists = errors.New("secret already exists")
 // ListSecrets returns the secrets stored for one project, in name order,
 // with each secret's value list decrypted into Values.
 func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error) {
-	var secrets []SecretRecord
-	if err := d.gdb.WithContext(ctx).
-		Where("project_id = ?", projectID).
-		Order("name").
-		Find(&secrets).Error; err != nil {
+	secrets, err := listByProject[SecretRecord](d.gdb.WithContext(ctx), projectID, "name")
+	if err != nil {
 		return nil, err
 	}
 	for i := range secrets {
@@ -63,14 +60,9 @@ func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord,
 // Secret returns one secret by name from a project, value list decrypted into
 // Values; ErrNotFound when the project has no secret of that name.
 func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error) {
-	var secret SecretRecord
-	err := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		First(&secret).Error
+	secret, err := firstWhere[SecretRecord](d.gdb.WithContext(ctx),
+		fmt.Errorf("secret %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
-		}
 		return SecretRecord{}, err
 	}
 	values, err := d.decodeValues(secret.Value)
@@ -141,14 +133,12 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 // DeleteSecret removes one secret by name from a project with its whole value
 // history; ErrNotFound when the project has no secret of that name.
 func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
-	res := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		Delete(&SecretRecord{})
-	if res.Error != nil {
-		return fmt.Errorf("delete secret %q: %w", name, res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("secret %q: %w", name, ErrNotFound)
+	if err := deleteWhere[SecretRecord](d.gdb.WithContext(ctx),
+		fmt.Errorf("secret %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return fmt.Errorf("delete secret %q: %w", name, err)
 	}
 	return nil
 }

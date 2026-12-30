@@ -22,7 +22,7 @@ type RunRequest struct {
 
 // TriggerRun creates a queued run record, enqueues the playbook job and stores the job ID on the record. When a run of the pair
 // is in flight the record is dropped and jobqueue.ErrRunInFlight is returned unchanged, so the caller decides how to answer.
-func TriggerRun(ctx context.Context, st store.Store, enq jobqueue.RunEnqueuer, req RunRequest, lg *zap.SugaredLogger) (store.RunRecord, error) {
+func TriggerRun(ctx context.Context, st *store.DB, enq jobqueue.RunEnqueuer, req RunRequest, lg *zap.SugaredLogger) (store.RunRecord, error) {
 	record := store.RunRecord{
 		Project:  req.Project,
 		Playbook: req.Playbook,
@@ -56,7 +56,7 @@ func TriggerRun(ctx context.Context, st store.Store, enq jobqueue.RunEnqueuer, r
 
 // dropOrphanedRun removes a run record whose queued job was never inserted. A failure only leaves a queued record behind; it
 // must not mask the error the caller is answering with.
-func dropOrphanedRun(ctx context.Context, st store.Store, lg *zap.SugaredLogger, runID uuid.UUID) {
+func dropOrphanedRun(ctx context.Context, st *store.DB, lg *zap.SugaredLogger, runID uuid.UUID) {
 	if err := st.DeleteRun(ctx, runID); err != nil && !errors.Is(err, store.ErrNotFound) && lg != nil {
 		lg.Warnw("failed to drop run record of a rejected run", "run", runID, "error", err)
 	}

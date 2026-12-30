@@ -10,39 +10,54 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// SSHKeyStore is the minimal store surface needed to load stored SSH keys.
+type SSHKeyStore interface {
+	ProjectID(ctx context.Context, name string) (uint64, error)
+	ListSSHKeys(ctx context.Context, projectID uint64) ([]store.SSHKeyRecord, error)
+}
+
+// LoadStoredSigners loads and parses stored SSH private keys for project.
+// When keyName is non-empty, only that named key is parsed (erroring if missing).
+func LoadStoredSigners(ctx context.Context, st SSHKeyStore, project, keyName string) ([]ssh.Signer, error) {
+	id, err := st.ProjectID(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("resolve project %q: %w", project, err)
+	}
+	keys, err := st.ListSSHKeys(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("list stored ssh keys: %w", err)
+	}
+	signers := make([]ssh.Signer, 0, len(keys))
+	for _, k := range keys {
+		if keyName != "" && k.Name != keyName {
+			continue
+		}
+		signer, err := sshkey.Parse([]byte(k.PrivateKey), []byte(k.Passphrase))
+		if err != nil {
+			return nil, fmt.Errorf("stored key %q: %w", k.Name, err)
+		}
+		signers = append(signers, signer)
+	}
+	if keyName != "" && len(signers) == 0 {
+		return nil, fmt.Errorf("project %q: git ssh_key %q is not one of the project's stored keys", project, keyName)
+	}
+	return signers, nil
+}
+
 // NewStoredKeyProvider offers every database-registered private key for one
 // project, read on each dial; the project row is resolved lazily per dial.
-func NewStoredKeyProvider(st store.Store, project string) SignerProvider {
+func NewStoredKeyProvider(st SSHKeyStore, project string) SignerProvider {
 	return &storedKeyProvider{store: st, project: project}
 }
 
 type storedKeyProvider struct {
-	store   store.Store
+	store   SSHKeyStore
 	project string
 }
 
-func (p *storedKeyProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, error) {
+func (p *storedKeyProvider) Signers(_ Endpoint) ([]ssh.Signer, time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	id, err := p.store.ProjectID(ctx, p.project)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("resolve project %q: %w", p.project, err)
-	}
-	keys, err := p.store.ListSSHKeys(ctx, id)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("list stored ssh keys: %w", err)
-	}
-
-	signers := make([]ssh.Signer, 0, len(keys))
-	for _, k := range keys {
-		signer, err := sshkey.Parse([]byte(k.PrivateKey), []byte(k.Passphrase))
-		if err != nil {
-			return nil, time.Time{}, fmt.Errorf("stored key %q: %w", k.Name, err)
-		}
-		signers = append(signers, signer)
-	}
-	return signers, time.Time{}, nil
+	signers, err := LoadStoredSigners(ctx, p.store, p.project, "")
+	return signers, time.Time{}, err
 }
-
-func (p *storedKeyProvider) Close() error { return nil }

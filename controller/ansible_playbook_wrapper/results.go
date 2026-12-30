@@ -17,23 +17,13 @@ const (
 	maxPyMappingDepth  = 32
 )
 
-// TaskResult and HostSummary are the worker-side names of the jobprotocol
-// wire types; the aliases keep the RPC schema from drifting between sides.
+// Result, TaskResult and HostSummary are the worker-side aliases of the
+// jobprotocol wire types so the RPC schema cannot drift between sides.
 type (
+	Result      = jobprotocol.Result
 	TaskResult  = jobprotocol.TaskOutcome
 	HostSummary = jobprotocol.HostCounters
 )
-
-// Result is a playbook run's outcome: ExitCode from the process, Hosts/Tasks/
-// Errors/Facts from callback objects, DisplayTail for diagnosing failures.
-type Result struct {
-	ExitCode    int                        `json:"exit_code"`
-	DisplayTail string                     `json:"display_tail,omitempty"`
-	Facts       map[string]json.RawMessage `json:"facts,omitempty"`
-	Hosts       []HostSummary              `json:"hosts,omitempty"`
-	Tasks       []TaskResult               `json:"tasks,omitempty"`
-	Errors      []store.PlaybookLog        `json:"errors,omitempty"`
-}
 
 // readResults converts the task results, per-host recap and playbook-level
 // errors recorded by the strangsible_results callback into Go structs.

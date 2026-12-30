@@ -1,13 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert,
   Button,
   Card,
-  Center,
   Code,
   Group,
   Input,
-  Loader,
   PasswordInput,
   Stack,
   Table,
@@ -15,83 +13,53 @@ import {
   Textarea,
   Title,
 } from '@mantine/core'
-import { asArray, projectPath, readJSON, requestError } from './api'
+import { apiJSON, asArray, projectPath } from './api'
+import { ResourceTable } from './ResourceTable'
+import { useAction } from './useAction'
+import { useResource } from './useResource'
 
 // SSHKeysList stores and deletes the project's private SSH keys. The API
 // returns names and fingerprints only; the key material is never sent back.
 export function SSHKeysList({ project }) {
-  const [keys, setKeys] = useState(null)
-  const [error, setError] = useState(null)
   const [name, setName] = useState('')
   const [passphrase, setPassphrase] = useState('')
   const [material, setMaterial] = useState('')
-  const [formError, setFormError] = useState(null)
-  const [busy, setBusy] = useState(null) // 'create' or the name being deleted
-  const [refresh, setRefresh] = useState(0)
+  const { busy, error: formError, run } = useAction()
 
-  useEffect(() => {
-    setKeys(null)
-    setError(null)
-    if (!project) return undefined
-    let active = true
-    const load = async () => {
-      try {
-        const res = await fetch(projectPath(project, 'ssh-keys'))
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        if (active) {
-          setKeys(asArray(await readJSON(res)))
-          setError(null)
-        }
-      } catch (err) {
-        if (active) setError(err.message)
-      }
-    }
-    load()
-    return () => {
-      active = false
-    }
-  }, [project, refresh])
+  const {
+    data: keys,
+    loading,
+    error,
+    reload,
+  } = useResource(
+    project
+      ? (signal) =>
+          apiJSON(projectPath(project, 'ssh-keys'), { signal }).then(asArray)
+      : null,
+    [project],
+  )
 
-  const create = async (event) => {
+  const create = (event) => {
     event.preventDefault()
-    setFormError(null)
-    setBusy('create')
-    try {
+    run('create', async () => {
       const body = { name: name.trim(), private_key: material }
       if (passphrase) body.passphrase = passphrase
-      const res = await fetch(projectPath(project, 'ssh-keys'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) throw await requestError(res)
+      await apiJSON(projectPath(project, 'ssh-keys'), { method: 'POST', body })
       setName('')
       setPassphrase('')
       setMaterial('')
-      setRefresh((n) => n + 1)
-    } catch (err) {
-      setFormError(err.message)
-    } finally {
-      setBusy(null)
-    }
+      reload()
+    })
   }
 
-  const remove = async (keyName) => {
-    setFormError(null)
-    setBusy(keyName)
-    try {
-      const res = await fetch(
+  const remove = (keyName) =>
+    run(keyName, async () => {
+      await apiJSON(
         projectPath(project, `ssh-keys/${encodeURIComponent(keyName)}`),
         { method: 'DELETE' },
       )
-      if (!res.ok) throw await requestError(res)
-      setRefresh((n) => n + 1)
-    } catch (err) {
-      setFormError(err.message)
-    } finally {
-      setBusy(null)
-    }
-  }
+      reload()
+    })
 
   return (
     <Stack gap="md">
@@ -104,57 +72,37 @@ export function SSHKeysList({ project }) {
             {error}
           </Alert>
         )}
-        <Table mt={error ? 'sm' : undefined}>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Fingerprint</Table.Th>
-              <Table.Th>Actions</Table.Th>
+        <ResourceTable
+          mt={error ? 'sm' : undefined}
+          columns={['Name', 'Fingerprint', 'Actions']}
+          items={keys}
+          loading={loading}
+          hideEmpty={Boolean(error)}
+          empty="No SSH private keys stored for this project."
+          renderRow={(key) => (
+            <Table.Tr key={key.name}>
+              <Table.Td>
+                <Code>{key.name}</Code>
+              </Table.Td>
+              <Table.Td>
+                <Text size="xs" ff="monospace">
+                  {key.fingerprint || '—'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Button
+                  size="xs"
+                  color="red"
+                  variant="light"
+                  loading={busy === key.name}
+                  onClick={() => remove(key.name)}
+                >
+                  Delete
+                </Button>
+              </Table.Td>
             </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {keys === null && (
-              <Table.Tr>
-                <Table.Td colSpan={3}>
-                  <Center py="md">
-                    <Loader size="sm" />
-                  </Center>
-                </Table.Td>
-              </Table.Tr>
-            )}
-            {keys !== null &&
-              keys.map((key) => (
-                <Table.Tr key={key.name}>
-                  <Table.Td>
-                    <Code>{key.name}</Code>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="xs" ff="monospace">
-                      {key.fingerprint || '—'}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Button
-                      size="xs"
-                      color="red"
-                      variant="light"
-                      loading={busy === key.name}
-                      onClick={() => remove(key.name)}
-                    >
-                      Delete
-                    </Button>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            {keys !== null && keys.length === 0 && !error && (
-              <Table.Tr>
-                <Table.Td colSpan={3}>
-                  No SSH private keys stored for this project.
-                </Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
+          )}
+        />
       </Card>
       <Card withBorder>
         <Title order={5} mb="sm">

@@ -8,8 +8,6 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/ssh"
-	store "github.com/kakwa/strangsible/model"
-	"github.com/kakwa/strangsible/utils/sshkey"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -26,9 +24,7 @@ var defaultHostKeyAlgorithms = []string{
 // client key pool and host key decisions; *store.DB implements it.
 type KeyStore interface {
 	ssh.HostKeyDB
-	// ListSSHKeys returns the private keys stored for one project, in name
-	// order.
-	ListSSHKeys(ctx context.Context, projectID uint64) ([]store.SSHKeyRecord, error)
+	ssh.SSHKeyStore
 }
 
 // SSHAuth builds the go-git SSH client config for one project's git remote. Keys
@@ -78,27 +74,9 @@ func (a *SSHAuth) ClientConfig(ctx context.Context, req *transport.Request) (*go
 
 	dbCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	id, err := a.keys.ProjectID(dbCtx, a.project)
+	signers, err := ssh.LoadStoredSigners(dbCtx, a.keys, a.project, a.keyName)
 	if err != nil {
-		return nil, fmt.Errorf("resolve project %q: %w", a.project, err)
-	}
-	stored, err := a.keys.ListSSHKeys(dbCtx, id)
-	if err != nil {
-		return nil, fmt.Errorf("list stored ssh keys: %w", err)
-	}
-	var signer gossh.Signer
-	for _, k := range stored {
-		if k.Name != a.keyName {
-			continue
-		}
-		signer, err = sshkey.Parse([]byte(k.PrivateKey), []byte(k.Passphrase))
-		if err != nil {
-			return nil, fmt.Errorf("stored key %q: %w", k.Name, err)
-		}
-		break
-	}
-	if signer == nil {
-		return nil, fmt.Errorf("project %q: git ssh_key %q is not one of the project's stored keys", a.project, a.keyName)
+		return nil, err
 	}
 
 	hostKeys, err := ssh.NewHostKeyStore(cfg.SSHConfig{
@@ -112,7 +90,7 @@ func (a *SSHAuth) ClientConfig(ctx context.Context, req *transport.Request) (*go
 
 	return &gossh.ClientConfig{
 		User:              user,
-		Auth:              []gossh.AuthMethod{gossh.PublicKeys(signer)},
+		Auth:              []gossh.AuthMethod{gossh.PublicKeys(signers...)},
 		HostKeyCallback:   hostKeys.Callback(),
 		HostKeyAlgorithms: defaultHostKeyAlgorithms,
 	}, nil

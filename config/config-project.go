@@ -20,14 +20,8 @@ type Config struct {
 }
 
 // Project returns the project with the given name.
-// FIXME use map[<NAME>]?
 func (c Config) Project(name string) (ProjectConfig, bool) {
-	for _, t := range c.Projects {
-		if t.Name == name {
-			return t, true
-		}
-	}
-	return ProjectConfig{}, false
+	return lookupByName(c.Projects, name, func(t ProjectConfig) string { return t.Name })
 }
 
 // ProjectInventory maps project.yml into Go.
@@ -427,23 +421,32 @@ func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string
 	return validateHostKeys(git.HostKeys, label+": git.host_keys", true)
 }
 
-// resolveProjectSSH resolves one project's SSH blocks and merges them with the shared inventory blocks.
-func resolveProjectSSH(spec *ProjectSpec, shared ProjectSSHConfig, dir, label string) error {
+// resolveSSHBlock validates and resolves all SSH credential/CA entries in one SSH config block.
+func resolveSSHBlock(block *ProjectSSHConfig, dir, label string) error {
 	var err error
-	if spec.SSH.StaticKeys, err = resolveStaticKeys(spec.SSH.StaticKeys, dir, label); err != nil {
+	if block.StaticKeys, err = resolveStaticKeys(block.StaticKeys, dir, label); err != nil {
 		return err
 	}
+	if block.UserCAs, err = resolveUserCAs(block.UserCAs, dir, label, "user_cas"); err != nil {
+		return err
+	}
+	if block.HostCAs, err = resolveHostCAsField(block.HostCAs, dir, label, "host_cas"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// resolveProjectSSH resolves one project's SSH blocks and merges them with the shared inventory blocks.
+func resolveProjectSSH(spec *ProjectSpec, shared ProjectSSHConfig, dir, label string) error {
+	if err := resolveSSHBlock(&spec.SSH, dir, label); err != nil {
+		return err
+	}
+	var err error
 	if spec.SSH.StaticKeys, err = mergeUnique(spec.SSH.StaticKeys, shared.StaticKeys, spec.SSH.Modes.StaticKeys, "static_keys", sshKeyName); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
-	if spec.SSH.UserCAs, err = resolveUserCAs(spec.SSH.UserCAs, dir, label, "user_cas"); err != nil {
-		return err
-	}
 	if spec.SSH.UserCAs, err = mergeUnique(spec.SSH.UserCAs, shared.UserCAs, spec.SSH.Modes.UserCAs, "user_cas", sshCertName); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
-	}
-	if spec.SSH.HostCAs, err = resolveHostCAsField(spec.SSH.HostCAs, dir, label, "host_cas"); err != nil {
-		return err
 	}
 	if spec.SSH.HostCAs, err = mergeUnique(spec.SSH.HostCAs, shared.HostCAs, spec.SSH.Modes.HostCAs, "host_cas", sshHostKeyName); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
@@ -452,6 +455,23 @@ func resolveProjectSSH(spec *ProjectSpec, shared ProjectSSHConfig, dir, label st
 		return fmt.Errorf("%s: %w", label, err)
 	}
 	return nil
+}
+
+// newProjectConfig copies the project.yml-owned fields from spec into a ProjectConfig rooted at path.
+func newProjectConfig(spec ProjectSpec, path string) ProjectConfig {
+	return ProjectConfig{
+		Name:        spec.Name,
+		Path:        path,
+		Git:         spec.Git,
+		Retention:   spec.Retention,
+		HostCleanup: spec.HostCleanup,
+		WorkingDir:  path,
+		Vars:        spec.Vars,
+		SSHKeys:     spec.SSH.StaticKeys,
+		UserCAs:     spec.SSH.UserCAs,
+		HostCAs:     spec.SSH.HostCAs,
+		Roles:       spec.Roles,
+	}
 }
 
 // Load reads the server.yml and project.yml files, resolves each project's .strangsible.yml.
@@ -471,13 +491,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 
 	projectDir := filepath.Dir(projectPath)
 	shared := project.SSH
-	if shared.StaticKeys, err = resolveStaticKeys(shared.StaticKeys, projectDir, "project: ssh"); err != nil {
-		return Config{}, err
-	}
-	if shared.UserCAs, err = resolveUserCAs(shared.UserCAs, projectDir, "project: ssh", "user_cas"); err != nil {
-		return Config{}, err
-	}
-	if shared.HostCAs, err = resolveHostCAsField(shared.HostCAs, projectDir, "project: ssh", "host_cas"); err != nil {
+	if err := resolveSSHBlock(&shared, projectDir, "project: ssh"); err != nil {
 		return Config{}, err
 	}
 	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
@@ -488,10 +502,10 @@ func Load(serverPath, projectPath string) (Config, error) {
 		if spec.Path == "" {
 			return Config{}, fmt.Errorf("%s needs a path", label)
 		}
-		if err := validateRetention(label, &spec.Retention); err != nil {
+		if err := validateInterval(label, "retention.interval", spec.Retention.Interval); err != nil {
 			return Config{}, err
 		}
-		if err := validateHostCleanup(label, &spec.HostCleanup); err != nil {
+		if err := validateInterval(label, "host_cleanup.interval", spec.HostCleanup.Interval); err != nil {
 			return Config{}, err
 		}
 		path, err := filepath.Abs(resolveAbsPath(projectDir, spec.Path))
@@ -509,19 +523,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
 			}
-			cfg.Projects = append(cfg.Projects, ProjectConfig{
-				Name:        spec.Name,
-				Path:        path,
-				Git:         spec.Git,
-				Retention:   spec.Retention,
-				HostCleanup: spec.HostCleanup,
-				WorkingDir:  path,
-				Vars:        spec.Vars,
-				SSHKeys:     spec.SSH.StaticKeys,
-				UserCAs:     spec.SSH.UserCAs,
-				HostCAs:     spec.SSH.HostCAs,
-				Roles:       spec.Roles,
-			})
+			cfg.Projects = append(cfg.Projects, newProjectConfig(*spec, path))
 			continue
 		}
 		t, err := LoadProject(*spec, path, nil, nil)

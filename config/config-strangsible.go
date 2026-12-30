@@ -34,12 +34,7 @@ type ProjectConfig struct {
 
 // Playbook returns the named playbook of the project.
 func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
-	for _, pb := range t.Playbooks {
-		if pb.Name == name {
-			return pb, true
-		}
-	}
-	return PlaybookConfig{}, false
+	return lookupByName(t.Playbooks, name, func(pb PlaybookConfig) string { return pb.Name })
 }
 
 // projectFile is the on-disk shape of strangsible.yml.
@@ -133,35 +128,22 @@ func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	if check {
 		args = append(args, "--check")
 	}
-	if limit != "" {
-		args = append(args, "--limit", limit)
+	appendOpt := func(flag, val string) {
+		if val != "" {
+			args = append(args, flag, val)
+		}
 	}
-	if p.Options.Connection != "" {
-		args = append(args, "--connection", p.Options.Connection)
-	}
-
-	if p.Options.User != "" {
-		args = append(args, "-u", p.Options.User)
-	}
+	appendOpt("--limit", limit)
+	appendOpt("--connection", p.Options.Connection)
+	appendOpt("-u", p.Options.User)
 	if p.Options.Become {
 		args = append(args, "-b")
-		if p.Options.BecomeMethod != "" {
-			args = append(args, "--become-method", p.Options.BecomeMethod)
-		}
-		if p.Options.BecomeUser != "" {
-			args = append(args, "--become-user", p.Options.BecomeUser)
-		}
-		if p.Options.BecomePasswordFile != "" {
-			args = append(args, "--become-password-file", p.Options.BecomePasswordFile)
-		}
+		appendOpt("--become-method", p.Options.BecomeMethod)
+		appendOpt("--become-user", p.Options.BecomeUser)
+		appendOpt("--become-password-file", p.Options.BecomePasswordFile)
 	}
-	if p.Options.ConnectionPasswordFile != "" {
-		args = append(args, "--connection-password-file", p.Options.ConnectionPasswordFile)
-	}
-	if p.Options.VaultPasswordFile != "" {
-		args = append(args, "--vault-password-file", p.Options.VaultPasswordFile)
-	}
-
+	appendOpt("--connection-password-file", p.Options.ConnectionPasswordFile)
+	appendOpt("--vault-password-file", p.Options.VaultPasswordFile)
 	return append(args, p.Playbook)
 }
 
@@ -265,24 +247,10 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
-	t := ProjectConfig{
-		Name:           spec.Name,
-		Path:           path,
-		Git:            spec.Git,
-		Retention:      spec.Retention,
-		HostCleanup:    spec.HostCleanup,
-		Schedule:       targetSchedule,
-		ScheduleJitter: targetJitter,
-		Vars:           spec.Vars,
-		SSHKeys:        spec.SSH.StaticKeys,
-		UserCAs:        spec.SSH.UserCAs,
-		HostCAs:        spec.SSH.HostCAs,
-		Roles:          spec.Roles,
-	}
-	switch file.WorkingDir {
-	case "":
-		t.WorkingDir = path
-	default:
+	t := newProjectConfig(spec, path)
+	t.Schedule = targetSchedule
+	t.ScheduleJitter = targetJitter
+	if file.WorkingDir != "" {
 		wd, err := CheckedProjectPath(path, path, file.WorkingDir,
 			fmt.Sprintf("project %q: working_dir", spec.Name))
 		if err != nil {
@@ -304,39 +272,22 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 		}
 		seen[ps.Name] = struct{}{}
 
-		if ps.Playbook, err = td.render(ps.Playbook); err != nil {
-			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: playbook: %w", spec.Name, ps.Name, err)
-		}
-		if ps.Inventory, err = td.render(ps.Inventory); err != nil {
-			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: inventory: %w", spec.Name, ps.Name, err)
-		}
-		if ps.Playbook == "" {
-			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs a playbook file", spec.Name, ps.Name)
-		}
-		if ps.Inventory == "" {
-			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs an inventory", spec.Name, ps.Name)
-		}
-		// Files declared by .strangsible.yml come from the git checkout, so
-		// they must not be able to point at anything outside it.
-		if _, err := CheckedProjectPath(path, t.WorkingDir, ps.Playbook,
-			fmt.Sprintf("project %q: playbook %q: playbook", spec.Name, ps.Name)); err != nil {
+		pbWhere := fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name)
+		if ps.Playbook, err = renderRequiredPath(td, path, t.WorkingDir, ps.Playbook, pbWhere, "playbook", "a playbook file"); err != nil {
 			return ProjectConfig{}, err
 		}
-		if _, err := CheckedProjectPath(path, t.WorkingDir, ps.Inventory,
-			fmt.Sprintf("project %q: playbook %q: inventory", spec.Name, ps.Name)); err != nil {
+		if ps.Inventory, err = renderRequiredPath(td, path, t.WorkingDir, ps.Inventory, pbWhere, "inventory", "an inventory"); err != nil {
 			return ProjectConfig{}, err
 		}
 
-		pbSchedule, err := resolveSchedule(ps.Schedule, td,
-			fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name))
+		pbSchedule, err := resolveSchedule(ps.Schedule, td, pbWhere)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
 		if pbSchedule == "" {
 			pbSchedule = targetSchedule
 		}
-		pbJitter, err := resolveJitter(ps.ScheduleJitter, td,
-			fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name))
+		pbJitter, err := resolveJitter(ps.ScheduleJitter, td, pbWhere)
 		if err != nil {
 			return ProjectConfig{}, err
 		}
@@ -345,7 +296,7 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 		}
 		options, err := resolveOptions(mergeOptions(file.Options, ps.Options), spec)
 		if err != nil {
-			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
+			return ProjectConfig{}, fmt.Errorf("%s: %w", pbWhere, err)
 		}
 		t.Playbooks = append(t.Playbooks, PlaybookConfig{
 			Name:           ps.Name,
@@ -361,6 +312,22 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 		})
 	}
 	return t, nil
+}
+
+// renderRequiredPath renders a templated path field, requires it to be non-empty,
+// and ensures it stays inside the project checkout root.
+func renderRequiredPath(td templateData, root, workdir, raw, where, field, noun string) (string, error) {
+	rendered, err := td.render(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s: %s: %w", where, field, err)
+	}
+	if rendered == "" {
+		return "", fmt.Errorf("%s needs %s", where, noun)
+	}
+	if _, err := CheckedProjectPath(root, workdir, rendered, where+": "+field); err != nil {
+		return "", err
+	}
+	return rendered, nil
 }
 
 // templateData holds the template variables of a project.

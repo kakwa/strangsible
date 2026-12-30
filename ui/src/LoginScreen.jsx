@@ -13,6 +13,7 @@ import {
   Title,
 } from '@mantine/core'
 import { fetchLoginMethods, login, startOAuth2Login } from './auth'
+import { useAction } from './useAction'
 
 // LoginScreen is shown when the server enforces UI authentication and no
 // valid session cookie is present. onSuccess receives the me response from
@@ -24,8 +25,7 @@ export default function LoginScreen({ onSuccess }) {
   const [backend, setBackend] = useState('local')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState(null)
-  const [busy, setBusy] = useState(false)
+  const { busy, error, setError, run } = useAction()
 
   useEffect(() => {
     // The OAuth2 callback lands back on the app root with ?login_error=1
@@ -49,20 +49,11 @@ export default function LoginScreen({ onSuccess }) {
           setError('No login backend is enabled on the server')
       })
       .catch((err) => setError(err.message))
-  }, [])
+  }, [setError])
 
-  const submit = async (e) => {
+  const submit = (e) => {
     e.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      onSuccess(await login(username, password, backend))
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(false)
-    }
+    run(async () => onSuccess(await login(username, password, backend)))
   }
 
   if (methods === undefined) {
@@ -125,7 +116,11 @@ export default function LoginScreen({ onSuccess }) {
                   onChange={(e) => setPassword(e.currentTarget.value)}
                   required
                 />
-                <Button type="submit" loading={busy} disabled={busy}>
+                <Button
+                  type="submit"
+                  loading={Boolean(busy)}
+                  disabled={Boolean(busy)}
+                >
                   Sign in
                 </Button>
               </Stack>

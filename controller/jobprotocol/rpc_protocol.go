@@ -44,11 +44,10 @@ type HostCounters struct {
 	store.TaskCounters
 }
 
-// RunReply carries the exit code, structured results and per-host facts; the master builds task states only from
-// structured results, never from captured display output.
-type RunReply struct {
-	ExitCode int    `json:"exit_code"`
-	Error    string `json:"error,omitempty"`
+// Result is a playbook run's outcome: ExitCode from the process, Hosts/Tasks/
+// Errors/Facts from callback objects, DisplayTail for diagnosing failures.
+type Result struct {
+	ExitCode int `json:"exit_code"`
 	// DisplayTail is the redacted tail of the run's captured display output; it explains failures (e.g. a playbook
 	// parser error) that leave no structured task result behind.
 	DisplayTail string                     `json:"display_tail,omitempty"`
@@ -56,4 +55,10 @@ type RunReply struct {
 	Hosts       []HostCounters             `json:"hosts,omitempty"`
 	Tasks       []TaskOutcome              `json:"tasks,omitempty"`
 	Errors      []store.PlaybookLog        `json:"errors,omitempty"`
+}
+
+// RunReply carries the playbook Result plus any worker-side execution error.
+type RunReply struct {
+	Result
+	Error string `json:"error,omitempty"`
 }

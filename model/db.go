@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -58,7 +59,7 @@ func queryLoggerFor(conf openConfig) gormlogger.Interface {
 	if conf.queryLogger == nil {
 		return gormlogger.Default.LogMode(gormlogger.Silent)
 	}
-	return logging.NewGormLogger(conf.queryLogger)
+	return newGormLogger(conf.queryLogger)
 }
 
 // Connection retry tuning for Open: a transient outage is retried with a
@@ -225,4 +226,35 @@ func (d *DB) decValue(v string) (string, error) {
 		return v, nil
 	}
 	return d.cipher.Decrypt(v)
+}
+
+// firstWhere fetches one row matching query, mapping gorm.ErrRecordNotFound to notFound.
+func firstWhere[T any](db *gorm.DB, notFound error, query any, args ...any) (T, error) {
+	var rec T
+	if err := db.Where(query, args...).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return rec, notFound
+		}
+		return rec, err
+	}
+	return rec, nil
+}
+
+// deleteWhere deletes rows matching query, returning notFound when nothing was removed.
+func deleteWhere[T any](db *gorm.DB, notFound error, query any, args ...any) error {
+	res := db.Where(query, args...).Delete(new(T))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return notFound
+	}
+	return nil
+}
+
+// listByProject returns every row of T belonging to projectID, ordered by order.
+func listByProject[T any](db *gorm.DB, projectID uint64, order string) ([]T, error) {
+	var out []T
+	err := db.Where("project_id = ?", projectID).Order(order).Find(&out).Error
+	return out, err
 }

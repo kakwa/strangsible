@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/kakwa/strangsible/config"
+	"github.com/kakwa/strangsible/utils/sqlitedsn"
 	"github.com/landlock-lsm/go-landlock/landlock"
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
@@ -104,22 +104,18 @@ func Apply(m Manifest) error {
 		var rule landlock.FSRule
 		switch r.Mode {
 		case ModeRO:
-			// Read without execute: hierarchies stay readable but nothing under them
-			// runs; execution is granted per binary by the "exec" rules only.
+			access := landlock.AccessFSSet(ll.AccessFSReadFile)
 			if r.Kind == KindDir {
-				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSReadDir, r.Path)
-			} else {
-				rule = landlock.PathAccess(ll.AccessFSReadFile, r.Path)
+				access |= ll.AccessFSReadDir
 			}
+			rule = landlock.PathAccess(access, r.Path)
 		case ModeExec:
+			access := landlock.AccessFSSet(ll.AccessFSReadFile | ll.AccessFSExecute)
 			if r.Kind == KindDir {
-				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSReadDir|ll.AccessFSExecute, r.Path)
-			} else {
-				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSExecute, r.Path)
+				access |= ll.AccessFSReadDir
 			}
+			rule = landlock.PathAccess(access, r.Path)
 		case ModeRW:
-			// Scratch stays executable so Ansible can run temp module scripts
-			// there; single writable files get the file-only set.
 			if r.Kind == KindDir {
 				rule = landlock.RWDirs(r.Path)
 			} else {
@@ -153,7 +149,7 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 	if err != nil {
 		return nil, err
 	}
-	dbFile, err := dsnFilePath(dsn)
+	dbFile, err := sqlitedsn.FilePath(dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -165,43 +161,6 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 		out[t.Name] = buildManifest(conf, t, projects, serverAbs, projectAbs, dbFile, read, exec)
 	}
 	return out, nil
-}
-
-// dsnFilePath resolves a DSN to the absolute path of a local SQLite file, or
-// "" for non-file DSNs; it accepts bare paths, file: URIs and sqlite:// prefixes.
-func dsnFilePath(dsn string) (string, error) {
-	s := strings.TrimSpace(dsn)
-	if s == "" {
-		return "", nil
-	}
-	lower := strings.ToLower(s)
-	switch {
-	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
-		return "", nil
-	case strings.HasPrefix(lower, "sqlite3://"):
-		s = strings.TrimPrefix(s, "sqlite3://")
-	case strings.HasPrefix(lower, "sqlite://"):
-		s = strings.TrimPrefix(s, "sqlite://")
-	}
-	var path string
-	if strings.HasPrefix(strings.ToLower(s), "file:") {
-		u, err := url.Parse(s)
-		if err != nil {
-			return "", fmt.Errorf("parse database DSN %q: %w", dsn, err)
-		}
-		path = u.Path
-	} else {
-		// A bare path may carry driver query parameters (for example the
-		// foreign-key pragma); they are not part of the file name.
-		if i := strings.IndexByte(s, '?'); i >= 0 {
-			s = s[:i]
-		}
-		path = s
-	}
-	if path == "" {
-		return "", nil
-	}
-	return filepath.Abs(path)
 }
 
 // manifestBuilder accumulates deduplicated rules for one project.
@@ -218,33 +177,17 @@ func (b *manifestBuilder) add(r Rule) {
 	}
 }
 
-func (b *manifestBuilder) addRO(path string) {
+func (b *manifestBuilder) addPath(path, mode string, ignoreMissing bool, denyRoots ...string) {
 	p, kind, err := normalize(path, KindFile)
-	if err != nil {
+	if err != nil || pathInsideAny(p, denyRoots...) {
 		return
 	}
-	b.add(Rule{Path: p, Mode: ModeRO, Kind: kind, IgnoreMissing: true})
+	b.add(Rule{Path: p, Mode: mode, Kind: kind, IgnoreMissing: ignoreMissing})
 }
 
-func (b *manifestBuilder) addExec(path string) {
-	p, kind, err := normalize(path, KindFile)
-	if err != nil {
-		return
-	}
-	// A missing binary must not break the worker: a default absent here is
-	// harmless, and a missing configured binary fails where it matters.
-	b.add(Rule{Path: p, Mode: ModeExec, Kind: kind, IgnoreMissing: true})
-}
-
-func (b *manifestBuilder) addRW(path string, roots ...string) {
-	p, kind, err := normalize(path, KindFile)
-	if err != nil || pathInsideAny(p, roots...) {
-		// Never grant write access to the project itself: that is the
-		// whole point of the sandbox.
-		return
-	}
-	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
-}
+func (b *manifestBuilder) addRO(path string)              { b.addPath(path, ModeRO, true) }
+func (b *manifestBuilder) addExec(path string)            { b.addPath(path, ModeExec, true) }
+func (b *manifestBuilder) addRW(path string, r ...string) { b.addPath(path, ModeRW, false, r...) }
 
 func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, projectAbs, dbFile string, read, exec []string) Manifest {
 	b := &manifestBuilder{
@@ -332,24 +275,30 @@ func defaultReadPaths() []string {
 	return existing(candidates)
 }
 
-// pythonSiteCustomizes returns the sitecustomize.py paths under /etc/pythonN.M/
-// for any versioned python interpreter present on the system.
-func pythonSiteCustomizes() []string {
-	var out []string
-	entries, err := os.ReadDir("/etc")
+// pythonEntries finds python3[.N] entries in dir (matching wantDir) and maps each via build.
+func pythonEntries(dir string, wantDir, includeBare bool, build func(string) string) []string {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
+	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() {
+		if e.IsDir() != wantDir {
 			continue
 		}
-		if strings.HasPrefix(name, "python3.") && allDigits(strings.TrimPrefix(name, "python3.")) {
-			out = append(out, filepath.Join("/etc", name, "sitecustomize.py"))
+		if (includeBare && name == "python3") ||
+			(strings.HasPrefix(name, "python3.") && allDigits(strings.TrimPrefix(name, "python3."))) {
+			out = append(out, build(name))
 		}
 	}
 	return out
+}
+
+func pythonSiteCustomizes() []string {
+	return pythonEntries("/etc", true, false, func(name string) string {
+		return filepath.Join("/etc", name, "sitecustomize.py")
+	})
 }
 
 // defaultExecPaths are the binaries the local Ansible machinery executes;
@@ -364,34 +313,12 @@ func defaultExecPaths() []string {
 		"/usr/sbin/ifconfig",
 		"/usr/sbin/route",
 	}
-	candidates = append(candidates, pythonInterpreters()...)
-	return existing(candidates)
-}
-
-// pythonInterpreters returns python3 and versioned python3.N[.N] binaries:
-// discovery tries versioned candidates first, so the highest must be allowed.
-func pythonInterpreters() []string {
-	var out []string
 	for _, dir := range []string{"/usr/local/bin", "/usr/bin"} {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() {
-				continue
-			}
-			if name == "python3" {
-				out = append(out, filepath.Join(dir, name))
-				continue
-			}
-			if strings.HasPrefix(name, "python3.") && allDigits(strings.TrimPrefix(name, "python3.")) {
-				out = append(out, filepath.Join(dir, name))
-			}
-		}
+		candidates = append(candidates, pythonEntries(dir, false, true, func(name string) string {
+			return filepath.Join(dir, name)
+		})...)
 	}
-	return out
+	return existing(candidates)
 }
 
 // allDigits reports whether s is one or more dot-separated numeric parts

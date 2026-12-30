@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +16,6 @@ import (
 // when a connection must be dropped and re-established; zero means never.
 type SignerProvider interface {
 	Signers(Endpoint) ([]ssh.Signer, time.Time, error)
-	Close() error
 }
 
 // staticSignerProvider keeps the historical behavior of offering the same
@@ -29,8 +27,6 @@ type staticSignerProvider struct {
 func (p *staticSignerProvider) Signers(Endpoint) ([]ssh.Signer, time.Time, error) {
 	return p.signers, time.Time{}, nil
 }
-
-func (p *staticSignerProvider) Close() error { return nil }
 
 // certPrincipals always includes the actual login user, even when the config
 // only lists shared principal names.
@@ -81,14 +77,9 @@ func newInternalCAProvider(conf cfg.SSHConfig) (SignerProvider, error) {
 	if path == "" {
 		return nil, fmt.Errorf("internal certificate backend requires ca_key_file")
 	}
-	//nolint:gosec // G304: the CA key path is operator configuration
-	data, err := os.ReadFile(path)
+	authority, err := loadPrivateKey(path, "")
 	if err != nil {
-		return nil, fmt.Errorf("read SSH certificate CA key %q: %w", path, err)
-	}
-	authority, err := ssh.ParsePrivateKey(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse SSH certificate CA key %q: %w", path, err)
+		return nil, fmt.Errorf("SSH certificate CA key: %w", err)
 	}
 	return &internalCAProvider{
 		authority:   authority,
@@ -145,5 +136,3 @@ func (p *internalCAProvider) Signers(ep Endpoint) ([]ssh.Signer, time.Time, erro
 	p.refreshAt = renewalDeadline(validBefore, p.ttl)
 	return []ssh.Signer{p.signer}, p.refreshAt, nil
 }
-
-func (p *internalCAProvider) Close() error { return nil }

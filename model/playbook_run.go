@@ -142,22 +142,17 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 		in.Run.ID = id
 	}
 	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var project Project
-		if err := tx.Where("name = ?", in.Run.Project).First(&project).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("project %q: %w", in.Run.Project, ErrNotFound)
-			}
+		project, err := firstWhere[Project](tx, fmt.Errorf("project %q: %w", in.Run.Project, ErrNotFound), "name = ?", in.Run.Project)
+		if err != nil {
 			return err
 		}
 		if in.Run.ProjectID == nil {
 			in.Run.ProjectID = &project.ID
 		}
 
-		var pb Playbook
-		if err := tx.Where("project_id = ? AND name = ?", project.ID, in.Run.Playbook).First(&pb).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("playbook %q in project %q: %w", in.Run.Playbook, in.Run.Project, ErrNotFound)
-			}
+		pb, err := firstWhere[Playbook](tx, fmt.Errorf("playbook %q in project %q: %w", in.Run.Playbook, in.Run.Project, ErrNotFound),
+			"project_id = ? AND name = ?", project.ID, in.Run.Playbook)
+		if err != nil {
 			return err
 		}
 
@@ -266,14 +261,7 @@ func (d *DB) ListRuns(ctx context.Context, limit int) ([]RunRecord, error) {
 }
 
 func (d *DB) Run(ctx context.Context, id uuid.UUID) (RunRecord, error) {
-	var run RunRecord
-	if err := d.gdb.WithContext(ctx).First(&run, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return RunRecord{}, fmt.Errorf("run %s: %w", id, ErrNotFound)
-		}
-		return RunRecord{}, err
-	}
-	return run, nil
+	return firstWhere[RunRecord](d.gdb.WithContext(ctx), fmt.Errorf("run %s: %w", id, ErrNotFound), "id = ?", id)
 }
 
 // PruneRuns removes finished runs of one project beyond the policy, keeping

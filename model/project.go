@@ -27,14 +27,17 @@ func (Project) TableName() string { return "projects" }
 // startup, so the file stays the source of truth while the DB gets stable IDs.
 func (d *DB) SyncProjects(ctx context.Context, projects []cfg.ProjectConfig) error {
 	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		kept := make(map[string]struct{}, len(projects))
+		kept := make([]string, 0, len(projects))
 		for _, t := range projects {
 			if err := d.syncProject(tx, t); err != nil {
 				return err
 			}
-			kept[t.Name] = struct{}{}
+			kept = append(kept, t.Name)
 		}
-		return deleteStaleProjects(tx, kept)
+		if len(kept) == 0 {
+			return tx.Where("1 = 1").Delete(&Project{}).Error
+		}
+		return tx.Where("name NOT IN ?", kept).Delete(&Project{}).Error
 	})
 }
 
@@ -92,58 +95,21 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 }
 
 // deleteStalePlaybooks drops the project's playbook rows that the file no
-// longer configures, so a reload cannot leave stale playbooks behind. The
-// hosts of a removed playbook go with it through the foreign key.
+// longer configures, so a reload cannot leave stale playbooks behind.
 func deleteStalePlaybooks(tx *gorm.DB, projectID uint64, playbooks []cfg.PlaybookConfig) error {
-	kept := make(map[string]struct{}, len(playbooks))
+	if len(playbooks) == 0 {
+		return tx.Where("project_id = ?", projectID).Delete(&Playbook{}).Error
+	}
+	names := make([]string, 0, len(playbooks))
 	for _, pb := range playbooks {
-		kept[pb.Name] = struct{}{}
+		names = append(names, pb.Name)
 	}
-	var existing []Playbook
-	if err := tx.Where("project_id = ?", projectID).Find(&existing).Error; err != nil {
-		return err
-	}
-	for _, pb := range existing {
-		if _, ok := kept[pb.Name]; ok {
-			continue
-		}
-		if err := tx.Delete(&Playbook{}, "id = ?", pb.ID).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// deleteStaleProjects drops projects removed from the file, with their
-// hosts and history, so a reload cannot leave stale data behind.
-func deleteStaleProjects(tx *gorm.DB, kept map[string]struct{}) error {
-	var existing []Project
-	if err := tx.Find(&existing).Error; err != nil {
-		return err
-	}
-	for _, project := range existing {
-		if _, ok := kept[project.Name]; ok {
-			continue
-		}
-		// Foreign keys cascade to hosts, runs, per-host history and SSH key
-		// material, so the project row is all that needs deleting.
-		if err := tx.Delete(&Project{}, "id = ?", project.ID).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return tx.Where("project_id = ? AND name NOT IN ?", projectID, names).Delete(&Playbook{}).Error
 }
 
 // ProjectID resolves a project name to the ID of its row. An unknown
 // name is ErrNotFound.
 func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
-	var project Project
-	err := d.gdb.WithContext(ctx).Where("name = ?", name).First(&project).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, fmt.Errorf("project %q: %w", name, ErrNotFound)
-		}
-		return 0, err
-	}
-	return project.ID, nil
+	project, err := firstWhere[Project](d.gdb.WithContext(ctx), fmt.Errorf("project %q: %w", name, ErrNotFound), "name = ?", name)
+	return project.ID, err
 }

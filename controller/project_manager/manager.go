@@ -146,7 +146,7 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 		return "", false, fmt.Errorf("%w: %q", ErrUnknownTarget, name)
 	}
 
-	lock := m.syncLock(name)
+	lock := m.locks[name]
 	lock.Lock()
 	defer lock.Unlock()
 
@@ -175,22 +175,6 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	return rev, changed, nil
 }
 
-func (m *Manager) syncLock(name string) *sync.Mutex {
-	m.mu.RLock()
-	lock, ok := m.locks[name]
-	m.mu.RUnlock()
-	if ok {
-		return lock
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if lock, ok = m.locks[name]; !ok {
-		lock = &sync.Mutex{}
-		m.locks[name] = lock
-	}
-	return lock
-}
-
 func (m *Manager) refOf(name string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -202,7 +186,7 @@ func (m *Manager) refOf(name string) string {
 func (m *Manager) Reload() error {
 	var firstErr error
 	for _, name := range m.gitNames() {
-		lock := m.syncLock(name)
+		lock := m.locks[name]
 		lock.Lock()
 		ctx, cancel := context.WithTimeout(context.Background(), secretResolveTimeout)
 		t, err := m.loadTarget(ctx, name, m.refOf(name))

@@ -181,11 +181,13 @@ var _ = Describe("RPCServer", func() {
 		cli := startServer(GinkgoT(), testHandler{run: func(args jobprotocol.RunArgs) jobprotocol.RunReply {
 			got = args
 			return jobprotocol.RunReply{
-				ExitCode:    7,
-				DisplayTail: "ERROR! the playbook could not be found",
-				Facts:       map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
-				Hosts:       []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
-				Tasks:       []jobprotocol.TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+				Result: jobprotocol.Result{
+					ExitCode:    7,
+					DisplayTail: "ERROR! the playbook could not be found",
+					Facts:       map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
+					Hosts:       []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
+					Tasks:       []jobprotocol.TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+				},
 			}
 		}})
 
@@ -213,7 +215,7 @@ var _ = Describe("RPCServer", func() {
 
 	It("propagates a handler error to the client", func() {
 		cli := startServer(GinkgoT(), testHandler{run: func(jobprotocol.RunArgs) jobprotocol.RunReply {
-			return jobprotocol.RunReply{ExitCode: 3, Error: "setup failed", DisplayTail: "ERROR! setup failed"}
+			return jobprotocol.RunReply{Result: jobprotocol.Result{ExitCode: 3, DisplayTail: "ERROR! setup failed"}, Error: "setup failed"}
 		}})
 
 		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false)

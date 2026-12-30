@@ -2,17 +2,15 @@ package jobmanager
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
-	"github.com/kakwa/strangsible/controller/jobprotocol"
 	"net"
 	"net/rpc"
 	"net/rpc/jsonrpc"
-	"os"
 	"time"
 
 	ansible "github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangsible/controller/jobprotocol"
 )
 
 const (
@@ -29,40 +27,14 @@ type Client struct {
 // Dial connects to the worker on the unix socket at path, waiting until the socket exists and accepts connections;
 // it deliberately does not Ping, so an unresponsive worker still yields a client for the supervisor to probe and kill.
 func Dial(ctx context.Context, path string) (*Client, error) {
-	if err := waitForSocket(ctx, path); err != nil {
-		return nil, err
-	}
-
-	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	conn, err := dialSocket(waitCtx, path)
+	conn, err := dialSocket(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("wait for worker %q: %w", path, err)
 	}
-
-	return &Client{
-		client: rpc.NewClientWithCodec(jsonrpc.NewClientCodec(conn)),
-	}, nil
+	return &Client{client: rpc.NewClientWithCodec(jsonrpc.NewClientCodec(conn))}, nil
 }
 
-// waitForSocket polls until the socket file appears or ctx is done.
-func waitForSocket(ctx context.Context, path string) error {
-	for {
-		if _, err := os.Stat(path); err == nil {
-			return nil
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("stat socket %q: %w", path, err)
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("wait for socket %q: %w", path, ctx.Err())
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-// dialSocket polls until the worker's socket accepts a connection. The
-// socket may be bound slightly before the worker starts serving.
+// dialSocket polls until the worker's unix socket exists and accepts a connection.
 func dialSocket(ctx context.Context, path string) (net.Conn, error) {
 	for {
 		conn, err := net.DialTimeout("unix", path, time.Second)
@@ -120,18 +92,10 @@ func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir str
 		return ansible.Result{}, fmt.Errorf("run playbook on worker: %w", err)
 	}
 
-	result := ansible.Result{
-		ExitCode:    reply.ExitCode,
-		DisplayTail: reply.DisplayTail,
-		Facts:       reply.Facts,
-		Errors:      reply.Errors,
-		Hosts:       reply.Hosts,
-		Tasks:       reply.Tasks,
-	}
 	if reply.Error != "" {
-		return result, errors.New(reply.Error)
+		return reply.Result, errors.New(reply.Error)
 	}
-	return result, nil
+	return reply.Result, nil
 }
 
 // Close closes the connection to the worker.

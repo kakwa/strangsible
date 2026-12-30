@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { IconKey } from '@tabler/icons-react'
 import {
   Alert,
@@ -15,62 +15,43 @@ import {
 import { createToken, fetchTokens, removeToken } from './auth'
 import { asArray } from './api'
 import { fmtAgo, fmtTime } from './format'
+import { ResourceTable } from './ResourceTable'
+import { useAction } from './useAction'
+import { useResource } from './useResource'
 
 // TokensList manages the caller's global API tokens: one token works against
 // every project.
 export function TokensList() {
-  const [tokens, setTokens] = useState(null)
-  const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
   const [ttlHours, setTtlHours] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
   const [created, setCreated] = useState(null)
+  const { busy, error, run } = useAction()
 
-  const refresh = useCallback(async () => {
-    try {
-      setTokens(asArray(await fetchTokens()))
-      setLoadError(null)
-    } catch (err) {
-      setLoadError(err.message)
-    }
-  }, [])
+  const {
+    data: tokens,
+    loading,
+    error: loadError,
+    reload,
+  } = useResource((signal) => fetchTokens(signal).then(asArray), [])
 
-  useEffect(() => {
-    setTokens(null)
-    setCreated(null)
-    refresh()
-  }, [refresh])
-
-  const create = async (e) => {
+  const create = (e) => {
     e.preventDefault()
     const trimmed = name.trim()
-    if (!trimmed || busy) return
-    setBusy(true)
-    setError(null)
-    try {
+    if (!trimmed) return
+    run('create', async () => {
       setCreated(await createToken(trimmed, Number(ttlHours) || 0))
       setName('')
       setTtlHours('')
-      await refresh()
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(false)
-    }
+      reload()
+    })
   }
 
-  const remove = async (t) => {
-    setError(null)
-    try {
+  const remove = (t) =>
+    run(t.name, async () => {
       await removeToken(t.name)
-      if (created && created.token && created.token.name === t.name)
-        setCreated(null)
-      await refresh()
-    } catch (err) {
-      setError(err.message)
-    }
-  }
+      if (created?.token?.name === t.name) setCreated(null)
+      reload()
+    })
 
   if (tokens === null && loadError) {
     return (
@@ -112,9 +93,9 @@ export function TokensList() {
             <Button
               type="submit"
               leftSection={<IconKey size={14} />}
-              disabled={busy || !name.trim()}
+              disabled={Boolean(busy) || !name.trim()}
             >
-              {busy ? 'Creating…' : 'Create token'}
+              {busy === 'create' ? 'Creating…' : 'Create token'}
             </Button>
           </Group>
         </form>
@@ -143,66 +124,53 @@ export function TokensList() {
       )}
 
       <Card withBorder>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Prefix</Table.Th>
-              <Table.Th>Created</Table.Th>
-              <Table.Th>Expires</Table.Th>
-              <Table.Th>Last used</Table.Th>
-              <Table.Th></Table.Th>
+        <ResourceTable
+          columns={['Name', 'Prefix', 'Created', 'Expires', 'Last used', '']}
+          items={tokens}
+          loading={loading}
+          empty={
+            <Text size="sm" c="dimmed">
+              No tokens yet — create one above.
+            </Text>
+          }
+          renderRow={(t) => (
+            <Table.Tr key={t.name}>
+              <Table.Td>{t.name}</Table.Td>
+              <Table.Td>
+                <Text size="sm" ff="monospace">
+                  {t.prefix}…
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {fmtTime(t.created_at)}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {t.expires_at ? fmtTime(t.expires_at) : 'never'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {t.last_used_at
+                    ? `last used ${fmtAgo(t.last_used_at)}`
+                    : 'never used'}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Button
+                  size="xs"
+                  variant="light"
+                  color="red"
+                  onClick={() => remove(t)}
+                >
+                  Revoke
+                </Button>
+              </Table.Td>
             </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {(tokens || []).map((t) => (
-              <Table.Tr key={t.name}>
-                <Table.Td>{t.name}</Table.Td>
-                <Table.Td>
-                  <Text size="sm" ff="monospace">
-                    {t.prefix}…
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">
-                    {fmtTime(t.created_at)}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">
-                    {t.expires_at ? fmtTime(t.expires_at) : 'never'}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">
-                    {t.last_used_at
-                      ? `last used ${fmtAgo(t.last_used_at)}`
-                      : 'never used'}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="red"
-                    onClick={() => remove(t)}
-                  >
-                    Revoke
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-            {(tokens || []).length === 0 && (
-              <Table.Tr>
-                <Table.Td colSpan={6}>
-                  <Text size="sm" c="dimmed">
-                    No tokens yet — create one above.
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
+          )}
+        />
       </Card>
     </Stack>
   )

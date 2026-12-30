@@ -5,6 +5,8 @@ package housekeeping
 import (
 	"context"
 	"time"
+
+	"github.com/kakwa/strangsible/config"
 )
 
 // Task runs a maintenance pass once at startup and then on an interval until
@@ -22,6 +24,23 @@ func newTask(interval time.Duration, enabled bool, pass func(context.Context)) *
 		interval = time.Hour
 	}
 	return &Task{interval: interval, pass: pass}
+}
+
+// newProjectTask builds a periodic task running pass for each project whenever
+// the server default or any project enables it.
+func newProjectTask(interval time.Duration, serverEnabled bool, projects func() []cfg.ProjectConfig, projectEnabled func(cfg.ProjectConfig) bool, pass func(context.Context, cfg.ProjectConfig)) *Task {
+	enabled := serverEnabled
+	for _, p := range projects() {
+		if projectEnabled(p) {
+			enabled = true
+			break
+		}
+	}
+	return newTask(interval, enabled, func(ctx context.Context) {
+		for _, project := range projects() {
+			pass(ctx, project)
+		}
+	})
 }
 
 // Run performs one pass immediately, then one per interval until ctx ends.

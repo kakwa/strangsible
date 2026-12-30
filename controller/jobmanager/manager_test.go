@@ -131,8 +131,10 @@ type fakeHandler struct{}
 
 func (fakeHandler) RunPlaybook(jobprotocol.RunArgs) jobprotocol.RunReply {
 	return jobprotocol.RunReply{
-		Hosts: []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
-		Tasks: []jobprotocol.TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+		Result: jobprotocol.Result{
+			Hosts: []jobprotocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
+			Tasks: []jobprotocol.TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+		},
 	}
 }
 

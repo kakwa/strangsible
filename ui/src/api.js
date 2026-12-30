@@ -2,7 +2,7 @@
 // API layout is the versioned, project-scoped one: there are no flat aliases
 // and no global hosts/runs/stats/playbooks endpoints.
 
-const V1 = '/api/v1'
+export const V1 = '/api/v1'
 
 export function projectPath(project, resource = '') {
   const base = `${V1}/projects/${encodeURIComponent(project)}`
@@ -33,49 +33,35 @@ export function runApiPath(project, playbook, host, run) {
     : playbookPath(project, playbook, suffix)
 }
 
+export function buildHref(path, query) {
+  if (!query) return path
+  const params =
+    query instanceof URLSearchParams ? query : new URLSearchParams()
+  if (!(query instanceof URLSearchParams)) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v) params.set(k, v)
+    }
+  }
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
 // Run IDs are uint64 nanosecond timestamps (about 1.8e18), far beyond
 // Number.MAX_SAFE_INTEGER. JSON.parse would round them and links would point
-// at a different, nonexistent run. Quote long integer literals while scanning
-// the raw response so IDs survive as exact strings; digits inside JSON strings
-// are left untouched.
+// at a different, nonexistent run. Quote long unsigned integer literals while
+// leaving strings, negative numbers, and floats/exponents untouched.
 function parseJSONWithStringIDs(text) {
-  let out = ''
-  let quoted = false
-  let escaped = false
-  for (let i = 0; i < text.length;) {
-    const ch = text[i]
-    if (quoted) {
-      out += ch
-      if (escaped) escaped = false
-      else if (ch === '\\') escaped = true
-      else if (ch === '"') quoted = false
-      i += 1
-      continue
-    }
-    if (ch === '"') {
-      quoted = true
-      out += ch
-      i += 1
-      continue
-    }
-    if (ch >= '0' && ch <= '9') {
-      let end = i
-      while (end < text.length && text[end] >= '0' && text[end] <= '9') end += 1
-      const token = text.slice(i, end)
-      const partOfFloat =
-        /[-+eE.]$/.test(out) || '.eE'.includes(text[end] || '')
-      out += token.length > 15 && !partOfFloat ? `"${token}"` : token
-      i = end
-      continue
-    }
-    out += ch
-    i += 1
-  }
-  return JSON.parse(out)
+  const safe = text.replace(
+    /"(?:\\.|[^"\\])*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+    (match, num) =>
+      num && num.length > 15 && /^\d+$/.test(num) ? `"${num}"` : match,
+  )
+  return JSON.parse(safe)
 }
 
 export async function readJSON(res) {
-  return parseJSONWithStringIDs(await res.text())
+  const text = await res.text()
+  return text ? parseJSONWithStringIDs(text) : null
 }
 
 export async function requestError(res) {
@@ -91,15 +77,28 @@ export async function requestError(res) {
   return new Error(`HTTP ${res.status}`)
 }
 
-export async function triggerRun(url, comment) {
-  const body = comment ? { comment } : {}
+export async function apiJSON(url, { body, headers, ...init } = {}) {
   const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    ...init,
+    headers:
+      body !== undefined
+        ? { 'Content-Type': 'application/json', ...headers }
+        : headers,
+    body:
+      body !== undefined && typeof body !== 'string'
+        ? JSON.stringify(body)
+        : body,
   })
   if (!res.ok) throw await requestError(res)
+  if (res.status === 204) return null
   return readJSON(res)
+}
+
+export function triggerRun(url, comment) {
+  return apiJSON(url, {
+    method: 'POST',
+    body: comment ? { comment } : {},
+  })
 }
 
 // List endpoints answer with { data: [...], _links: {...} }. Accept a bare

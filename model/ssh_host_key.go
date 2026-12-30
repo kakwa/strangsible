@@ -47,12 +47,7 @@ func (HostKeyRecord) TableName() string { return "host_keys" }
 
 // ListHostKeys returns every host key of one project, in host order.
 func (d *DB) ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error) {
-	var keys []HostKeyRecord
-	err := d.gdb.WithContext(ctx).
-		Where("project_id = ?", projectID).
-		Order("host").
-		Find(&keys).Error
-	return keys, err
+	return listByProject[HostKeyRecord](d.gdb.WithContext(ctx), projectID, "host")
 }
 
 // SaveHostKey inserts or replaces the record of one host in a project; the
@@ -79,13 +74,8 @@ func (d *DB) SaveHostKey(ctx context.Context, key HostKeyRecord) error {
 // ApproveHostKey moves an outstanding key of one host to approved. An empty
 // fingerprint skips the guard; a non-empty one must match exactly.
 func (d *DB) ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error {
-	var key HostKeyRecord
-	err := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved).
-		First(&key).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrNoPendingHostKey
-	}
+	key, err := firstWhere[HostKeyRecord](d.gdb.WithContext(ctx), ErrNoPendingHostKey,
+		"project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved)
 	if err != nil {
 		return err
 	}
@@ -108,16 +98,12 @@ func (d *DB) ApproveHostKey(ctx context.Context, projectID uint64, host, fingerp
 // RejectHostKey removes an outstanding key of one host. Approved keys are
 // never removed here: an operator cannot reject a key already trusted.
 func (d *DB) RejectHostKey(ctx context.Context, projectID uint64, host string) error {
-	res := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved).
-		Delete(&HostKeyRecord{})
-	if res.Error != nil {
-		return fmt.Errorf("reject host key %q: %w", host, res.Error)
+	err := deleteWhere[HostKeyRecord](d.gdb.WithContext(ctx), ErrNoPendingHostKey,
+		"project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved)
+	if err != nil && !errors.Is(err, ErrNoPendingHostKey) {
+		return fmt.Errorf("reject host key %q: %w", host, err)
 	}
-	if res.RowsAffected == 0 {
-		return ErrNoPendingHostKey
-	}
-	return nil
+	return err
 }
 
 // syncGitHostKeys stores the git server keys declared trusted in project.yml

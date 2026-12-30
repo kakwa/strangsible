@@ -113,15 +113,7 @@ func (s *Server) RunPlaybook(req jobprotocol.RunArgs) jobprotocol.RunReply {
 	}
 
 	result, err := s.runner.RunDir(req.WorkingDir, args...)
-	reply := jobprotocol.RunReply{
-		ExitCode:    result.ExitCode,
-		Error:       errorString(err),
-		DisplayTail: result.DisplayTail,
-		Facts:       result.Facts,
-		Errors:      result.Errors,
-		Hosts:       result.Hosts,
-		Tasks:       result.Tasks,
-	}
+	reply := jobprotocol.RunReply{Result: result, Error: errorString(err)}
 
 	fields := []any{
 		"working_dir", req.WorkingDir,

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/utils/logging"
@@ -171,22 +170,16 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		ErrorHandler: handler,
 	}
 
+	var b backend
 	if isPostgres(dsn) {
 		pool, err := pgxpool.New(ctx, dsn)
 		if err != nil {
 			return nil, fmt.Errorf("riverqueue: connect: %w", err)
 		}
-		driver := riverpgxv5.New(pool)
-		riverClient, err := openClient(ctx, driver, conf, slogLogger, func() { pool.Close() })
+		b, err = openBackend(ctx, riverpgxv5.New(pool), conf, slogLogger, pool.Close)
 		if err != nil {
 			return nil, err
 		}
-		queue = newClient(&riverBackend[pgx.Tx]{
-			client:     riverClient,
-			queryStale: pgQueryStale(pool),
-			close:      pool.Close,
-		}, sugared)
-		handler.client = queue
 	} else {
 		db, err := sql.Open("sqlite", sqlitedsn.DSN(dsn))
 		if err != nil {
@@ -195,18 +188,13 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		// SQLite allows one writer at a time; a single connection avoids most
 		// SQLITE_BUSY errors. The DSN also sets a busy timeout and WAL journaling.
 		db.SetMaxOpenConns(1)
-		driver := riversqlite.New(db)
-		riverClient, err := openClient(ctx, driver, conf, slogLogger, func() { _ = db.Close() })
+		b, err = openBackend(ctx, riversqlite.New(db), conf, slogLogger, func() { _ = db.Close() })
 		if err != nil {
 			return nil, err
 		}
-		queue = newClient(&riverBackend[*sql.Tx]{
-			client:     riverClient,
-			queryStale: sqliteQueryStale(db),
-			close:      func() { _ = db.Close() },
-		}, sugared)
-		handler.client = queue
 	}
+	queue = newClient(b, sugared)
+	handler.client = queue
 
 	// Scheduled runs enqueued while no server consumed the queue would all execute in one burst on startup; cancel them
 	// so only the next scheduled run starts a fresh attempt.
@@ -346,23 +334,23 @@ func runKey(project, playbook string) string {
 	return strconv.Itoa(len(project)) + ":" + project + "/" + playbook
 }
 
-// openClient applies River's migrations and creates a client for either driver.
-func openClient[TTx any](ctx context.Context, driver riverdriver.Driver[TTx], conf *river.Config, logger *slog.Logger, closeOnError func()) (*river.Client[TTx], error) {
+// openBackend applies River's migrations and wraps the driver client in a backend.
+func openBackend[TTx any](ctx context.Context, driver riverdriver.Driver[TTx], conf *river.Config, logger *slog.Logger, closePool func()) (backend, error) {
 	migrator, err := rivermigrate.New(driver, &rivermigrate.Config{Logger: logger})
 	if err != nil {
-		closeOnError()
+		closePool()
 		return nil, fmt.Errorf("riverqueue: new migrator: %w", err)
 	}
 	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		closeOnError()
+		closePool()
 		return nil, fmt.Errorf("riverqueue: migrate: %w", err)
 	}
 	client, err := river.NewClient(driver, conf)
 	if err != nil {
-		closeOnError()
+		closePool()
 		return nil, fmt.Errorf("riverqueue: new client: %w", err)
 	}
-	return client, nil
+	return &riverBackend[TTx]{client: client, close: closePool}, nil
 }
 
 func isPostgres(dsn string) bool {
@@ -370,64 +358,10 @@ func isPostgres(dsn string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// Stale playbook jobs are periodic runs left behind by an offline server.
-// Cancel them through River so state/finalized_at are updated consistently.
-const (
-	staleRunsQueryPostgres = `SELECT id FROM river_job
-		WHERE kind = $1 AND queue = $2
-		  AND state IN ('available', 'retryable')
-		  AND created_at < $3
-		ORDER BY id LIMIT 10000`
-	staleRunsQuerySQLite = `SELECT id FROM river_job
-		WHERE kind = ? AND queue = ?
-		  AND state IN ('available', 'retryable')
-		  AND created_at < ?
-		ORDER BY id LIMIT 10000`
-)
-
-// scanStaleIDs collects the job IDs of a stale-run query result; both
-// pgx.Rows and *sql.Rows satisfy the constraint.
-func scanStaleIDs[TRows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-}](rows TRows) ([]int64, error) {
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-// cancelStaleRunIDs cancels each stale job, ignoring jobs that were finalized
-// by a concurrent worker between the SELECT and the cancellation.
-func cancelStaleRunIDs(ctx context.Context, ids []int64, cancel func(context.Context, int64) (*rivertype.JobRow, error)) (int64, error) {
-	var canceled int64
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return canceled, err
-		}
-		if _, err := cancel(ctx, id); err != nil {
-			if errors.Is(err, river.ErrNotFound) {
-				continue
-			}
-			return canceled, err
-		}
-		canceled++
-	}
-	return canceled, nil
-}
-
-// riverBackend adapts a generic River client to backend: enqueue, cancel, start and stop are identical for both
-// drivers, while the stale-run query and Close are driver-specific and supplied per driver in Open.
+// riverBackend adapts a generic River client to backend.
 type riverBackend[TTx any] struct {
-	client     *river.Client[TTx]
-	queryStale func(context.Context, time.Duration) ([]int64, error)
-	close      func()
+	client *river.Client[TTx]
+	close  func()
 }
 
 func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
@@ -440,43 +374,41 @@ func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook st
 	return strconv.FormatInt(res.Job.ID, 10), nil
 }
 
+// CancelStale cancels available/retryable playbook jobs older than maxAge.
 func (b *riverBackend[TTx]) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
-	ids, err := b.queryStale(ctx, maxAge)
-	if err != nil {
-		return 0, err
+	cutoff := time.Now().Add(-maxAge)
+	params := river.NewJobListParams().
+		Kinds(jobKind).Queues(QueueName).
+		States(rivertype.JobStateAvailable, rivertype.JobStateRetryable).
+		First(1000)
+	var canceled int64
+	for {
+		res, err := b.client.JobList(ctx, params)
+		if err != nil {
+			return canceled, err
+		}
+		for _, job := range res.Jobs {
+			if !job.CreatedAt.Before(cutoff) {
+				continue
+			}
+			if _, err := b.client.JobCancel(ctx, job.ID); err != nil {
+				if errors.Is(err, river.ErrNotFound) {
+					continue
+				}
+				return canceled, err
+			}
+			canceled++
+		}
+		if res.LastCursor == nil || len(res.Jobs) == 0 {
+			return canceled, nil
+		}
+		params = params.After(res.LastCursor)
 	}
-	return cancelStaleRunIDs(ctx, ids, b.client.JobCancel)
 }
 
 func (b *riverBackend[TTx]) Start(ctx context.Context) error { return b.client.Start(ctx) }
 func (b *riverBackend[TTx]) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
 func (b *riverBackend[TTx]) Close()                          { b.close() }
-
-// pgQueryStale selects the IDs of stale playbook jobs from PostgreSQL.
-func pgQueryStale(pool *pgxpool.Pool) func(context.Context, time.Duration) ([]int64, error) {
-	return func(ctx context.Context, maxAge time.Duration) ([]int64, error) {
-		rows, err := pool.Query(ctx, staleRunsQueryPostgres,
-			jobKind, QueueName, time.Now().Add(-maxAge))
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		return scanStaleIDs(rows)
-	}
-}
-
-// sqliteQueryStale selects the IDs of stale playbook jobs from SQLite.
-func sqliteQueryStale(db *sql.DB) func(context.Context, time.Duration) ([]int64, error) {
-	return func(ctx context.Context, maxAge time.Duration) ([]int64, error) {
-		rows, err := db.QueryContext(ctx, staleRunsQuerySQLite,
-			jobKind, QueueName, time.Now().Add(-maxAge))
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = rows.Close() }()
-		return scanStaleIDs(rows)
-	}
-}
 
 // EnqueueRun adds a job running the named playbook, carrying runID so the worker can mark the run record. Only one run
 // of a pair may be in flight: marked before insert, released when the run finishes, is canceled, or River gives up.

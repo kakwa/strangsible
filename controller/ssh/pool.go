@@ -163,9 +163,6 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 
 	hostKeys, err := NewHostKeyStore(conf, m.hostKeyDB, m.hostKeyProject)
 	if err != nil {
-		for _, p := range m.providers {
-			_ = p.Close()
-		}
 		return nil, err
 	}
 	m.hostKeys = hostKeys
@@ -640,7 +637,4 @@ func (m *Manager) Close() {
 		m.closeRetiredLocked(key)
 	}
 	m.mu.Unlock()
-	for _, p := range m.providers {
-		_ = p.Close()
-	}
 }

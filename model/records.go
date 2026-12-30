@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -56,15 +55,15 @@ type TaskCounters struct {
 // HostRunRecord is a host's recap line for one run, joined with the run. The
 // seven recap counters are the shared TaskCounters.
 type HostRunRecord struct {
-	RunID      uuid.UUID `json:"run_id"`
-	Project    string    `json:"project"`
-	Host       string    `json:"host"`
-	Playbook   string    `json:"playbook"`
-	StartedAt  time.Time `json:"started_at"`
-	DurationMS int64     `json:"duration_ms"`
-	ExitCode   int       `json:"exit_code"`
-	Success    bool      `json:"success"`
-	Status     string    `json:"status"`
+	RunID      uuid.UUID `gorm:"column:run_id" json:"run_id"`
+	Project    string    `gorm:"column:project" json:"project"`
+	Host       string    `gorm:"column:host" json:"host"`
+	Playbook   string    `gorm:"column:playbook" json:"playbook"`
+	StartedAt  time.Time `gorm:"column:started_at" json:"started_at"`
+	DurationMS int64     `gorm:"column:duration_ms" json:"duration_ms"`
+	ExitCode   int       `gorm:"column:exit_code" json:"exit_code"`
+	Success    bool      `gorm:"column:success" json:"success"`
+	Status     string    `gorm:"column:status" json:"status"`
 	TaskCounters
 }
 
@@ -84,15 +83,15 @@ type TaskStateRecord struct {
 // TaskRunRecord is one task result from one run, append-only: unlike
 // TaskStateRecord (the latest state), every run keeps its own result rows.
 type TaskRunRecord struct {
-	ID         uint64    `json:"id"`
-	RunID      uuid.UUID `json:"run_id"`
-	Project    string    `json:"project"`
-	Host       string    `json:"host"`
-	Task       string    `json:"task"`
-	Status     string    `json:"status"`
-	Diff       string    `json:"diff,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	FinishedAt time.Time `json:"finished_at"`
+	ID         uint64    `gorm:"column:id" json:"id"`
+	RunID      uuid.UUID `gorm:"column:run_id" json:"run_id"`
+	Project    string    `gorm:"column:project" json:"project"`
+	Host       string    `gorm:"column:host" json:"host"`
+	Task       string    `gorm:"column:task" json:"task"`
+	Status     string    `gorm:"column:status" json:"status"`
+	Diff       string    `gorm:"column:diff" json:"diff,omitempty"`
+	Error      string    `gorm:"column:error" json:"error,omitempty"`
+	FinishedAt time.Time `gorm:"column:finished_at" json:"finished_at"`
 }
 
 // PlaybookLog is one message emitted for a run outside a host task: a play
@@ -135,82 +134,6 @@ type PruneResult struct {
 	Runs        int64
 	HostRuns    int64
 	TaskResults int64
-}
-
-// Store persists and queries run history, host state and task change traces.
-type Store interface {
-	// CreateRun reserves an ID for a run that has not finished yet; callers pass
-	// Project and Playbook, the store fills ID and started_at. Idempotent if set.
-	CreateRun(ctx context.Context, in *RunRecord) error
-	// SaveRun atomically persists one playbook run and updates host state; it is
-	// idempotent per run ID, so finalizing a retried job replaces prior results.
-	SaveRun(ctx context.Context, in RunInput) error
-	// UpdateRun updates the mutable fields of an existing run (state, job ID,
-	// result). It returns ErrNotFound for an unknown ID.
-	UpdateRun(ctx context.Context, in RunRecord) error
-	// DeleteRun removes one run with its per-run host and task rows and clears
-	// any task-state link; used for runs whose queue job was never inserted.
-	DeleteRun(ctx context.Context, id uuid.UUID) error
-	// ListRuns returns up to limit runs, newest first.
-	ListRuns(ctx context.Context, limit int) ([]RunRecord, error)
-	// Run returns one run by ID.
-	Run(ctx context.Context, id uuid.UUID) (RunRecord, error)
-	// ListHosts returns all known hosts.
-	ListHosts(ctx context.Context) ([]HostRecord, error)
-	// HostRuns returns up to limit of the host's runs (across all projects),
-	// newest first.
-	HostRuns(ctx context.Context, host string, limit int) ([]HostRunRecord, error)
-	// HostChanges returns the host's task change traces (across all projects),
-	// most recently changed first.
-	HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error)
-	// RunTasks returns every per-task result recorded for one run, in the
-	// order the tasks completed during that run.
-	RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error)
-	// PruneRuns deletes finished runs of one project per the policy (queued and
-	// running are kept), removing their per-run host and task rows as well.
-	PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error)
-	// PruneHosts deletes hosts of one project unseen in a recap for delay, with
-	// their per-host history rows; returns the number of hosts removed.
-	PruneHosts(ctx context.Context, project string, delay time.Duration) (int64, error)
-	// ProjectID resolves a project name to the ID of its row; it
-	// returns ErrNotFound when the project does not exist.
-	ProjectID(ctx context.Context, name string) (uint64, error)
-	// ListSSHKeys returns the private keys stored for one project, in
-	// name order.
-	ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error)
-	// AddSSHKey stores a new private key for a project; it fails with
-	// ErrSSHKeyExists when the project already has a key of that name.
-	AddSSHKey(ctx context.Context, key SSHKeyRecord) error
-	// DeleteSSHKey removes one private key by name from a project; it
-	// returns ErrNotFound when the project has no key of that name.
-	DeleteSSHKey(ctx context.Context, projectID uint64, name string) error
-	// ListSecrets returns the named secrets stored for one project, in name
-	// order, with each secret's value list decrypted.
-	ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error)
-	// Secret returns one secret by name from a project, value list decrypted;
-	// ErrNotFound when the project has no secret of that name.
-	Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error)
-	// AddSecret stores a new secret for a project; it fails with
-	// ErrSecretExists when the project already has a secret of that name.
-	AddSecret(ctx context.Context, secret SecretRecord) error
-	// UpdateSecret rotates a secret: new values are appended (bounded to the most
-	// recent) and non-nil settings replace; ErrNotFound if no such secret.
-	UpdateSecret(ctx context.Context, projectID uint64, name string, settings []byte, values []string) (SecretRecord, error)
-	// DeleteSecret removes one secret by name from a project; it returns
-	// ErrNotFound when the project has no secret of that name.
-	DeleteSecret(ctx context.Context, projectID uint64, name string) error
-	// ListHostKeys returns all host keys of one project, in host order.
-	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
-	// SaveHostKey inserts or replaces the host key record of one host in a
-	// project.
-	SaveHostKey(ctx context.Context, key HostKeyRecord) error
-	// ApproveHostKey trusts one outstanding host key, optionally checking its
-	// fingerprint; ErrNoPendingHostKey or ErrHostKeyFingerprintMismatch on failure.
-	ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error
-	// RejectHostKey removes one outstanding host key.
-	RejectHostKey(ctx context.Context, projectID uint64, host string) error
-	// Close releases underlying resources.
-	Close() error
 }
 
 // jsonBytes marshals a value for a jsonb column, degrading to null on the
