@@ -183,7 +183,8 @@ var _ = Describe("Role", func() {
 		Entry("machine >= machine", RoleMachine, RoleMachine, true),
 		Entry("none < viewer", RoleNone, RoleViewer, false),
 		Entry("none >= none", RoleNone, RoleNone, true),
-		Entry("zero >= viewer", Role(""), RoleViewer, true),
+		Entry("zero < none", Role(""), RoleNone, false),
+		Entry("zero < viewer", Role(""), RoleViewer, false),
 		Entry("zero < user", Role(""), RoleUser, false),
 		Entry("zero < machine", Role(""), RoleMachine, false),
 	)
