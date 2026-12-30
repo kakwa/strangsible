@@ -44,6 +44,13 @@ var (
 )
 
 func main() {
+	if err := rootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func rootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "strangsible-server",
 		Short:         "Run Strangsible Ansible controler server/helpers.",
@@ -55,11 +62,15 @@ func main() {
 	root.AddCommand(userCmd())
 	root.AddCommand(workerCmd())
 	root.AddCommand(versionCmd())
+	return root
+}
 
-	if err := root.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+// commandContext returns cmd's context when set, falling back to context.Background.
+func commandContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
 	}
+	return context.Background()
 }
 
 // serveCmd starts the master process: it spawns the worker child processes,
@@ -144,7 +155,7 @@ func run(cmd *cobra.Command, args []string) error {
 	dbLG := logging.WithComponent(lg, logging.ComponentDB)
 	managerLG := logging.WithComponent(lg, logging.ComponentWorkerManager)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(commandContext(cmd), os.Interrupt, syscall.SIGTERM)
 
 	var (
 		d               *store.DB
@@ -157,6 +168,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// fail stops everything started so far, in reverse order, before
 	// returning err.
 	fail := func(format string, err error) error {
+		stop()
 		if cancelSync != nil {
 			cancelSync()
 		}
@@ -619,7 +631,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// only the flag crosses the wire — the facts themselves stay in this process.
 	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, workdir, workerBase).WithExternalFacts(keyStore).WithRefresh(refresh))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(commandContext(cmd), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	workerLG.Infow("starting worker", "socket", socketPath)
