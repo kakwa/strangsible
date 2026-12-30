@@ -541,7 +541,7 @@ var _ = Describe("server CLI helpers", func() {
 
 			// Dispatching a run with an unknown SSH scope exercises the worker's
 			// on-demand project refresh callback without invoking Ansible.
-			_, err = cli.RunPlaybook(pingCtx, "demo", "demo/unknown-scope", projDir, false)
+			_, err = cli.RunPlaybook(pingCtx, "demo", "demo/unknown-scope", projDir, false, nil)
 			Expect(err).To(HaveOccurred())
 			Expect(cli.Close()).To(Succeed())
 

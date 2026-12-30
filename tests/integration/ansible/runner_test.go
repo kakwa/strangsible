@@ -195,6 +195,79 @@ func TestRunner(t *testing.T) {
 		}
 	})
 
+	t.Run("streams tasks as they finish", func(t *testing.T) {
+		// Task 1 finishes immediately, then Task 2 pauses briefly so we can prove
+		// Task 1 was delivered to onTask BEFORE the playbook run returned.
+		playbook := writePlaybook(t, dir, "stream.yml", `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: First task
+      ansible.builtin.debug:
+        msg: one
+    - name: Wait briefly
+      ansible.builtin.pause:
+        seconds: 1
+    - name: Last task
+      ansible.builtin.debug:
+        msg: two
+`)
+		var (
+			firstAt      time.Time
+			pauseStartAt time.Time
+			started      []string
+			got          []ansible.TaskResult
+		)
+		args := append([]string{"--diff"}, append(local, playbook)...)
+		result, err := runner.RunStream(func(ev ansible.StreamEvent) {
+			switch ev.Type {
+			case "task_start":
+				if ev.TaskStart != nil {
+					started = append(started, ev.TaskStart.Task)
+					if ev.TaskStart.Task == "Wait briefly" && pauseStartAt.IsZero() {
+						pauseStartAt = time.Now()
+					}
+				}
+			case "task":
+				if ev.Task != nil {
+					if ev.Task.Task == "First task" && firstAt.IsZero() {
+						firstAt = time.Now()
+					}
+					got = append(got, *ev.Task)
+				}
+			}
+		}, args...)
+		doneAt := time.Now()
+		skipIfAnsibleMissing(t, err)
+		if err != nil {
+			t.Fatalf("RunStream() error: %v", err)
+		}
+		if result.ExitCode != 0 {
+			t.Fatalf("ExitCode = %d, want 0", result.ExitCode)
+		}
+		if len(started) != 3 || started[0] != "First task" || started[1] != "Wait briefly" || started[2] != "Last task" {
+			t.Fatalf("started tasks = %+v, want [First task, Wait briefly, Last task]", started)
+		}
+		if pauseStartAt.IsZero() || doneAt.Sub(pauseStartAt) < 500*time.Millisecond {
+			t.Fatalf("Wait briefly task_start was not streamed before pause completed (delta=%v)", doneAt.Sub(pauseStartAt))
+		}
+		if len(got) != 3 {
+			t.Fatalf("streamed tasks = %+v, want 3", got)
+		}
+		if got[0].Task != "First task" || got[1].Task != "Wait briefly" || got[2].Task != "Last task" {
+			t.Fatalf("unexpected task order: %+v", got)
+		}
+		if firstAt.IsZero() || doneAt.Sub(firstAt) < 500*time.Millisecond {
+			t.Fatalf("First task was not streamed before playbook completed (delta=%v)", doneAt.Sub(firstAt))
+		}
+		if got[0].FinishedAt.IsZero() || got[2].FinishedAt.IsZero() {
+			t.Fatalf("expected non-zero FinishedAt timestamps: %+v", got)
+		}
+		if !got[2].FinishedAt.After(got[0].FinishedAt) {
+			t.Fatalf("expected Last task FinishedAt (%v) after First task (%v)", got[2].FinishedAt, got[0].FinishedAt)
+		}
+	})
+
 	// Regression: Ansible's TaskQueueManager replaces the process-wide
 	// SIGINT/SIGTERM handlers with its own during a run, which used to
 	// clobber the C-level handler os/signal installs. After a playbook run

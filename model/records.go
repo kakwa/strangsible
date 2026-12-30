@@ -112,6 +112,10 @@ type RunInput struct {
 	// Tasks are the per-(host, task) results observed in this run; stores update
 	// their latest-state view from these and append one history row per result.
 	Tasks []TaskStateRecord
+	// TasksRecorded indicates that this run's task results were already
+	// persisted incrementally via RecordTaskRun; SaveRun keeps those rows
+	// intact instead of clearing and re-inserting task_runs.
+	TasksRecorded bool
 	// Facts maps each host to its latest ansible_facts blob from this run.
 	// Hosts without facts keep whatever was stored by earlier runs.
 	Facts map[string]json.RawMessage

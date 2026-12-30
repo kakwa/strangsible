@@ -149,4 +149,140 @@ describe('Run detail', () => {
     cy.get('main').contains('Could not load run').should('be.visible')
     cy.get('main').contains('Run not found').should('be.visible')
   })
+
+  it('streams run state transitions and task results live over SSE', () => {
+    cy.request('POST', '/api/v1/projects/alpha/playbooks/web/runs', {}).then(
+      ({ body }) => {
+        const runID = body.run_id
+        cy.visit(`/runs/${runID}?project=alpha&playbook=web`)
+
+        // Starts queued and opens the live SSE stream with a loading row.
+        cy.get('main')
+          .contains('h4', `Run #${runID}`)
+          .closest('.mantine-Card-root')
+          .should('contain.text', 'queued')
+          .and('contain.text', 'live')
+        cy.get('[data-testid="running-task-row"]')
+          .should('be.visible')
+          .and('contain.text', 'Waiting for run to start…')
+          .find('[aria-label="Task running"]')
+          .should('be.visible')
+
+        // Transition to running and announce the task currently being executed.
+        cy.request('POST', `/api/v1/_mock/runs/${runID}/state`, {
+          state: 'running',
+          current_task: 'Configure nginx',
+        })
+        cy.get('main')
+          .contains('h4', `Run #${runID}`)
+          .closest('.mantine-Card-root')
+          .should('contain.text', 'running')
+          .and('contain.text', 'live')
+        cy.get('[data-testid="running-task-row"]')
+          .should('contain.text', 'Configure nginx')
+          .and('contain.text', 'running')
+
+        // Stream task 1 (changed, with diff) and advance current_task to task 2.
+        cy.request('POST', `/api/v1/_mock/runs/${runID}/task`, {
+          host: 'web-01',
+          task: 'Configure nginx',
+          status: 'changed',
+          diff: '--- before\n+++ after\n-old\n+new',
+        })
+        cy.request('POST', `/api/v1/_mock/runs/${runID}/state`, {
+          current_task: 'Verify nginx',
+        })
+        cy.get('main table')
+          .contains('td', 'Configure nginx')
+          .should('be.visible')
+        cy.get('main').contains('1 shown').should('be.visible')
+        cy.get('[data-testid="running-task-row"]').should(
+          'contain.text',
+          'Verify nginx',
+        )
+
+        // Expand the streamed task diff while the run is still in progress.
+        cy.get('main table')
+          .contains('tr', 'Configure nginx')
+          .contains('button', 'Show')
+          .click()
+        cy.get('main table').should('contain.text', '+new')
+
+        // Stream task 2 (ok) while still running; existing expanded row stays visible.
+        cy.request('POST', `/api/v1/_mock/runs/${runID}/task`, {
+          host: 'web-02',
+          task: 'Verify nginx',
+          status: 'ok',
+        })
+        cy.get('main table').contains('td', 'Verify nginx').should('be.visible')
+        cy.get('main').contains('2 shown').should('be.visible')
+
+        // Finalize run: badge switches to ok and both live badge and running row disappear.
+        cy.request('POST', `/api/v1/_mock/runs/${runID}/state`, {
+          state: 'completed',
+          current_task: '',
+          success: true,
+          exit_code: 0,
+          duration_ms: 4200,
+          hosts: 2,
+          failed_hosts: 0,
+        })
+        cy.get('main')
+          .contains('h4', `Run #${runID}`)
+          .closest('.mantine-Card-root')
+          .should('contain.text', 'ok')
+          .and('contain.text', '4.20 s')
+          .and('contain.text', 'Hosts OK: 2 / 2')
+          .and('not.contain.text', 'live')
+        cy.get('[data-testid="running-task-row"]').should('not.exist')
+      },
+    )
+    cy.request('POST', '/api/v1/_mock/reset-runs')
+  })
+
+  it('streams only the scoped host tasks on a host-scoped live run', () => {
+    cy.request(
+      'POST',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-01/runs',
+      {},
+    ).then(({ body }) => {
+      const runID = body.run_id
+      cy.visit(`/runs/${runID}?project=alpha&playbook=web&host=web-01`)
+
+      cy.get('main')
+        .contains('h4', `Run #${runID}`)
+        .closest('.mantine-Card-root')
+        .should('contain.text', 'live')
+
+      cy.request('POST', `/api/v1/_mock/runs/${runID}/state`, {
+        state: 'running',
+      })
+      cy.request('POST', `/api/v1/_mock/runs/${runID}/task`, {
+        host: 'web-02',
+        task: 'Other host task',
+        status: 'ok',
+      })
+      cy.request('POST', `/api/v1/_mock/runs/${runID}/task`, {
+        host: 'web-01',
+        task: 'Scoped host task',
+        status: 'changed',
+      })
+
+      cy.get('main table')
+        .should('contain.text', 'Scoped host task')
+        .and('not.contain.text', 'Other host task')
+
+      cy.request('POST', `/api/v1/_mock/runs/${runID}/state`, {
+        state: 'completed',
+        success: true,
+        hosts: 1,
+      })
+      cy.get('main')
+        .contains('h4', `Run #${runID}`)
+        .closest('.mantine-Card-root')
+        .should('contain.text', 'ok')
+        .and('not.contain.text', 'live')
+    })
+    cy.request('POST', '/api/v1/_mock/reset-runs')
+  })
 })

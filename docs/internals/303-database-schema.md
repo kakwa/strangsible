@@ -81,6 +81,7 @@ erDiagram
         bigint failed_hosts
         bigint unreachable_hosts
         varchar state
+        varchar current_task
         boolean canceled
         boolean check
         varchar host_limit

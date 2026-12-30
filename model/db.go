@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/utils/cipher"
 	"github.com/kakwa/strangsible/utils/logging"
 	"github.com/kakwa/strangsible/utils/sqlitedsn"
@@ -21,9 +23,58 @@ import (
 
 // DB is a Store backed by PostgreSQL or SQLite.
 type DB struct {
-	gdb    *gorm.DB
-	logger *zap.SugaredLogger
-	cipher *cipher.Cipher
+	gdb       *gorm.DB
+	logger    *zap.SugaredLogger
+	cipher    *cipher.Cipher
+	runSubsMu sync.Mutex
+	runSubs   map[uuid.UUID]map[chan struct{}]struct{}
+}
+
+// SubscribeRun registers an in-process wakeup channel for updates to runID
+// (run state changes and newly recorded tasks on this node). Multi-node
+// readers combine this with a periodic DB poll so updates from other nodes are
+// picked up too. Call the returned unsubscribe function when done.
+func (d *DB) SubscribeRun(runID uuid.UUID) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	d.runSubsMu.Lock()
+	if d.runSubs == nil {
+		d.runSubs = make(map[uuid.UUID]map[chan struct{}]struct{})
+	}
+	subs := d.runSubs[runID]
+	if subs == nil {
+		subs = make(map[chan struct{}]struct{})
+		d.runSubs[runID] = subs
+	}
+	subs[ch] = struct{}{}
+	d.runSubsMu.Unlock()
+
+	unsub := func() {
+		d.runSubsMu.Lock()
+		if subs := d.runSubs[runID]; subs != nil {
+			delete(subs, ch)
+			if len(subs) == 0 {
+				delete(d.runSubs, runID)
+			}
+		}
+		d.runSubsMu.Unlock()
+	}
+	return ch, unsub
+}
+
+// notifyRun signals any local subscribers waiting on updates for runID.
+func (d *DB) notifyRun(runID uuid.UUID) {
+	if runID == uuid.Nil {
+		return
+	}
+	d.runSubsMu.Lock()
+	subs := d.runSubs[runID]
+	for ch := range subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	d.runSubsMu.Unlock()
 }
 
 // OpenOption customizes the database handle.

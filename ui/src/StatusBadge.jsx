@@ -8,6 +8,7 @@ export const STATUS_COLORS = {
   skipped: 'gray',
   ignored: 'gray',
   rescued: 'teal',
+  running: 'cyan',
   approved: 'green',
   rejected: 'red',
   pending: 'orange',
@@ -48,6 +49,10 @@ export function runState(run) {
   if (run?.success === true) return 'ok'
   if (run?.success === false) return 'failed'
   return 'unknown'
+}
+
+export function isActiveRunState(state) {
+  return state === 'queued' || state === 'running'
 }
 
 // Host success rate of the latest run: green when every host succeeded,

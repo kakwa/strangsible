@@ -5,8 +5,7 @@ import (
 
 	"errors"
 	"fmt"
-	"github.com/kakwa/strangsible/controller/worker/protocol"
-	"net/rpc"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/kakwa/strangsible/controller/worker/protocol"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -92,7 +93,7 @@ func runFakeWorker(args []string) int {
 		}
 	}
 
-	srv := rpc.NewServer()
+	var srv http.Handler = http.NotFoundHandler()
 	if os.Getenv("FAKE_WORKER_HUNG") == "" {
 		srv = server.NewRPCServer(fakeHandler{})
 	}
@@ -126,14 +127,19 @@ func runFakeWorker(args []string) int {
 	return 0
 }
 
-// fakeHandler answers Worker.RunPlaybook with a canned result.
+// fakeHandler answers RunPlaybook with a canned result and streams its task.
 type fakeHandler struct{}
 
-func (fakeHandler) RunPlaybook(protocol.RunArgs) protocol.RunReply {
+func (fakeHandler) RunPlaybook(_ protocol.RunArgs, onEvent func(protocol.StreamEvent)) protocol.RunReply {
+	task := protocol.TaskOutcome{Task: "Say hello", Host: "web1", Status: "ok"}
+	if onEvent != nil {
+		onEvent(protocol.StreamEvent{Type: protocol.EventTaskStart, TaskStart: &protocol.TaskStart{Task: task.Task}})
+		onEvent(protocol.StreamEvent{Type: protocol.EventTask, Task: &task})
+	}
 	return protocol.RunReply{
 		Result: protocol.Result{
 			Hosts: []protocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
-			Tasks: []protocol.TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+			Tasks: []protocol.TaskOutcome{task},
 		},
 	}
 }
@@ -319,10 +325,10 @@ var _ = Describe("NewManager", func() {
 		Expect(seen["edge"]).To(BeTrue())
 
 		for _, project := range []string{"home", "edge"} {
-			_, err := m.RunPlaybook(ctx, project, "", ".", false, "-m", "debug")
+			_, err := m.RunPlaybook(ctx, project, "", ".", false, nil, "-m", "debug")
 			Expect(err).ToNot(HaveOccurred())
 		}
-		_, err = m.RunPlaybook(ctx, "unknown", "", ".", false, "-m", "debug")
+		_, err = m.RunPlaybook(ctx, "unknown", "", ".", false, nil, "-m", "debug")
 		Expect(err).To(HaveOccurred())
 	})
 })
@@ -333,7 +339,18 @@ var _ = Describe("Manager.RunPlaybook", func() {
 		ctx := context.Background()
 
 		for i := 0; i < 4; i++ {
-			result, err := m.RunPlaybook(ctx, "", "", ".", false, "-m", "debug")
+			var (
+				started  []string
+				streamed []protocol.TaskOutcome
+			)
+			result, err := m.RunPlaybook(ctx, "", "", ".", false, func(ev protocol.StreamEvent) {
+				switch ev.Type {
+				case protocol.EventTaskStart:
+					started = append(started, ev.TaskStart.Task)
+				case protocol.EventTask:
+					streamed = append(streamed, *ev.Task)
+				}
+			}, "-m", "debug")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.ExitCode).To(Equal(0))
 			Expect(result.Hosts).To(HaveLen(1))
@@ -341,6 +358,9 @@ var _ = Describe("Manager.RunPlaybook", func() {
 			Expect(result.Hosts[0].Ok).To(Equal(1))
 			Expect(result.Tasks).To(HaveLen(1))
 			Expect(result.Tasks[0].Status).To(Equal("ok"))
+			Expect(started).To(Equal([]string{"Say hello"}))
+			Expect(streamed).To(HaveLen(1))
+			Expect(streamed[0].Task).To(Equal("Say hello"))
 		}
 	})
 
@@ -348,7 +368,7 @@ var _ = Describe("Manager.RunPlaybook", func() {
 		m := newFakeManager(GinkgoT(), 1, nil)
 		_ = m.Stop()
 
-		_, err := m.RunPlaybook(context.Background(), "", "", ".", false, "-m", "debug")
+		_, err := m.RunPlaybook(context.Background(), "", "", ".", false, nil, "-m", "debug")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("no workers available"))
 	})

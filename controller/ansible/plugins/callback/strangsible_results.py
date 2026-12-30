@@ -7,6 +7,10 @@ Go reads those objects directly.
 
 from __future__ import annotations
 
+import builtins
+from datetime import datetime, timezone
+import json
+import os
 import sys
 import types
 from typing import Any
@@ -16,6 +20,22 @@ from ansible.playbook.task_include import TaskInclude
 
 _STORE = 'strangsible_results_store'
 _DISPLAY_PATCHED = '_strangsible_display_patched'
+
+
+def _emit_event(payload: dict[str, Any]) -> None:
+    """Stream one event to the Go runner over the event pipe if present."""
+    fd = getattr(builtins, '_strangsible_event_fd', None)
+    if not isinstance(fd, int):
+        return
+    try:
+        raw = (json.dumps(payload, ensure_ascii=False) + '\n').encode('utf-8')
+        view = memoryview(raw)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    except Exception:
+        # Never fail an Ansible run if the event pipe cannot be written.
+        pass
 
 
 def _results_store() -> types.ModuleType:
@@ -81,7 +101,7 @@ def _patch_display() -> None:
 def _text(value: Any) -> str:
     if value is None:
         return ''
-    if isinstance(value, str):
+    if type(value) is str:
         return value
     try:
         return str(value)
@@ -102,6 +122,24 @@ class CallbackModule(CallbackBase):
     def v2_playbook_on_no_hosts_remaining(self) -> None:
         _record_message('errors', 'no_hosts_remaining', 'no hosts remaining')
 
+    def _emit_task_start(self, task: Any) -> None:
+        if isinstance(task, TaskInclude):
+            return
+        name = _text(getattr(task, 'name', None) or task.get_name()).strip()
+        if not name:
+            return
+        _emit_event({
+            'type': 'task_start',
+            'task': name,
+            'started_at': datetime.now(timezone.utc).isoformat(),
+        })
+
+    def v2_playbook_on_task_start(self, task: Any, is_conditional: bool) -> None:
+        self._emit_task_start(task)
+
+    def v2_playbook_on_handler_task_start(self, task: Any) -> None:
+        self._emit_task_start(task)
+
     def _record(self, result: Any, status: str) -> None:
         host = getattr(result._host, 'name', None) or result._host.get_name()
         task = getattr(result._task, 'name', None) or result._task.get_name()
@@ -116,13 +154,16 @@ class CallbackModule(CallbackBase):
                 diff = ''
         if status in ('failed', 'unreachable'):
             error = _text(result._result.get('msg', ''))
-        _results_store().results.append({
+        entry = {
             'task': _text(task),
             'host': _text(host),
             'status': status,
             'diff': diff,
             'error': error,
-        })
+            'finished_at': datetime.now(timezone.utc).isoformat(),
+        }
+        _results_store().results.append(entry)
+        _emit_event({'type': 'task', **entry})
 
     def _record_task(self, result: Any, status: str) -> None:
         if isinstance(result.task, TaskInclude):

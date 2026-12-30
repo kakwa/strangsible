@@ -28,6 +28,7 @@ type RunRecord struct {
 	FailedHosts      int       `json:"failed_hosts"`
 	UnreachableHosts int       `json:"unreachable_hosts"`
 	State            string    `gorm:"size:32;index" json:"state,omitempty"`
+	CurrentTask      string    `gorm:"size:512" json:"current_task,omitempty"`
 	Canceled         bool      `json:"canceled,omitempty"`
 	Check            bool      `json:"check,omitempty"`
 	Limit            string    `gorm:"column:host_limit;size:512" json:"limit,omitempty"`
@@ -69,6 +70,7 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 	if err := d.gdb.WithContext(ctx).Create(in).Error; err != nil {
 		return fmt.Errorf("insert run: %w", err)
 	}
+	d.notifyRun(in.ID)
 	return nil
 }
 
@@ -80,8 +82,9 @@ func runUpdates(r RunRecord) map[string]any {
 		"finished_at": r.FinishedAt, "duration_ms": r.DurationMS, "exit_code": r.ExitCode,
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
 		"failed_hosts": r.FailedHosts, "unreachable_hosts": r.UnreachableHosts,
-		"state":    r.State,
-		"canceled": r.Canceled, "check": r.Check,
+		"state":        r.State,
+		"current_task": r.CurrentTask,
+		"canceled":     r.Canceled, "check": r.Check,
 		"host_limit": r.Limit, "job_id": r.JobID,
 		"error_message": r.ErrorMessage,
 	}
@@ -95,7 +98,37 @@ func (d *DB) UpdateRun(ctx context.Context, in RunRecord) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
+	d.notifyRun(in.ID)
 	return nil
+}
+
+// UpdateRunCurrentTask records the name of the task Ansible is currently
+// running on runID and wakes any local subscribers watching the run.
+func (d *DB) UpdateRunCurrentTask(ctx context.Context, runID uuid.UUID, task string) error {
+	res := d.gdb.WithContext(ctx).Model(&RunRecord{}).
+		Where("id = ?", runID).
+		Update("current_task", task)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	d.notifyRun(runID)
+	return nil
+}
+
+// ClearRunResults removes any prior host_runs and task_runs for runID before
+// a retried attempt begins recording fresh results.
+func (d *DB) ClearRunResults(ctx context.Context, runID uuid.UUID) error {
+	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, model := range []any{&HostRun{}, &TaskRun{}} {
+			if err := tx.Where("run_id = ?", runID).Delete(model).Error; err != nil {
+				return fmt.Errorf("clear previous run results: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // deleteRuns removes the runs and their dependent rows explicitly (SQLite does
@@ -119,7 +152,7 @@ func deleteRuns(tx *gorm.DB, ids []uuid.UUID) (hostRuns, taskResults, runs int64
 }
 
 func (d *DB) DeleteRun(ctx context.Context, id uuid.UUID) error {
-	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		_, _, runs, err := deleteRuns(tx, []uuid.UUID{id})
 		if err != nil {
 			return err
@@ -128,7 +161,11 @@ func (d *DB) DeleteRun(ctx context.Context, id uuid.UUID) error {
 			return ErrNotFound
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	d.notifyRun(id)
+	return nil
 }
 
 func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
@@ -165,11 +202,16 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			return err
 		}
 
-		// A retried job reuses the run ID, so replace its per-run rows first; they
-		// are keyed by run ID. Task states are the latest view, updated below.
-		for _, model := range []any{&HostRun{}, &TaskRun{}} {
-			if err := tx.Where("run_id = ?", run.ID).Delete(model).Error; err != nil {
-				return fmt.Errorf("clear previous run results: %w", err)
+		// A retried job reuses the run ID, so replace its per-run rows first;
+		// when task results were already streamed via RecordTaskRun, preserve
+		// them (along with their per-task timestamps and IDs) and replace only
+		// host_runs.
+		if err := tx.Where("run_id = ?", run.ID).Delete(&HostRun{}).Error; err != nil {
+			return fmt.Errorf("clear previous host run results: %w", err)
+		}
+		if !in.TasksRecorded {
+			if err := tx.Where("run_id = ?", run.ID).Delete(&TaskRun{}).Error; err != nil {
+				return fmt.Errorf("clear previous task run results: %w", err)
 			}
 		}
 
@@ -184,10 +226,20 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 		if err != nil {
 			return err
 		}
+		if in.TasksRecorded {
+			for _, h := range in.Hosts {
+				if h.Changed > 0 {
+					if hid, ok := hostIDs[h.Host]; ok {
+						changed[hid] = struct{}{}
+					}
+				}
+			}
+		}
 		return touchChangedHosts(tx, changed, run.FinishedAt)
 	}); err != nil {
 		return err
 	}
+	d.notifyRun(in.Run.ID)
 	d.logger.Debugw("run saved",
 		"run", in.Run.ID,
 		"project", in.Run.Project,

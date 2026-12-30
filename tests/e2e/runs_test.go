@@ -1,8 +1,11 @@
 package e2e_test
 
 import (
+	"bufio"
 	"context"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/queue"
@@ -101,5 +104,65 @@ var _ = Describe("Run Triggers", func() {
 		resp = s.post(GinkgoT(), "/api/v1/projects/nope/playbooks/site/runs", "", auth)
 		Expect(resp.Status).To(Equal(http.StatusNotFound), "body %s", resp.Body)
 		Expect(resp.problem(GinkgoT()).Type).To(ContainSubstring("unknown-project"))
+	})
+
+	It("streams live task results over SSE over real HTTP", func() {
+		s := newE2EStack(GinkgoT(), "e2e-runs-sse")
+		ctx := context.Background()
+		cookie := s.login(GinkgoT(), "viewer", "viewer-pw")
+
+		run := store.RunRecord{Project: "home", Playbook: "site", State: store.RunStateRunning}
+		Expect(s.Store.CreateRun(ctx, &run)).To(Succeed())
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			s.URL+siteRuns+"/"+run.ID.String()+"?sse=true", nil)
+		Expect(err).ToNot(HaveOccurred())
+		req.Header.Set("Cookie", cookie)
+
+		resp, err := s.client.Do(req)
+		Expect(err).ToNot(HaveOccurred())
+		defer func() { _ = resp.Body.Close() }()
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(resp.Header.Get("Content-Type")).To(Equal("text/event-stream"))
+
+		go func() {
+			defer GinkgoRecover()
+			_, err := s.Store.RecordTaskRun(ctx, run.ID, "home", "site", store.TaskRunRecord{
+				Host: "web1", Task: "Install nginx", Status: "changed", Diff: "+nginx",
+			})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(s.Store.SaveRun(ctx, store.RunInput{
+				Run: store.RunRecord{
+					ID: run.ID, Project: "home", Playbook: "site",
+					FinishedAt: time.Now().UTC(), Success: true, Hosts: 1, State: store.RunStateCompleted,
+				},
+				Hosts:         []store.HostRunRecord{{Host: "web1", Status: "changed", TaskCounters: store.TaskCounters{Changed: 1}}},
+				TasksRecorded: true,
+			})).To(Succeed())
+		}()
+
+		reader := bufio.NewReader(resp.Body)
+		var lines []string
+		for {
+			line, rerr := reader.ReadString('\n')
+			if line != "" {
+				lines = append(lines, line)
+			}
+			if strings.HasPrefix(line, "event: done") {
+				// Read the data line after event: done.
+				if dataLine, derr := reader.ReadString('\n'); derr == nil {
+					lines = append(lines, dataLine)
+				}
+				break
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		joined := strings.Join(lines, "")
+		Expect(joined).To(ContainSubstring("event: run\n"))
+		Expect(joined).To(ContainSubstring("event: task\n"))
+		Expect(joined).To(ContainSubstring("Install nginx"))
+		Expect(joined).To(ContainSubstring("event: done\n"))
 	})
 })

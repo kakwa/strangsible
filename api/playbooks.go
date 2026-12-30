@@ -242,6 +242,7 @@ type runInfo struct {
 	ExitCode         int       `json:"exit_code"`
 	Success          bool      `json:"success"`
 	State            string    `json:"state,omitempty"`
+	CurrentTask      string    `json:"current_task,omitempty"`
 	Hosts            int       `json:"hosts"`
 	FailedHosts      int       `json:"failed_hosts"`
 	UnreachableHosts int       `json:"unreachable_hosts"`
@@ -256,7 +257,8 @@ func newRunInfo(run store.RunRecord) runInfo {
 		ID: run.ID, Playbook: run.Playbook, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, DurationMS: run.DurationMS,
 		ExitCode: run.ExitCode, Success: run.Success, State: run.State,
-		Hosts: run.Hosts, FailedHosts: run.FailedHosts,
+		CurrentTask: run.CurrentTask,
+		Hosts:       run.Hosts, FailedHosts: run.FailedHosts,
 		UnreachableHosts: run.UnreachableHosts, Check: run.Check,
 		Limit: run.Limit,
 	}
@@ -292,13 +294,15 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 // @ID      get_projects_project_runs_run
 // @Summary One playbook run of this project with its per-task results
 // @Tags    runs
-// @Produce json
+// @Produce json,text/event-stream
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
-// @Param   run path uint64 true "Run ID"
-// @Success 200 {object} runDetailResponse
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   run path string true "Run ID (UUID)"
+// @Param   sse query bool false "Stream live run and task updates as Server-Sent Events (also enabled by Accept: text/event-stream)"
+// @Param   after query uint64 false "When streaming (SSE), emit only tasks with ID greater than this value (also honors Last-Event-ID)"
+// @Success 200 {object} runDetailResponse "Run with task results (or text/event-stream with run, task and done events)"
+// @Failure 400 {object} apiError "invalid run ID or query parameter"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"

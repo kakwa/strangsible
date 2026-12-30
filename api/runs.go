@@ -138,22 +138,44 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 			}
 		}
 		if !found {
+			hasTasks, err := s.ctl.Store.HasHostTaskRuns(c.Request().Context(), id, project, playbook, host)
+			if err != nil {
+				return store.RunRecord{}, probInternal.new(err)
+			}
+			found = hasTasks
+		}
+		if !found {
 			return store.RunRecord{}, probUnknownRun.new(fmt.Sprintf("run %s has no result for host %q", id, host))
 		}
 	}
 	return run, nil
 }
 
+// runMeta is one run's aggregate metadata without its per-task list.
+type runMeta struct {
+	runInfo
+	Project      string `json:"project"`
+	ChangedHosts int    `json:"changed_hosts"`
+	Canceled     bool   `json:"canceled,omitempty"`
+	Inventory    string `json:"inventory,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
 // runDetailResponse is one run's full payload: metadata plus per-task results.
 // Tasks is never nil; runs without results carry an empty list.
 type runDetailResponse struct {
-	runInfo
-	Project      string                `json:"project"`
-	ChangedHosts int                   `json:"changed_hosts"`
-	Canceled     bool                  `json:"canceled,omitempty"`
-	Inventory    string                `json:"inventory,omitempty"`
-	Error        string                `json:"error,omitempty"`
-	Tasks        []store.TaskRunRecord `json:"tasks"`
+	runMeta
+	Tasks []store.TaskRunRecord `json:"tasks"`
+}
+
+func newRunMeta(run store.RunRecord) runMeta {
+	return runMeta{
+		runInfo:      newRunInfo(run),
+		Project:      run.Project,
+		ChangedHosts: run.ChangedHosts,
+		Canceled:     run.Canceled,
+		Error:        run.ErrorMessage,
+	}
 }
 
 // tasksForHost keeps only tasks recorded for host (empty host keeps all, as the
@@ -179,12 +201,8 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		tasks = []store.TaskRunRecord{}
 	}
 	return runDetailResponse{
-		runInfo:      newRunInfo(run),
-		Project:      run.Project,
-		ChangedHosts: run.ChangedHosts,
-		Canceled:     run.Canceled,
-		Error:        run.ErrorMessage,
-		Tasks:        tasks,
+		runMeta: newRunMeta(run),
+		Tasks:   tasks,
 	}
 }
 
@@ -197,12 +215,21 @@ func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskR
 	return tasks, nil
 }
 
-// serveRunDetail loads a scoped run and its tasks, returning the runDetailResponse JSON.
+// serveRunDetail loads a scoped run and its tasks, returning JSON or streaming
+// live updates via Server-Sent Events when requested (?sse=true or Accept: text/event-stream).
 func (s *Server) serveRunDetail(c *echo.Context, host string) error {
+	sse, err := wantsSSE(c.Request())
+	if err != nil {
+		return err
+	}
 	run, err := s.scopedRunDetail(c, host)
 	if err != nil {
 		return err
 	}
+	if sse {
+		return s.streamRun(c, run, host, true)
+	}
+	c.Response().Header().Add("Vary", "Accept")
 	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
 		return err
@@ -284,14 +311,16 @@ func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 // @ID      get_playbooks_playbook_runs_run
 // @Summary One run of one playbook with its per-task results
 // @Tags    runs
-// @Produce json
+// @Produce json,text/event-stream
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
-// @Param   run path uint64 true "Run ID"
-// @Success 200 {object} runDetailResponse "Run with task results"
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   run path string true "Run ID (UUID)"
+// @Param   sse query bool false "Stream live run and task updates as Server-Sent Events (also enabled by Accept: text/event-stream)"
+// @Param   after query uint64 false "When streaming (SSE), emit only tasks with ID greater than this value (also honors Last-Event-ID)"
+// @Success 200 {object} runDetailResponse "Run with task results (or text/event-stream with run, task and done events)"
+// @Failure 400 {object} apiError "invalid run ID or query parameter"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
@@ -329,15 +358,17 @@ func (s *Server) TriggerHostRun(c *echo.Context) error {
 // @ID      get_playbooks_playbook_hosts_host_runs_run
 // @Summary One run of one host for one playbook with its per-task results
 // @Tags    hosts
-// @Produce json
+// @Produce json,text/event-stream
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
-// @Param   run path uint64 true "Run ID"
-// @Success 200 {object} runDetailResponse "Run with the host's task results"
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   run path string true "Run ID (UUID)"
+// @Param   sse query bool false "Stream live run and task updates as Server-Sent Events (also enabled by Accept: text/event-stream)"
+// @Param   after query uint64 false "When streaming (SSE), emit only tasks with ID greater than this value (also honors Last-Event-ID)"
+// @Success 200 {object} runDetailResponse "Run with the host's task results (or text/event-stream with run, task and done events)"
+// @Failure 400 {object} apiError "invalid run ID or query parameter"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
@@ -347,12 +378,20 @@ func (s *Server) HostRun(c *echo.Context) error {
 }
 
 // runTasks lists the per-task results of one run after verifying the scope of
-// the run detail URL.
+// the run detail URL, or streams them via SSE when requested.
 func (s *Server) runTasks(c *echo.Context, host string) error {
+	sse, err := wantsSSE(c.Request())
+	if err != nil {
+		return err
+	}
 	run, err := s.scopedRunDetail(c, host)
 	if err != nil {
 		return err
 	}
+	if sse {
+		return s.streamRun(c, run, host, false)
+	}
+	c.Response().Header().Add("Vary", "Accept")
 	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
 		return err
@@ -367,18 +406,20 @@ func (s *Server) runTasks(c *echo.Context, host string) error {
 // PlaybookRunTasks godoc
 //
 // @ID      get_playbooks_playbook_runs_run_tasks
-// @Summary Task results of one playbook run, newest first
+// @Summary Task results of one playbook run
 // @Tags    runs
-// @Produce json
+// @Produce json,text/event-stream
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
-// @Param   run path uint64 true "Run ID"
+// @Param   run path string true "Run ID (UUID)"
 // @Param   limit query int false "Maximum number of tasks" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks"
-// @Failure 400 {object} apiError "invalid limit, cursor or run ID"
+// @Param   sse query bool false "Stream live task results as Server-Sent Events (also enabled by Accept: text/event-stream)"
+// @Param   after query uint64 false "When streaming (SSE), emit only tasks with ID greater than this value (also honors Last-Event-ID)"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks (or text/event-stream with task and done events)"
+// @Failure 400 {object} apiError "invalid limit, cursor, query parameter or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
@@ -390,19 +431,21 @@ func (s *Server) PlaybookRunTasks(c *echo.Context) error {
 // HostRunTasks godoc
 //
 // @ID      get_playbooks_playbook_hosts_host_runs_run_tasks
-// @Summary Task results of one host-scoped run, newest first
+// @Summary Task results of one host-scoped run
 // @Tags    hosts
-// @Produce json
+// @Produce json,text/event-stream
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   host path string true "Inventory host name"
-// @Param   run path uint64 true "Run ID"
+// @Param   run path string true "Run ID (UUID)"
 // @Param   limit query int false "Maximum number of tasks" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks"
-// @Failure 400 {object} apiError "invalid limit, cursor or run ID"
+// @Param   sse query bool false "Stream live task results as Server-Sent Events (also enabled by Accept: text/event-stream)"
+// @Param   after query uint64 false "When streaming (SSE), emit only tasks with ID greater than this value (also honors Last-Event-ID)"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks (or text/event-stream with task and done events)"
+// @Failure 400 {object} apiError "invalid limit, cursor, query parameter or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"

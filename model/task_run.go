@@ -35,15 +35,100 @@ func (d *DB) taskRunsQuery(ctx context.Context) *gorm.DB {
 }
 
 func (d *DB) RunTasks(ctx context.Context, runID uuid.UUID) ([]TaskRunRecord, error) {
+	return d.RunTasksAfter(ctx, runID, 0)
+}
+
+// RunTasksAfter returns the task results of runID with ID strictly greater than
+// afterID, ordered oldest first (id ASC). Passing afterID == 0 returns all tasks.
+func (d *DB) RunTasksAfter(ctx context.Context, runID uuid.UUID, afterID uint64) ([]TaskRunRecord, error) {
 	if _, err := firstWhere[RunRecord](d.gdb.WithContext(ctx).Select("id"),
 		fmt.Errorf("run %s: %w", runID, ErrNotFound), "id = ?", runID); err != nil {
 		return nil, err
 	}
+	q := d.taskRunsQuery(ctx).Where("task_runs.run_id = ?", runID)
+	if afterID > 0 {
+		q = q.Where("task_runs.id > ?", afterID)
+	}
 	out := []TaskRunRecord{}
-	if err := d.taskRunsQuery(ctx).Where("task_runs.run_id = ?", runID).Order("task_runs.id").Scan(&out).Error; err != nil {
+	if err := q.Order("task_runs.id ASC").Scan(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// HasHostTaskRuns reports whether runID has at least one recorded task for
+// host in the given project and playbook.
+func (d *DB) HasHostTaskRuns(ctx context.Context, runID uuid.UUID, project, playbook, host string) (bool, error) {
+	var count int64
+	if err := d.gdb.WithContext(ctx).Model(&TaskRun{}).
+		Joins("JOIN hosts h ON h.id = task_runs.host_id").
+		Joins("JOIN playbooks p ON p.id = h.playbook_id").
+		Joins("JOIN projects c ON c.id = p.project_id").
+		Where("task_runs.run_id = ? AND c.name = ? AND p.name = ? AND h.name = ?", runID, project, playbook, host).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// RecordTaskRun appends one task result for an in-flight run as soon as it
+// completes, ensuring the host row exists under the run's playbook and
+// notifying any local subscribers watching runID.
+func (d *DB) RecordTaskRun(ctx context.Context, runID uuid.UUID, project, playbook string, rec TaskRunRecord) (TaskRunRecord, error) {
+	finishedAt := rec.FinishedAt
+	if finishedAt.IsZero() {
+		finishedAt = time.Now().UTC()
+	}
+	var saved TaskRunRecord
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		proj, err := firstWhere[Project](tx, fmt.Errorf("project %q: %w", project, ErrNotFound), "name = ?", project)
+		if err != nil {
+			return err
+		}
+		pb, err := firstWhere[Playbook](tx, fmt.Errorf("playbook %q in project %q: %w", playbook, project, ErrNotFound),
+			"project_id = ? AND name = ?", proj.ID, playbook)
+		if err != nil {
+			return err
+		}
+		hostIDs, err := ensureRunHosts(tx, pb.ID, []string{rec.Host}, finishedAt)
+		if err != nil {
+			return err
+		}
+		hostID := hostIDs[rec.Host]
+		row := TaskRun{
+			RunID:      runID,
+			HostID:     hostID,
+			Task:       rec.Task,
+			Status:     rec.Status,
+			Diff:       rec.Diff,
+			Error:      rec.Error,
+			FinishedAt: finishedAt,
+		}
+		if err := tx.Create(&row).Error; err != nil {
+			return fmt.Errorf("insert task run: %w", err)
+		}
+		if rec.Status == "changed" {
+			if err := touchChangedHosts(tx, map[uint64]struct{}{hostID: {}}, finishedAt); err != nil {
+				return err
+			}
+		}
+		saved = TaskRunRecord{
+			ID:         row.ID,
+			RunID:      runID,
+			Project:    project,
+			Host:       rec.Host,
+			Task:       rec.Task,
+			Status:     rec.Status,
+			Diff:       rec.Diff,
+			Error:      rec.Error,
+			FinishedAt: finishedAt,
+		}
+		return nil
+	}); err != nil {
+		return TaskRunRecord{}, err
+	}
+	d.notifyRun(runID)
+	return saved, nil
 }
 
 func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error) {
@@ -91,9 +176,13 @@ func saveTaskResults(tx *gorm.DB, in RunInput, run RunRecord, hostIDs map[string
 	taskRuns := make([]TaskRun, 0, len(in.Tasks))
 	for _, t := range in.Tasks {
 		hostID := hostIDs[t.Host]
+		at := t.LastRunAt
+		if at.IsZero() {
+			at = run.FinishedAt
+		}
 		taskRuns = append(taskRuns, TaskRun{
 			RunID: run.ID, HostID: hostID, Task: t.Task, Status: t.Status,
-			Diff: t.LastDiff, Error: t.LastError, FinishedAt: run.FinishedAt,
+			Diff: t.LastDiff, Error: t.LastError, FinishedAt: at,
 		})
 		if t.Status == "changed" {
 			changed[hostID] = struct{}{}

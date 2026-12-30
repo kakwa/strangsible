@@ -529,3 +529,90 @@ var _ = Describe("SSHBackoffStore", func() {
 		Expect(allowed).To(BeTrue())
 	})
 })
+
+var _ = Describe("RecordTaskRun and incremental streaming", func() {
+	It("records tasks incrementally, notifies subscribers, and preserves IDs and timestamps on SaveRun", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "stream.db"))
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = db.Close() }()
+
+		Expect(db.SyncProjects(ctx, []cfg.ProjectConfig{
+			{Name: "home", Playbooks: []cfg.PlaybookConfig{{Name: "site"}}},
+		})).To(Succeed())
+
+		run := RunRecord{Project: "home", Playbook: "site", State: RunStateRunning}
+		Expect(db.CreateRun(ctx, &run)).To(Succeed())
+
+		ch, unsub := db.SubscribeRun(run.ID)
+		defer unsub()
+
+		Expect(db.UpdateRunCurrentTask(ctx, run.ID, "Install nginx")).To(Succeed())
+		Eventually(ch, time.Second).Should(Receive())
+		cur, err := db.Run(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cur.CurrentTask).To(Equal("Install nginx"))
+
+		t1 := time.Date(2026, 7, 1, 10, 0, 1, 0, time.UTC)
+		t2 := time.Date(2026, 7, 1, 10, 0, 3, 0, time.UTC)
+
+		rec1, err := db.RecordTaskRun(ctx, run.ID, "home", "site", TaskRunRecord{
+			Host: "web1", Task: "Install nginx", Status: "changed", Diff: "+nginx", FinishedAt: t1,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rec1.ID).NotTo(BeZero())
+		Eventually(ch, time.Second).Should(Receive())
+
+		rec2, err := db.RecordTaskRun(ctx, run.ID, "home", "site", TaskRunRecord{
+			Host: "web2", Task: "Start nginx", Status: "ok", FinishedAt: t2,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rec2.ID).To(BeNumerically(">", rec1.ID))
+		Eventually(ch, time.Second).Should(Receive())
+
+		afterFirst, err := db.RunTasksAfter(ctx, run.ID, rec1.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(afterFirst).To(HaveLen(1))
+		Expect(afterFirst[0].ID).To(Equal(rec2.ID))
+
+		hasWeb1, err := db.HasHostTaskRuns(ctx, run.ID, "home", "site", "web1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasWeb1).To(BeTrue())
+		hasWeb3, err := db.HasHostTaskRuns(ctx, run.ID, "home", "site", "web3")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasWeb3).To(BeFalse())
+
+		// Finalize with TasksRecorded=true: existing task rows keep their IDs and timestamps.
+		Expect(db.SaveRun(ctx, RunInput{
+			Run: RunRecord{
+				ID: run.ID, Project: "home", Playbook: "site",
+				StartedAt: run.StartedAt, FinishedAt: t2.Add(time.Second),
+				Success: true, Hosts: 2, ChangedHosts: 1, State: RunStateCompleted,
+			},
+			Hosts: []HostRunRecord{
+				{Host: "web1", Status: "changed", TaskCounters: TaskCounters{Changed: 1}},
+				{Host: "web2", Status: "ok", TaskCounters: TaskCounters{Ok: 1}},
+			},
+			TasksRecorded: true,
+		})).To(Succeed())
+		Eventually(ch, time.Second).Should(Receive())
+
+		finalRun, err := db.Run(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(finalRun.CurrentTask).To(BeEmpty())
+
+		all, err := db.RunTasks(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+		Expect(all[0].ID).To(Equal(rec1.ID))
+		Expect(all[0].FinishedAt).To(BeTemporally("==", t1))
+		Expect(all[1].ID).To(Equal(rec2.ID))
+		Expect(all[1].FinishedAt).To(BeTemporally("==", t2))
+
+		// ClearRunResults removes prior tasks/host_runs cleanly before a retry.
+		Expect(db.ClearRunResults(ctx, run.ID)).To(Succeed())
+		cleared, err := db.RunTasks(ctx, run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cleared).To(BeEmpty())
+	})
+})

@@ -142,8 +142,19 @@ var _ = Describe("Jobworker", func() {
         msg: hello
 `)
 		srv := newServer(nil)
+		var (
+			started  []string
+			streamed []protocol.TaskOutcome
+		)
 		reply := srv.RunPlaybook(protocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb),
+		}, func(ev protocol.StreamEvent) {
+			switch ev.Type {
+			case protocol.EventTaskStart:
+				started = append(started, ev.TaskStart.Task)
+			case protocol.EventTask:
+				streamed = append(streamed, *ev.Task)
+			}
 		})
 		skipIfAnsibleMissing(GinkgoT(), reply)
 		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
@@ -154,6 +165,11 @@ var _ = Describe("Jobworker", func() {
 		Expect(reply.Tasks).To(HaveLen(1))
 		Expect(reply.Tasks[0].Task).To(Equal("Say hello"))
 		Expect(reply.Tasks[0].Status).To(Equal("ok"))
+		Expect(started).To(Equal([]string{"Say hello"}))
+		Expect(streamed).To(HaveLen(1))
+		Expect(streamed[0].Task).To(Equal("Say hello"))
+		Expect(streamed[0].Status).To(Equal("ok"))
+		Expect(streamed[0].FinishedAt).ToNot(BeZero())
 	})
 
 	It("reports a failed playbook with a non-zero exit code and structured error", func() {
@@ -168,7 +184,7 @@ var _ = Describe("Jobworker", func() {
 		srv := newServer(nil)
 		reply := srv.RunPlaybook(protocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb),
-		})
+		}, nil)
 		skipIfAnsibleMissing(GinkgoT(), reply)
 		Expect(reply.ExitCode).ToNot(BeZero())
 		Expect(reply.Hosts).To(HaveLen(1))
@@ -191,7 +207,7 @@ var _ = Describe("Jobworker", func() {
 		srv := newServer(nil)
 		reply := srv.RunPlaybook(protocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), ExternalFacts: true,
-		})
+		}, nil)
 		Expect(reply.Error).To(ContainSubstring("no store"))
 	})
 
@@ -219,7 +235,7 @@ var _ = Describe("Jobworker", func() {
 		srv := newServer(st)
 		reply := srv.RunPlaybook(protocol.RunArgs{
 			Project: "home", WorkingDir: pbdir, Args: localArgs(pb), ExternalFacts: true,
-		})
+		}, nil)
 		skipIfAnsibleMissing(GinkgoT(), reply)
 		Expect(reply.Error).To(BeEmpty(), "run failed: %s", reply.Error)
 		Expect(reply.ExitCode).To(Equal(0))

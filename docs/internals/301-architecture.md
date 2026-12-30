@@ -23,17 +23,17 @@ flowchart TB
         direction TB
         cpy["embedded CPython + Ansible"]
         ssh["SSH managers (one per playbook scope)"]
-        rpc["JSON-RPC over a unix socket"]
+        rpc["HTTP/NDJSON over a unix socket"]
     end
 
-    master -->|"net/rpc JSON"| worker
+    master -->|"HTTP/NDJSON stream"| worker
 ```
 
-The master never runs Ansible. Each worker runs one playbook at a time, so `workers: N` allows N concurrent runs per project. The protocol is `net/rpc` JSON: `Worker.Ping` every 10 seconds and `Worker.RunPlaybook`. Two failed pings replace a worker with exponential backoff; ten consecutive failures abandon the slot. Sandboxed workers are pinned to their project.
+The master never runs Ansible. Each worker runs one playbook at a time, so `workers: N` allows N concurrent runs per project. The master and worker talk over a unix socket using HTTP (`GET /ping` every 10 seconds and `POST /run`, which streams newline-delimited JSON task outcomes as each task finishes followed by the final run result). Two failed pings replace a worker with exponential backoff; ten consecutive failures abandon the slot. Sandboxed workers are pinned to their project.
 
 ## Jobs and persistence
 
-A job is a `(project, playbook)` pair with cron precedence **job → project → server**. The scheduler enqueues it in [River](https://github.com/riverqueue/river); the master consumes at most N runs per project. Manual `POST .../runs` requests create the same queued record with an optional comment and `--limit`. River stores queue metadata only; the applier reads the host pattern from the run record, parses output and writes results through `store` (GORM).
+A job is a `(project, playbook)` pair with cron precedence **job → project → server**. The scheduler enqueues it in [River](https://github.com/riverqueue/river); the master consumes at most N runs per project. Manual `POST .../runs` requests create the same queued record with an optional comment and `--limit`. River stores queue metadata only; the applier reads the host pattern from the run record, persists each task result to `store` (GORM) as it streams back from the worker, and finalizes the run recap when Ansible finishes. Run and task endpoints can stream live updates over Server-Sent Events (`?sse=true` or `Accept: text/event-stream`).
 
 | Record       | Contents                                                                     |
 | ------------ | ---------------------------------------------------------------------------- |

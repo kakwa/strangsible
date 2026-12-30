@@ -33,6 +33,14 @@ export function runApiPath(project, playbook, host, run) {
     : playbookPath(project, playbook, suffix)
 }
 
+export function runStreamPath(project, playbook, host, run, after) {
+  const query = { sse: 'true' }
+  if (after !== undefined && after !== null && String(after) !== '') {
+    query.after = String(after)
+  }
+  return buildHref(runApiPath(project, playbook, host, run), query)
+}
+
 export function buildHref(path, query) {
   if (!query) return path
   const params =
@@ -59,9 +67,12 @@ function parseJSONWithStringIDs(text) {
   return JSON.parse(safe)
 }
 
-export async function readJSON(res) {
-  const text = await res.text()
+export function parseJSON(text) {
   return text ? parseJSONWithStringIDs(text) : null
+}
+
+export async function readJSON(res) {
+  return parseJSON(await res.text())
 }
 
 export async function requestError(res) {

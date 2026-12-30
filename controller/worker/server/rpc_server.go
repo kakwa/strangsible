@@ -2,10 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
-	"net/rpc"
-	"net/rpc/jsonrpc"
+	"net/http"
 	"sync"
 	"time"
 
@@ -17,105 +18,94 @@ import (
 // Handler is implemented by the worker process, which owns the interpreter
 // that actually runs playbooks. Ping is answered by the protocol itself.
 type Handler interface {
-	RunPlaybook(protocol.RunArgs) protocol.RunReply
+	RunPlaybook(protocol.RunArgs, func(protocol.StreamEvent)) protocol.RunReply
 }
 
-type service struct {
-	h Handler
+// NewRPCServer builds the HTTP handler serving liveness probes (/ping) and
+// streaming playbook execution (/run, NDJSON) over the worker's unix socket.
+func NewRPCServer(h Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(protocol.PingReply{OK: true})
+	})
+	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
+		var args protocol.RunArgs
+		if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+			http.Error(w, fmt.Sprintf("decode run args: %v", err), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.WriteHeader(http.StatusOK)
+		rc := http.NewResponseController(w)
+		_ = rc.Flush()
+
+		var (
+			mu     sync.Mutex
+			broken bool
+		)
+		writeEvent := func(ev protocol.StreamEvent) {
+			mu.Lock()
+			defer mu.Unlock()
+			if broken {
+				return
+			}
+			data, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			if _, err := w.Write(append(data, '\n')); err != nil {
+				broken = true
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				broken = true
+			}
+		}
+
+		reply := h.RunPlaybook(args, writeEvent)
+		writeEvent(protocol.StreamEvent{Type: protocol.EventResult, Reply: &reply})
+	})
+	return mux
 }
 
-func (s service) Ping(_ protocol.PingArgs, reply *protocol.PingReply) error {
-	reply.OK = true
-	return nil
-}
-
-func (s service) RunPlaybook(args protocol.RunArgs, reply *protocol.RunReply) error {
-	*reply = s.h.RunPlaybook(args)
-	return nil
-}
-
-// NewRPCServer registers h as the Worker service. Registration can only fail
-// if one of the fixed method signatures above is wrong.
-func NewRPCServer(h Handler) *rpc.Server {
-	srv := rpc.NewServer()
-	if err := srv.RegisterName(protocol.ServiceName, service{h}); err != nil {
-		panic(err)
-	}
-	return srv
-}
-
-// Serve serves srv on the unix socket at path until the ctx is canceled; each connection gets its own JSON-RPC
-// codec, and in-flight calls are given up to stopTimeout to finish before their connections close.
-func Serve(ctx context.Context, path string, srv *rpc.Server, logger *zap.Logger, stopTimeout time.Duration) error {
+// Serve serves handler on the unix socket at path until ctx is canceled;
+// in-flight calls are given up to stopTimeout to finish before connections close.
+func Serve(ctx context.Context, path string, handler http.Handler, logger *zap.Logger, stopTimeout time.Duration) error {
 	lis, err := net.Listen("unix", path)
 	if err != nil {
 		return fmt.Errorf("listen on %q: %w", path, err)
 	}
-	defer func() { _ = lis.Close() }()
 
-	var (
-		mu      sync.Mutex
-		conns   = map[net.Conn]struct{}{}
-		wg      sync.WaitGroup
-		stopped = make(chan struct{})
-	)
+	httpSrv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
 	serveDone := make(chan struct{})
 	defer close(serveDone)
-	go func() {
+	go func() { //nolint:gosec // G118: ctx is canceled by the time shutdown runs
 		select {
 		case <-ctx.Done():
-			close(stopped)
-			_ = lis.Close() // unblocks Accept
+			if stopTimeout <= 0 {
+				_ = httpSrv.Close()
+				return
+			}
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+			defer cancel()
+			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+				_ = httpSrv.Close()
+			}
 		case <-serveDone:
 		}
 	}()
 
 	logging.WithComponent(logger, logging.ComponentWorker).Infow("worker serving", "socket", path)
 
-	for {
-		conn, err := lis.Accept()
-		if err != nil {
-			select {
-			case <-stopped:
-				waitConns(&wg, &mu, conns, stopTimeout)
-				return nil
-			default:
-				return fmt.Errorf("accept on %q: %w", path, err)
-			}
-		}
-
-		mu.Lock()
-		conns[conn] = struct{}{}
-		mu.Unlock()
-		wg.Add(1)
-		go func(c net.Conn) {
-			defer wg.Done()
-			srv.ServeCodec(jsonrpc.NewServerCodec(c))
-			mu.Lock()
-			delete(conns, c)
-			mu.Unlock()
-			_ = c.Close()
-		}(conn)
+	err = httpSrv.Serve(lis)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
 	}
-}
-
-// waitConns lets in-flight calls finish, then closes any connections still
-// busy after the timeout.
-func waitConns(wg *sync.WaitGroup, mu *sync.Mutex, conns map[net.Conn]struct{}, timeout time.Duration) {
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return
-	case <-time.After(timeout):
-		mu.Lock()
-		for conn := range conns {
-			_ = conn.Close()
-		}
-		mu.Unlock()
-		<-done
-	}
+	return fmt.Errorf("serve on %q: %w", path, err)
 }

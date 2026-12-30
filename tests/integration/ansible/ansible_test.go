@@ -27,8 +27,14 @@ func TestAnsiblePlaybookWrapperIntegration(t *testing.T) {
 
 type executorFunc func(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (playbook.Result, error)
 
-func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (playbook.Result, error) {
+func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, _ func(playbook.StreamEvent), args ...string) (playbook.Result, error) {
 	return f(ctx, project, scope, workingDir, externalFacts, args...)
+}
+
+type streamingExecutorFunc func(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(playbook.StreamEvent), args ...string) (playbook.Result, error)
+
+func (f streamingExecutorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(playbook.StreamEvent), args ...string) (playbook.Result, error) {
+	return f(ctx, project, scope, workingDir, externalFacts, onEvent, args...)
 }
 
 // writeInventory creates the inventory file test targets point at, so their

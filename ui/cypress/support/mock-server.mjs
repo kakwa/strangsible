@@ -25,6 +25,111 @@ const HOUR = 3_600_000
 const V1 = '/api/v1'
 
 let nextRunID = 45
+let nextTaskID = 9000
+const runSubscribers = new Map() // string(runID) -> Set<() => void>
+
+function notifyRun(id) {
+  const subs = runSubscribers.get(String(id))
+  if (!subs) return
+  for (const fn of [...subs]) fn()
+}
+
+function wantsSSE(req, url) {
+  if (url.searchParams.has('sse')) {
+    const raw = (url.searchParams.get('sse') || '').trim().toLowerCase()
+    if (raw === '' || raw === 'true' || raw === '1') return true
+    if (raw === 'false' || raw === '0') return false
+    return null
+  }
+  return String(req.headers.accept || '')
+    .toLowerCase()
+    .includes('text/event-stream')
+}
+
+function isTerminalState(state) {
+  return state !== 'queued' && state !== 'running'
+}
+
+function streamRun(req, res, url, id, host, includeRun) {
+  const rawAfter = url.searchParams.get('after')
+  const afterParam = rawAfter ? Number(rawAfter) : 0
+  if (rawAfter && (!Number.isFinite(afterParam) || afterParam < 0)) {
+    return json(res, 400, { error: `invalid after parameter "${rawAfter}"` })
+  }
+  const rawLastID = req.headers['last-event-id']
+  const lastEventID = rawLastID ? Number(rawLastID) : 0
+  let lastTaskID = Math.max(
+    afterParam,
+    Number.isFinite(lastEventID) ? lastEventID : 0,
+  )
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  })
+
+  let lastRunJSON = ''
+  let closed = false
+
+  const writeEvent = (event, data, eventID = '') => {
+    if (closed) return
+    let chunk = ''
+    if (eventID) chunk += `id: ${eventID}\n`
+    if (event) chunk += `event: ${event}\n`
+    chunk += `data: ${JSON.stringify(data)}\n\n`
+    res.write(chunk)
+  }
+
+  const key = String(id)
+  const flush = () => {
+    if (closed) return true
+    const detail = RUN_DETAILS.get(key)
+    if (!detail) {
+      closed = true
+      res.end()
+      return true
+    }
+    const meta = { ...detail }
+    delete meta.tasks
+    if (includeRun) {
+      const encoded = JSON.stringify(meta)
+      if (encoded !== lastRunJSON) {
+        writeEvent('run', meta)
+        lastRunJSON = encoded
+      }
+    }
+    for (const task of RUN_TASKS[key] || []) {
+      const tid = Number(task.id)
+      if (tid <= lastTaskID) continue
+      lastTaskID = tid
+      if (host && task.host !== host) continue
+      writeEvent('task', task, String(task.id))
+    }
+    if (isTerminalState(detail.state)) {
+      writeEvent('done', meta)
+      closed = true
+      res.end()
+      return true
+    }
+    return false
+  }
+
+  if (flush()) return
+
+  if (!runSubscribers.has(key)) runSubscribers.set(key, new Set())
+  const listener = () => {
+    if (flush()) {
+      runSubscribers.get(key)?.delete(listener)
+    }
+  }
+  runSubscribers.get(key).add(listener)
+  req.on('close', () => {
+    closed = true
+    runSubscribers.get(key)?.delete(listener)
+  })
+}
 
 const PLAYBOOKS = {
   alpha: [
@@ -533,6 +638,8 @@ function resetRuns() {
   for (const key of Object.keys(RUN_TASKS)) delete RUN_TASKS[key]
   Object.assign(RUN_TASKS, clone(BASE_RUN_TASKS))
   nextRunID = 45
+  nextTaskID = 9000
+  runSubscribers.clear()
 }
 
 const HOSTKEY_FIXTURES = [
@@ -1498,6 +1605,35 @@ function handleApi(req, res, url) {
       resetSecrets()
       return json(res, 200, { status: 'reset' })
     }
+    const mockRunAction = p.match(
+      /^\/api\/v1\/_mock\/runs\/([^/]+)\/(task|state)$/,
+    )
+    if (req.method === 'POST' && mockRunAction) {
+      const id = decodeURIComponent(mockRunAction[1])
+      const action = mockRunAction[2]
+      const detail = RUN_DETAILS.get(id)
+      if (!detail) return json(res, 404, { error: 'unknown run' })
+      return readJSON(req, res, (body) => {
+        if (action === 'task') {
+          const task = {
+            id: body.id ?? nextTaskID++,
+            run_id: detail.id,
+            host: body.host || 'web-01',
+            task: body.task || 'Unnamed task',
+            status: body.status || 'ok',
+            ...(body.diff ? { diff: body.diff } : {}),
+            ...(body.error ? { error: body.error } : {}),
+            finished_at: body.finished_at || new Date().toISOString(),
+          }
+          ;(RUN_TASKS[id] ||= []).push(task)
+          notifyRun(id)
+          return json(res, 201, task)
+        }
+        Object.assign(detail, body)
+        notifyRun(id)
+        return json(res, 200, detail)
+      })
+    }
     return json(res, 404, { error: `unknown mock hook ${p}` })
   }
 
@@ -1634,9 +1770,17 @@ function handleApi(req, res, url) {
       )
     }
     if (inScope && req.method === 'GET' && tasks) {
+      const sse = wantsSSE(req, url)
+      if (sse === null)
+        return json(res, 400, { error: 'invalid sse parameter' })
+      if (sse) return streamRun(req, res, url, id, '', false)
       return json(res, 200, paged(url, RUN_TASKS[id] || []))
     }
     if (inScope && req.method === 'GET') {
+      const sse = wantsSSE(req, url)
+      if (sse === null)
+        return json(res, 400, { error: 'invalid sse parameter' })
+      if (sse) return streamRun(req, res, url, id, '', true)
       return json(res, 200, { ...detail, tasks: RUN_TASKS[id] || [] })
     }
     return json(res, id ? 404 : 405, {
@@ -1658,9 +1802,16 @@ function handleApi(req, res, url) {
       return json(res, 200, paged(url, runs))
     }
     if (req.method === 'GET' && projectRun[2]) {
-      const run = runs.find((r) => String(r.id) === projectRun[2])
+      const id = decodeURIComponent(projectRun[2])
+      const run =
+        runs.find((r) => String(r.id) === id) ||
+        (RUN_DETAILS.get(id)?.target === project ? RUN_DETAILS.get(id) : null)
       if (!run) return json(res, 404, { error: 'unknown run' })
-      return json(res, 200, run)
+      const sse = wantsSSE(req, url)
+      if (sse === null)
+        return json(res, 400, { error: 'invalid sse parameter' })
+      if (sse) return streamRun(req, res, url, id, '', true)
+      return json(res, 200, { ...run, tasks: RUN_TASKS[id] || [] })
     }
     return json(res, 405, { error: 'method not allowed' })
   }
@@ -1691,6 +1842,10 @@ function handleApi(req, res, url) {
       detail.playbook === playbook &&
       hostHasRun(project, playbook, host, id)
     if (inScope && req.method === 'GET' && tasks) {
+      const sse = wantsSSE(req, url)
+      if (sse === null)
+        return json(res, 400, { error: 'invalid sse parameter' })
+      if (sse) return streamRun(req, res, url, id, host, false)
       return json(
         res,
         200,
@@ -1701,6 +1856,10 @@ function handleApi(req, res, url) {
       )
     }
     if (inScope && req.method === 'GET') {
+      const sse = wantsSSE(req, url)
+      if (sse === null)
+        return json(res, 400, { error: 'invalid sse parameter' })
+      if (sse) return streamRun(req, res, url, id, host, true)
       return json(res, 200, {
         ...detail,
         tasks: (RUN_TASKS[id] || []).filter((task) => task.host === host),

@@ -3,9 +3,12 @@
 package ansible
 
 import (
+	"bufio"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,8 +17,10 @@ import (
 	"sync"
 
 	cpy "go.nhat.io/cpy/v3"
+	"golang.org/x/sys/unix"
 
 	"github.com/kakwa/strangsible/controller/ssh"
+	"github.com/kakwa/strangsible/controller/worker/protocol"
 )
 
 // setupScript captures Python output, clears state that blocks a second CLI
@@ -110,14 +115,27 @@ def _strangsible_reset_ansible():
 `
 
 type request struct {
-	args  []string
-	dir   string
-	reply chan response
+	args    []string
+	dir     string
+	onEvent func(StreamEvent)
+	reply   chan response
 }
 
 type response struct {
 	result Result
 	err    error
+}
+
+type runnerEvent struct {
+	Type       string `json:"type"`
+	Seq        uint64 `json:"seq,omitempty"`
+	Task       string `json:"task,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Diff       string `json:"diff,omitempty"`
+	Error      string `json:"error,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
 
 //go:embed plugins/connection/*.py plugins/callback/*.py plugins/action/*.py plugins/lookup/*.py
@@ -167,6 +185,16 @@ type Runner struct {
 	setup     string
 	bridge    *ssh.Bridge
 	pluginDir string
+
+	// Event pipe carries live task events from the Python callback to Go
+	// without cgo callbacks. readEvents drains eventR until eventW closes.
+	eventR     *os.File
+	eventW     *os.File
+	readerDone chan struct{}
+	eventMu    sync.Mutex
+	activeSeq  uint64
+	activeCb   func(StreamEvent)
+	activeDone chan struct{}
 }
 
 // prependEnvPath prepends dir to the path-list environment variable key.
@@ -238,22 +266,40 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		return fail(err)
 	}
 
+	var eventFDs [2]int
+	if err := unix.Pipe2(eventFDs[:], unix.O_CLOEXEC); err != nil {
+		return fail(fmt.Errorf("create event pipe: %w", err))
+	}
+	r.eventR = os.NewFile(uintptr(eventFDs[0]), "strangsible-event-r")
+	r.eventW = os.NewFile(uintptr(eventFDs[1]), "strangsible-event-w")
+	r.readerDone = make(chan struct{})
+	eventSetup := fmt.Sprintf("import builtins\nbuiltins._strangsible_event_fd = %d\n", r.eventW.Fd())
+	r.setup = eventSetup + r.setup
+
 	if multi != nil {
 		if err := os.Setenv("ANSIBLE_CONNECTION_PLUGINS", filepath.Join(dir, "connection")); err != nil {
+			_ = r.eventW.Close()
+			_ = r.eventR.Close()
 			return fail(err)
 		}
 		// The embedded synchronize action plugin routes the transfer through
 		// the bridge, so it must be loaded ahead of the project's.
 		if err := os.Setenv("ANSIBLE_ACTION_PLUGINS", filepath.Join(dir, "action")); err != nil {
+			_ = r.eventW.Close()
+			_ = r.eventR.Close()
 			return fail(err)
 		}
 		bridge, err := ssh.NewBridge(multi, workdir)
 		if err != nil {
+			_ = r.eventW.Close()
+			_ = r.eventR.Close()
 			return fail(err)
 		}
 		r.bridge = bridge
-		r.setup = bridge.PythonSetup() + setupScript
+		r.setup = bridge.PythonSetup() + r.setup
 	}
+
+	go r.readEvents()
 
 	ready := make(chan error, 1)
 	go r.serve(ready)
@@ -263,6 +309,94 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 	}
 
 	return r, nil
+}
+
+func (r *Runner) readEvents() {
+	defer close(r.readerDone)
+	reader := bufio.NewReader(r.eventR)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			var ev runnerEvent
+			if jerr := json.Unmarshal(line, &ev); jerr == nil {
+				switch ev.Type {
+				case protocol.EventTaskStart:
+					r.eventMu.Lock()
+					cb := r.activeCb
+					r.eventMu.Unlock()
+					if cb != nil {
+						cb(StreamEvent{
+							Type: protocol.EventTaskStart,
+							TaskStart: &TaskStart{
+								Task:      ev.Task,
+								StartedAt: parseTimestamp(ev.StartedAt),
+							},
+						})
+					}
+				case protocol.EventTask:
+					r.eventMu.Lock()
+					cb := r.activeCb
+					r.eventMu.Unlock()
+					if cb != nil {
+						cb(StreamEvent{
+							Type: protocol.EventTask,
+							Task: &TaskResult{
+								Task:       ev.Task,
+								Host:       ev.Host,
+								Status:     ev.Status,
+								Diff:       ev.Diff,
+								Error:      ev.Error,
+								FinishedAt: parseTimestamp(ev.FinishedAt),
+							},
+						})
+					}
+				case "end":
+					r.eventMu.Lock()
+					if ev.Seq == r.activeSeq && r.activeDone != nil {
+						close(r.activeDone)
+						r.activeDone = nil
+						r.activeCb = nil
+					}
+					r.eventMu.Unlock()
+				}
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				// Any remaining waiter unblocks via readerDone.
+				return
+			}
+			return
+		}
+	}
+}
+
+func (r *Runner) beginRunEvents(onEvent func(StreamEvent)) (uint64, chan struct{}) {
+	r.eventMu.Lock()
+	defer r.eventMu.Unlock()
+	r.activeSeq++
+	r.activeCb = onEvent
+	done := make(chan struct{})
+	r.activeDone = done
+	return r.activeSeq, done
+}
+
+func (r *Runner) finishRunEvents(seq uint64, done <-chan struct{}) {
+	if r.eventW == nil {
+		return
+	}
+	marker := fmt.Sprintf("{\"type\":\"end\",\"seq\":%d}\n", seq)
+	if _, err := io.WriteString(r.eventW, marker); err != nil {
+		r.eventMu.Lock()
+		r.activeCb = nil
+		r.activeDone = nil
+		r.eventMu.Unlock()
+		return
+	}
+	select {
+	case <-done:
+	case <-r.readerDone:
+	}
 }
 
 func (r *Runner) serve(ready chan<- error) {
@@ -280,7 +414,7 @@ func (r *Runner) serve(ready chan<- error) {
 	ready <- nil
 
 	for req := range r.requests {
-		result, err := run(req.dir, req.args)
+		result, err := r.run(req.dir, req.onEvent, req.args)
 		req.reply <- response{result: result, err: err}
 	}
 }
@@ -288,18 +422,28 @@ func (r *Runner) serve(ready chan<- error) {
 // Run invokes ansible-playbook with args in the embedded interpreter and
 // returns its exit code and the structured results recorded by the callbacks.
 func (r *Runner) Run(args ...string) (Result, error) {
-	return r.RunDir("", args...)
+	return r.RunDirStream("", nil, args...)
+}
+
+// RunStream is like Run, invoking onEvent as tasks start and complete during the run.
+func (r *Runner) RunStream(onEvent func(StreamEvent), args ...string) (Result, error) {
+	return r.RunDirStream("", onEvent, args...)
 }
 
 // RunDir is like Run but chdirs the interpreter for the call; Ansible resolves
 // ansible.cfg, relative playbooks and roles against the working directory.
 func (r *Runner) RunDir(dir string, args ...string) (Result, error) {
+	return r.RunDirStream(dir, nil, args...)
+}
+
+// RunDirStream is like RunDir, invoking onEvent as tasks start and complete during the run.
+func (r *Runner) RunDirStream(dir string, onEvent func(StreamEvent), args ...string) (Result, error) {
 	if len(args) == 0 {
 		return Result{}, errors.New("ansible: no arguments given")
 	}
 
 	reply := make(chan response, 1)
-	req := request{args: append([]string(nil), args...), dir: dir, reply: reply}
+	req := request{args: append([]string(nil), args...), dir: dir, onEvent: onEvent, reply: reply}
 
 	select {
 	case r.requests <- req:
@@ -316,6 +460,15 @@ func (r *Runner) Close() {
 	r.closeOnce.Do(func() {
 		close(r.requests)
 		<-r.closed
+		if r.eventW != nil {
+			_ = r.eventW.Close()
+		}
+		if r.readerDone != nil {
+			<-r.readerDone
+		}
+		if r.eventR != nil {
+			_ = r.eventR.Close()
+		}
 		if r.bridge != nil {
 			r.bridge.Close()
 		}
@@ -325,7 +478,7 @@ func (r *Runner) Close() {
 	})
 }
 
-func run(dir string, args []string) (result Result, err error) {
+func (r *Runner) run(dir string, onEvent func(StreamEvent), args []string) (result Result, err error) {
 	if rc := cpy.PyRun_SimpleString("_strangsible_reset_ansible()"); rc != 0 {
 		return Result{}, pythonError("ansible: failed to reset state")
 	}
@@ -386,7 +539,9 @@ func run(dir string, args []string) (result Result, err error) {
 	}
 	defer main.DecRef()
 
+	seq, eventsDone := r.beginRunEvents(onEvent)
 	ret := main.CallObject(nil)
+	r.finishRunEvents(seq, eventsDone)
 	if ret == nil {
 		if !cpy.PyErr_ExceptionMatches(cpy.PyExc_SystemExit) {
 			return Result{DisplayTail: displayTail(buf)}, pythonError("ansible: playbook run failed")

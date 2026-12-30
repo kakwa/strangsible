@@ -4,6 +4,7 @@ package ansible
 
 import (
 	"encoding/json"
+	"time"
 
 	cpy "go.nhat.io/cpy/v3"
 
@@ -17,11 +18,13 @@ const (
 	maxPyMappingDepth  = 32
 )
 
-// Result, TaskResult and HostSummary are the worker-side aliases of the
-// worker/protocol wire types so the RPC schema cannot drift between sides.
+// Result, TaskResult, TaskStart, StreamEvent and HostSummary are the worker-side
+// aliases of the worker/protocol wire types so the schema cannot drift between sides.
 type (
 	Result      = protocol.Result
 	TaskResult  = protocol.TaskOutcome
+	TaskStart   = protocol.TaskStart
+	StreamEvent = protocol.StreamEvent
 	HostSummary = protocol.HostCounters
 )
 
@@ -50,11 +53,12 @@ func readResults() (hosts []HostSummary, tasks []TaskResult, errs []store.Playbo
 	})
 	tasks = readDictList(module, "results", func(e *cpy.PyObject) TaskResult {
 		return TaskResult{
-			Task:   dictString(e, "task"),
-			Host:   dictString(e, "host"),
-			Status: dictString(e, "status"),
-			Diff:   dictString(e, "diff"),
-			Error:  dictString(e, "error"),
+			Task:       dictString(e, "task"),
+			Host:       dictString(e, "host"),
+			Status:     dictString(e, "status"),
+			Diff:       dictString(e, "diff"),
+			Error:      dictString(e, "error"),
+			FinishedAt: parseTimestamp(dictString(e, "finished_at")),
 		}
 	})
 	errs = readDictList(module, "errors", func(e *cpy.PyObject) store.PlaybookLog {
@@ -159,6 +163,17 @@ func dictGet(dict *cpy.PyObject, key string) *cpy.PyObject {
 
 func dictString(dict *cpy.PyObject, key string) string {
 	return pyText(dictGet(dict, key))
+}
+
+func parseTimestamp(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 func dictInt(dict *cpy.PyObject, key string) int {

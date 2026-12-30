@@ -1,5 +1,5 @@
 // Package server is the worker side of playbook execution: each process owns one embedded interpreter and serves
-// playbook runs over JSON-RPC to the master's worker/pool.
+// playbook runs over an HTTP/NDJSON stream to the master's worker/pool.
 package server
 
 import (
@@ -67,9 +67,10 @@ func (s *Server) WithRefresh(refresh func() error) *Server {
 	return s
 }
 
-// RunPlaybook executes one playbook, returning its exit code, structured results and per-host facts. net/rpc runs
-// each call in its own goroutine; the mutex keeps runs on this worker from overlapping.
-func (s *Server) RunPlaybook(req protocol.RunArgs) protocol.RunReply {
+// RunPlaybook executes one playbook, streaming task start and completion events
+// to onEvent as they happen and returning the final exit code, structured results
+// and per-host facts. The mutex keeps runs on this worker from overlapping.
+func (s *Server) RunPlaybook(req protocol.RunArgs, onEvent func(protocol.StreamEvent)) protocol.RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -112,7 +113,7 @@ func (s *Server) RunPlaybook(req protocol.RunArgs) protocol.RunReply {
 		return protocol.RunReply{Error: err.Error()}
 	}
 
-	result, err := s.runner.RunDir(req.WorkingDir, args...)
+	result, err := s.runner.RunDirStream(req.WorkingDir, onEvent, args...)
 	reply := protocol.RunReply{Result: result, Error: errorString(err)}
 
 	fields := []any{

@@ -21,18 +21,21 @@ import (
 	"go.uber.org/zap"
 )
 
-// Result, TaskResult and HostSummary alias the worker wire types so callers
-// need not import worker/protocol directly.
+// Result, TaskResult, TaskStart, StreamEvent and HostSummary alias the worker
+// wire types so callers need not import worker/protocol directly.
 type (
 	Result      = protocol.Result
 	TaskResult  = protocol.TaskOutcome
+	TaskStart   = protocol.TaskStart
+	StreamEvent = protocol.StreamEvent
 	HostSummary = protocol.HostCounters
 )
 
 // Executor runs one playbook and reports its outcome: exit code, callback
-// results and errors. externalFacts injects stored host facts into the run.
+// results and errors. onEvent, when non-nil, receives live task start and
+// completion events. externalFacts injects stored host facts into the run.
 type Executor interface {
-	RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (Result, error)
+	RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(StreamEvent), args ...string) (Result, error)
 }
 
 type runIDKey struct{}
@@ -188,10 +191,89 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	started := time.Now().UTC()
 	check := checkFrom(ctx)
 	id, limit := a.prepareRun(ctx, pb.ProjectName, pb.Name, id, started, check)
-	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ExternalFacts, pb.ArgsWithLimit(check, limit)...)
+
+	var (
+		streamMu      sync.Mutex
+		streamedTasks []TaskResult
+		recordedCount int
+		failedRecords []TaskResult
+	)
+	onEvent := func(ev StreamEvent) {
+		switch ev.Type {
+		case protocol.EventTaskStart:
+			if ev.TaskStart == nil || ev.TaskStart.Task == "" || a.store == nil || id == uuid.Nil {
+				return
+			}
+			if err := a.store.UpdateRunCurrentTask(context.WithoutCancel(ctx), id, ev.TaskStart.Task); err != nil {
+				a.dbLogger.Warnw("failed to update running task name",
+					"run", id,
+					"project", pb.ProjectName,
+					"playbook", pb.Name,
+					"task", ev.TaskStart.Task,
+					"error", err,
+				)
+			}
+		case protocol.EventTask:
+			if ev.Task == nil {
+				return
+			}
+			t := *ev.Task
+			finishedAt := t.FinishedAt
+			if finishedAt.IsZero() {
+				finishedAt = time.Now().UTC()
+				t.FinishedAt = finishedAt
+			}
+			streamMu.Lock()
+			streamedTasks = append(streamedTasks, t)
+			streamMu.Unlock()
+
+			if a.store == nil || id == uuid.Nil {
+				return
+			}
+			rec, err := a.store.RecordTaskRun(context.WithoutCancel(ctx), id, pb.ProjectName, pb.Name, store.TaskRunRecord{
+				Host:       t.Host,
+				Task:       t.Task,
+				Status:     t.Status,
+				Diff:       t.Diff,
+				Error:      t.Error,
+				FinishedAt: finishedAt,
+			})
+			streamMu.Lock()
+			if err != nil {
+				a.dbLogger.Errorw("failed to record playbook task",
+					"run", id,
+					"project", pb.ProjectName,
+					"playbook", pb.Name,
+					"host", t.Host,
+					"task", t.Task,
+					"error", err,
+				)
+				failedRecords = append(failedRecords, t)
+			} else {
+				recordedCount++
+				a.logger.Debugw("playbook task recorded",
+					"run", id,
+					"task_run_id", rec.ID,
+					"project", pb.ProjectName,
+					"playbook", pb.Name,
+					"host", t.Host,
+					"task", t.Task,
+					"status", t.Status,
+				)
+			}
+			streamMu.Unlock()
+		}
+	}
+
+	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ExternalFacts, onEvent, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	summaries, tasks := result.Hosts, result.Tasks
+	if len(tasks) == 0 && len(streamedTasks) > 0 {
+		// Preserve tasks that were streamed before a mid-run worker failure.
+		tasks = streamedTasks
+		result.Tasks = streamedTasks
+	}
 	a.logTaskEvents(pb, id, tasks, result.Errors)
 
 	state := store.RunStateCompleted
@@ -221,14 +303,32 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		})
 	}
 
-	taskStates := make([]store.TaskStateRecord, 0, len(tasks))
-	for _, ts := range tasks {
+	// Only pass tasks not already persisted incrementally during the run:
+	// real streaming runs persist every task via onTask, while non-streaming
+	// test executors return all tasks in Result.Tasks.
+	tasksRecorded := recordedCount > 0
+	var remainingTasks []TaskResult
+	if tasksRecorded {
+		remainingTasks = append(remainingTasks, failedRecords...)
+		if len(tasks) > len(streamedTasks) {
+			remainingTasks = append(remainingTasks, tasks[len(streamedTasks):]...)
+		}
+	} else {
+		remainingTasks = tasks
+	}
+
+	taskStates := make([]store.TaskStateRecord, 0, len(remainingTasks))
+	for _, ts := range remainingTasks {
+		at := ts.FinishedAt
+		if at.IsZero() {
+			at = finished
+		}
 		taskStates = append(taskStates, store.TaskStateRecord{
 			Project:   pb.ProjectName,
 			Host:      ts.Host,
 			Task:      ts.Task,
 			Status:    ts.Status,
-			LastRunAt: finished,
+			LastRunAt: at,
 			LastDiff:  ts.Diff,
 			LastError: ts.Error,
 		})
@@ -261,10 +361,11 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	// The run has completed: persist its results even if the context was
 	// canceled while it was running (e.g. the process is shutting down).
 	if err := a.store.SaveRun(context.WithoutCancel(ctx), store.RunInput{
-		Run:   run,
-		Hosts: hostRuns,
-		Tasks: taskStates,
-		Facts: result.Facts,
+		Run:           run,
+		Hosts:         hostRuns,
+		Tasks:         taskStates,
+		TasksRecorded: tasksRecorded,
+		Facts:         result.Facts,
 	}); err != nil {
 		a.dbLogger.Errorw("failed to save playbook run",
 			"run", id,
@@ -439,10 +540,29 @@ func (a *Applier) prepareRun(ctx context.Context, project, pb string, id uuid.UU
 	}
 	record, err := a.store.Run(ctx, id)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			created := store.RunRecord{
+				ID:        id,
+				Project:   project,
+				Playbook:  pb,
+				StartedAt: started,
+				State:     store.RunStateRunning,
+				Check:     check,
+				JobID:     jobIDFrom(ctx),
+			}
+			if cerr := a.store.CreateRun(ctx, &created); cerr != nil {
+				a.dbLogger.Warnw("failed to create running record for in-flight run", "run", id, "error", cerr)
+			}
+			return id, ""
+		}
 		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
 		return id, ""
 	}
+	if err := a.store.ClearRunResults(ctx, id); err != nil {
+		a.dbLogger.Warnw("failed to clear stale results for run", "run", id, "error", err)
+	}
 	record.State = store.RunStateRunning
+	record.CurrentTask = ""
 	record.StartedAt = started
 	if record.JobID == "" {
 		record.JobID = jobIDFrom(ctx)

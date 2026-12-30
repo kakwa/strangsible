@@ -136,11 +136,11 @@ func dirEntries(t GinkgoTInterface, dir string) []string {
 type Client = pool.Client
 
 type testHandler struct {
-	run func(protocol.RunArgs) protocol.RunReply
+	run func(protocol.RunArgs, func(protocol.StreamEvent)) protocol.RunReply
 }
 
-func (h testHandler) RunPlaybook(args protocol.RunArgs) protocol.RunReply {
-	return h.run(args)
+func (h testHandler) RunPlaybook(args protocol.RunArgs, onEvent func(protocol.StreamEvent)) protocol.RunReply {
+	return h.run(args, onEvent)
 }
 
 // startServer serves a protocol handler on a private unix socket and returns
@@ -176,24 +176,58 @@ func startServer(t GinkgoTInterface, h Handler) *Client {
 }
 
 var _ = Describe("RPCServer", func() {
-	It("round-trips a playbook run between client and server", func() {
+	It("round-trips a playbook run and streams task start and outcomes before completion", func() {
 		var got protocol.RunArgs
-		cli := startServer(GinkgoT(), testHandler{run: func(args protocol.RunArgs) protocol.RunReply {
+		task1Seen := make(chan struct{})
+		release := make(chan struct{})
+		t1 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+		cli := startServer(GinkgoT(), testHandler{run: func(args protocol.RunArgs, emit func(protocol.StreamEvent)) protocol.RunReply {
 			got = args
+			emit(protocol.StreamEvent{Type: protocol.EventTaskStart, TaskStart: &protocol.TaskStart{Task: "Write marker", StartedAt: t1}})
+			emit(protocol.StreamEvent{Type: protocol.EventTask, Task: &protocol.TaskOutcome{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new", FinishedAt: t1}})
+			<-release
 			return protocol.RunReply{
 				Result: protocol.Result{
 					ExitCode:    7,
 					DisplayTail: "ERROR! the playbook could not be found",
 					Facts:       map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
 					Hosts:       []protocol.HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
-					Tasks:       []protocol.TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+					Tasks:       []protocol.TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new", FinishedAt: t1}},
 				},
 			}
 		}})
 
 		Expect(cli.Ping(context.Background())).To(Succeed())
 
-		result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", false, "-m", "debug")
+		var (
+			startedTasks []string
+			streamed     []protocol.TaskOutcome
+		)
+		done := make(chan struct{})
+		var result protocol.Result
+		var err error
+		go func() {
+			defer close(done)
+			result, err = cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", false, func(ev protocol.StreamEvent) {
+				switch ev.Type {
+				case protocol.EventTaskStart:
+					startedTasks = append(startedTasks, ev.TaskStart.Task)
+				case protocol.EventTask:
+					streamed = append(streamed, *ev.Task)
+					close(task1Seen)
+				}
+			}, "-m", "debug")
+		}()
+
+		// The task must arrive while the handler is still blocked on release.
+		select {
+		case <-task1Seen:
+		case <-time.After(5 * time.Second):
+			Fail("streamed task did not arrive before run completed")
+		}
+		close(release)
+		<-done
+
 		Expect(err).ToNot(HaveOccurred())
 		wantArgs := protocol.RunArgs{
 			Project:    "home",
@@ -202,6 +236,13 @@ var _ = Describe("RPCServer", func() {
 			Args:       []string{"-m", "debug"},
 		}
 		Expect(got).To(Equal(wantArgs))
+		Expect(startedTasks).To(Equal([]string{"Write marker"}))
+		Expect(streamed).To(HaveLen(1))
+		Expect(streamed[0].Task).To(Equal("Write marker"))
+		Expect(streamed[0].Host).To(Equal("web1"))
+		Expect(streamed[0].Status).To(Equal("changed"))
+		Expect(streamed[0].Diff).To(Equal("+new"))
+		Expect(streamed[0].FinishedAt).To(BeTemporally("==", t1))
 		Expect(result.ExitCode).To(Equal(7))
 		Expect(result.DisplayTail).To(Equal("ERROR! the playbook could not be found"))
 		Expect(string(result.Facts["host"])).To(Equal(`{"ok":true}`))
@@ -214,11 +255,11 @@ var _ = Describe("RPCServer", func() {
 	})
 
 	It("propagates a handler error to the client", func() {
-		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs) protocol.RunReply {
+		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs, func(protocol.StreamEvent)) protocol.RunReply {
 			return protocol.RunReply{Result: protocol.Result{ExitCode: 3, DisplayTail: "ERROR! setup failed"}, Error: "setup failed"}
 		}})
 
-		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false)
+		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("setup failed"))
 		Expect(result.ExitCode).To(Equal(3))
@@ -228,7 +269,7 @@ var _ = Describe("RPCServer", func() {
 	It("cancels an in-flight run and keeps the connection usable", func() {
 		started := make(chan struct{})
 		release := make(chan struct{})
-		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs) protocol.RunReply {
+		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs, func(protocol.StreamEvent)) protocol.RunReply {
 			close(started)
 			<-release
 			return protocol.RunReply{}
@@ -237,7 +278,7 @@ var _ = Describe("RPCServer", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			_, err := cli.RunPlaybook(ctx, "", "", ".", false)
+			_, err := cli.RunPlaybook(ctx, "", "", ".", false, nil)
 			done <- err
 		}()
 
@@ -255,7 +296,6 @@ var _ = Describe("RPCServer", func() {
 		}
 
 		close(release)
-		// The late reply is discarded by net/rpc; the connection stays usable.
 		deadline := time.Now().Add(2 * time.Second)
 		for {
 			err := cli.Ping(context.Background())
@@ -273,7 +313,7 @@ var _ = Describe("RPCServer", func() {
 		bothStarted := make(chan struct{})
 		var mu sync.Mutex
 		started := 0
-		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs) protocol.RunReply {
+		cli := startServer(GinkgoT(), testHandler{run: func(protocol.RunArgs, func(protocol.StreamEvent)) protocol.RunReply {
 			mu.Lock()
 			started++
 			n := started
@@ -288,7 +328,7 @@ var _ = Describe("RPCServer", func() {
 		errs := make(chan error, 2)
 		for i := 0; i < 2; i++ {
 			go func() {
-				_, err := cli.RunPlaybook(context.Background(), "", "", ".", false)
+				_, err := cli.RunPlaybook(context.Background(), "", "", ".", false, nil)
 				errs <- err
 			}()
 		}

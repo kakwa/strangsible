@@ -1,10 +1,12 @@
 package api_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/api"
@@ -345,6 +347,32 @@ var _ = Describe("Run Task Listing", func() {
 
 		wrongHost := "/api/v1/projects/home/playbooks/site/hosts/web3/runs/" + id + "/tasks"
 		Expect(doGet(GinkgoT(), s, wrongHost).Code).To(Equal(http.StatusNotFound))
+
+		// SSE mode on /tasks emits task events followed by done.
+		sseRec := doGet(GinkgoT(), s, siteRunsPath+"/"+id+"/tasks?sse=true")
+		Expect(sseRec.Code).To(Equal(http.StatusOK))
+		Expect(sseRec.Header().Get("Content-Type")).To(Equal("text/event-stream"))
+		body := sseRec.Body.String()
+		Expect(body).To(ContainSubstring("event: task\n"))
+		Expect(body).To(ContainSubstring("Install nginx"))
+		Expect(body).To(ContainSubstring("event: done\n"))
+
+		// SSE mode on run detail via Accept header emits run, task, and done.
+		detailSSE := getWith(GinkgoT(), s, siteRunsPath+"/"+id, map[string]string{"Accept": "text/event-stream"})
+		Expect(detailSSE.Code).To(Equal(http.StatusOK))
+		Expect(detailSSE.Header().Get("Content-Type")).To(Equal("text/event-stream"))
+		reader := bufio.NewReader(strings.NewReader(detailSSE.Body.String()))
+		var events []string
+		for {
+			line, rerr := reader.ReadString('\n')
+			if strings.HasPrefix(line, "event: ") {
+				events = append(events, strings.TrimSpace(strings.TrimPrefix(line, "event: ")))
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		Expect(events).To(Equal([]string{"run", "task", "task", "done"}))
 	})
 })
 

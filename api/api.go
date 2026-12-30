@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kakwa/strangsible/auth"
@@ -31,6 +32,8 @@ type Server struct {
 	authOn     bool
 	logger     *zap.SugaredLogger
 	authLogger *zap.SugaredLogger
+	stopCh     chan struct{}
+	stopOnce   sync.Once
 }
 
 // Instantiate a server object with its deps
@@ -54,7 +57,15 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 		authn:      authn,
 		logger:     logging.WithComponent(logger, logging.ComponentAPI),
 		authLogger: logging.WithComponent(logger, logging.ComponentAuth),
+		stopCh:     make(chan struct{}),
 	}
+}
+
+func (s *Server) closeStreams() {
+	if s.stopCh == nil {
+		return
+	}
+	s.stopOnce.Do(func() { close(s.stopCh) })
 }
 
 // Setup the routes of the api, ui and documention
@@ -143,6 +154,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	// be used, so the shutdown derives its own deadline from Background.
 	go func() { //nolint:gosec // G118: ctx is canceled by the time the shutdown runs
 		<-ctx.Done()
+		s.closeStreams()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)

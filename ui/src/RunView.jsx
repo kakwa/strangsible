@@ -14,7 +14,14 @@ import {
   Title,
 } from '@mantine/core'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { asArray, readJSON, requestError, runApiPath } from './api'
+import {
+  asArray,
+  parseJSON,
+  readJSON,
+  requestError,
+  runApiPath,
+  runStreamPath,
+} from './api'
 import { CodeView } from './CodeView'
 import { fmtDuration, fmtTime } from './format'
 import {
@@ -22,6 +29,7 @@ import {
   StatusBadge,
   TASK_STATUSES,
   defaultTaskStatuses,
+  isActiveRunState,
   runState,
 } from './StatusBadge'
 
@@ -51,31 +59,91 @@ export function RunView({ project, playbooks, loading, onBack }) {
   const [tasks, setTasks] = useState([])
   const [error, setError] = useState(null)
   // Inclusion-style filter: only the statuses in this set are shown.
-  // Default shows actionable outcomes; "All" enables every status in the run.
+  // Default shows actionable outcomes; "All" enables every status in the run
+  // (including statuses that stream in later).
   const [statusFilter, setStatusFilter] = useState(() => defaultTaskStatuses())
+  const [allMode, setAllMode] = useState(false)
   const [expandedID, setExpandedID] = useState(null)
   const [rawLogsOpen, setRawLogsOpen] = useState(false)
+  const [streaming, setStreaming] = useState(false)
 
   useEffect(() => {
     setRun(null)
     setTasks([])
     setError(null)
     setStatusFilter(defaultTaskStatuses())
+    setAllMode(false)
     setExpandedID(null)
     setRawLogsOpen(false)
+    setStreaming(false)
     if (loading || !project || !scope || !runID) return undefined
     let active = true
+    let source = null
 
     const readRunResponse = async (res) => {
       if (res.status === 404) return { missing: true }
       if (!res.ok) return { failure: (await requestError(res)).message }
       return readJSON(res)
     }
+
+    const startStream = (afterID) => {
+      if (typeof EventSource === 'undefined') return
+      const url = runStreamPath(project, scope, host, runID, afterID)
+      source = new EventSource(url)
+      setStreaming(true)
+
+      const mergeRun = (event) => {
+        if (!active || !event.data) return
+        try {
+          const next = parseJSON(event.data)
+          if (next && typeof next === 'object') {
+            setRun((prev) =>
+              prev
+                ? { ...prev, ...next, current_task: next.current_task || '' }
+                : next,
+            )
+          }
+        } catch {
+          // Ignore malformed event payloads so the stream stays alive.
+        }
+      }
+
+      source.addEventListener('run', mergeRun)
+      source.addEventListener('task', (event) => {
+        if (!active || !event.data) return
+        try {
+          const task = parseJSON(event.data)
+          if (!task || typeof task !== 'object') return
+          setTasks((prev) => {
+            if (
+              task.id !== undefined &&
+              prev.some((existing) => String(existing.id) === String(task.id))
+            ) {
+              return prev
+            }
+            return [...prev, task]
+          })
+        } catch {
+          // Ignore malformed event payloads so the stream stays alive.
+        }
+      })
+      source.addEventListener('done', (event) => {
+        mergeRun(event)
+        if (active) setStreaming(false)
+        source?.close()
+      })
+      source.addEventListener('error', () => {
+        if (active && source?.readyState === EventSource.CLOSED) {
+          setStreaming(false)
+        }
+      })
+    }
+
     const refresh = async () => {
       try {
-        // The detail endpoint carries every task result for the run (already
-        // scoped to the host in host URLs), so there is no paged task list or
-        // "load more" step here.
+        // Fetch the current snapshot first (so 404 and RFC 9457 error bodies
+        // are reported accurately), then attach an SSE stream when the run is
+        // still queued or running so new task results appear as they happen.
         const detail = await readRunResponse(
           await fetch(runApiPath(project, scope, host, runID)),
         )
@@ -92,7 +160,15 @@ export function RunView({ project, playbooks, loading, onBack }) {
         setRun(detail)
         setTasks(loadedTasks)
         setStatusFilter(defaultTaskStatuses())
+        setAllMode(false)
         setError(null)
+        if (isActiveRunState(detail?.state)) {
+          const lastID =
+            loadedTasks.length > 0
+              ? loadedTasks[loadedTasks.length - 1]?.id
+              : ''
+          startStream(lastID)
+        }
       } catch (err) {
         if (active) setError(err.message)
       }
@@ -100,6 +176,7 @@ export function RunView({ project, playbooks, loading, onBack }) {
     refresh()
     return () => {
       active = false
+      source?.close()
     }
   }, [project, scope, host, runID, loading])
 
@@ -136,32 +213,39 @@ export function RunView({ project, playbooks, loading, onBack }) {
     acc[status] = (acc[status] || 0) + 1
     return acc
   }, {})
-  const visibleTasks = tasks.filter((task) =>
-    statusFilter.has(task.status || 'unknown'),
-  )
   const loadedStatuses = Object.keys(statusCounts)
   const sameSet = (left, right) =>
     left.size === right.size && [...left].every((s) => right.has(s))
   const allSelected =
-    loadedStatuses.length > 0 &&
-    loadedStatuses.every((status) => statusFilter.has(status))
+    allMode ||
+    (loadedStatuses.length > 0 &&
+      loadedStatuses.every((status) => statusFilter.has(status)))
+  const visibleTasks = allMode
+    ? tasks
+    : tasks.filter((task) => statusFilter.has(task.status || 'unknown'))
 
-  const toggleStatus = (status) =>
+  const toggleStatus = (status) => {
+    // From either broad starting point (the default set or "All"), the first
+    // click isolates one status; later clicks add/remove it inclusion-style.
+    // This keeps "click skipped" and "click ok + skipped" meaningful with
+    // skipped hidden by default.
+    const broad =
+      allMode ||
+      sameSet(statusFilter, defaultTaskStatuses()) ||
+      (loadedStatuses.length > 0 &&
+        loadedStatuses.every((s) => statusFilter.has(s)))
+    if (broad) {
+      setAllMode(false)
+      setStatusFilter(new Set([status]))
+      return
+    }
     setStatusFilter((current) => {
-      // From either broad starting point (the default set or "All"), the first
-      // click isolates one status; later clicks add/remove it inclusion-style.
-      // This keeps "click skipped" and "click ok + skipped" meaningful with
-      // skipped hidden by default.
-      const broad =
-        sameSet(current, defaultTaskStatuses()) ||
-        (loadedStatuses.length > 0 &&
-          loadedStatuses.every((s) => current.has(s)))
-      if (broad) return new Set([status])
       const next = new Set(current)
       if (next.has(status)) next.delete(status)
       else next.add(status)
       return next
     })
+  }
   const toggleExpanded = (id) =>
     setExpandedID((current) => (current === id ? null : id))
 
@@ -172,6 +256,11 @@ export function RunView({ project, playbooks, loading, onBack }) {
           <Group gap="sm" wrap="wrap">
             <Title order={4}>Run #{run.id}</Title>
             <StatusBadge status={state} />
+            {streaming && (
+              <Badge variant="dot" color="blue">
+                live
+              </Badge>
+            )}
             <Badge variant="light">{run.playbook || scope}</Badge>
             {host && <Badge variant="subtle">{host}</Badge>}
             {run.check && (
@@ -277,7 +366,10 @@ export function RunView({ project, playbooks, loading, onBack }) {
             size="compact-xs"
             variant={allSelected ? 'filled' : 'light'}
             color="gray"
-            onClick={() => setStatusFilter(new Set(Object.keys(statusCounts)))}
+            onClick={() => {
+              setAllMode(true)
+              setStatusFilter(new Set(Object.keys(statusCounts)))
+            }}
           >
             All ({tasks.length})
           </Button>
@@ -286,7 +378,7 @@ export function RunView({ project, playbooks, loading, onBack }) {
               key={status}
               size="compact-xs"
               variant={
-                statusCounts[status] && statusFilter.has(status)
+                statusCounts[status] && (allMode || statusFilter.has(status))
                   ? 'filled'
                   : 'light'
               }
@@ -400,15 +492,45 @@ export function RunView({ project, playbooks, loading, onBack }) {
                   </Fragment>
                 )
               })}
-              {visibleTasks.length === 0 && (
+              {isActiveRunState(state) && (
+                <Table.Tr data-testid="running-task-row">
+                  <Table.Td>
+                    <Text size="sm" c="dimmed">
+                      {host || '—'}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap="xs" wrap="nowrap">
+                      <Loader size="xs" aria-label="Task running" />
+                      <Text
+                        size="sm"
+                        c={run.current_task ? undefined : 'dimmed'}
+                      >
+                        {run.current_task ||
+                          (state === 'queued'
+                            ? 'Waiting for run to start…'
+                            : 'Running next task…')}
+                      </Text>
+                    </Group>
+                  </Table.Td>
+                  <Table.Td>
+                    <StatusBadge status={state} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c="dimmed">
+                      —
+                    </Text>
+                  </Table.Td>
+                  <Table.Td />
+                </Table.Tr>
+              )}
+              {visibleTasks.length === 0 && !isActiveRunState(state) && (
                 <Table.Tr>
                   <Table.Td colSpan={5}>
                     {tasks.length === 0
-                      ? state === 'queued'
-                        ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
-                        : run.error
-                          ? 'No per-task results were recorded; see the run error above.'
-                          : 'No per-task results were recorded for this run.'
+                      ? run.error
+                        ? 'No per-task results were recorded; see the run error above.'
+                        : 'No per-task results were recorded for this run.'
                       : 'No tasks match the selected filters.'}
                   </Table.Td>
                 </Table.Tr>

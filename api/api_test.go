@@ -75,7 +75,7 @@ var echoParamPattern = regexp.MustCompile(`:([\w]+)`)
 
 type openAPIExecutor struct{}
 
-func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, bool, ...string) (playbook.Result, error) {
+func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, bool, func(playbook.StreamEvent), ...string) (playbook.Result, error) {
 	return playbook.Result{}, nil
 }
 

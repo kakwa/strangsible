@@ -565,7 +565,7 @@ func (m *Manager) pickSlot(project string) *Client {
 	return nil
 }
 
-func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (protocol.Result, error) {
+func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(protocol.StreamEvent), args ...string) (protocol.Result, error) {
 	cli := m.pickSlot(project)
 	if cli == nil {
 		if m.projects != nil {
@@ -574,7 +574,7 @@ func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir st
 		return protocol.Result{}, fmt.Errorf("no workers available")
 	}
 
-	return cli.RunPlaybook(ctx, project, scope, workingDir, externalFacts, args...)
+	return cli.RunPlaybook(ctx, project, scope, workingDir, externalFacts, onEvent, args...)
 }
 
 // Down returns a channel closed when a worker slot is permanently down (it
