@@ -9,7 +9,6 @@ const sidebars = {
       label: 'Strangsible Setup',
       collapsed: false,
       items: [
-        'demo-setup',
         'howto-server-setup',
         'howto-project-setup',
         'howto-auth',
@@ -23,6 +22,14 @@ const sidebars = {
         'howto-secrets',
         'howto-facts',
         'howto-sandbox-troubleshooting',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Deployment Examples',
+      collapsed: false,
+      items: [
+        'demo-setup',
         'base-prod-setup',
       ],
     },
