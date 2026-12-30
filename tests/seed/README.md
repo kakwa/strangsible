@@ -69,7 +69,7 @@ The generator refuses a non-empty database; use `-reset` to replace a SQLite
 file, or drop/recreate the PostgreSQL database.
 
 ```sh
-sqlite3 /tmp/strangsible-seed.db "select count(*) from runs;"
+sqlite3 /tmp/strangsible-seed.db "select count(*) from playbook_runs;"
 ```
 
 ## Tests

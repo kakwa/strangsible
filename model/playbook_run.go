@@ -10,8 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// RunRecord is one playbook execution: the runs-table row and the Store record.
-// Per-host results live in host_runs; ordered task outcomes in task_run_results.
+// RunRecord is one playbook execution: the playbook_runs-table row and the Store record.
+// Per-host results live in host_runs; ordered task outcomes in task_runs.
 type RunRecord struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	ProjectID        *uint64   `gorm:"index"`
@@ -35,7 +35,7 @@ type RunRecord struct {
 	ErrorMessage     string    `gorm:"column:error_message;type:text" json:"error,omitempty"`
 }
 
-func (RunRecord) TableName() string { return "runs" }
+func (RunRecord) TableName() string { return "playbook_runs" }
 
 func newRunID() (uuid.UUID, error) {
 	id, err := uuid.NewV7()

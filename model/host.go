@@ -75,7 +75,7 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 		Joins("JOIN hosts h ON h.id = host_runs.host_id").
 		Joins("JOIN playbooks p ON p.id = h.playbook_id").
 		Joins("JOIN projects c ON c.id = p.project_id").
-		Joins("JOIN runs r ON r.id = host_runs.run_id").
+		Joins("JOIN playbook_runs r ON r.id = host_runs.run_id").
 		Select("host_runs.*, c.name AS project, h.name AS hostname, r.playbook, r.started_at, r.duration_ms, r.exit_code, r.success").
 		Order("r.id DESC").
 		Scan(&runRows).Error; err != nil {

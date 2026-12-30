@@ -58,7 +58,7 @@ var _ = Describe("Ansible", func() {
 		Expect(apr.Trigger(ctx, "prod", "site")).ToNot(HaveOccurred())
 
 		var runID uuid.UUID
-		Expect(sqlDB.QueryRowContext(ctx, `SELECT id FROM runs WHERE project = $1 AND playbook = $2`, "prod", "site").Scan(&runID)).ToNot(HaveOccurred())
+		Expect(sqlDB.QueryRowContext(ctx, `SELECT id FROM playbook_runs WHERE project = $1 AND playbook = $2`, "prod", "site").Scan(&runID)).ToNot(HaveOccurred())
 		for _, tc := range []struct {
 			table string
 			where string

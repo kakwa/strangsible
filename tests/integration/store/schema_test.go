@@ -132,7 +132,7 @@ var _ = Describe("Schema", func() {
 		Expect(linked).To(Equal(2))
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM host_runs hr
 			JOIN hosts h ON h.id = hr.host_id
-			JOIN runs r ON r.id = hr.run_id
+			JOIN playbook_runs r ON r.id = hr.run_id
 			WHERE h.name = 'web1' AND r."check" = true`).Scan(&hostRuns)).To(Succeed())
 		Expect(hostRuns).To(Equal(2))
 
@@ -155,9 +155,9 @@ var _ = Describe("Schema", func() {
 			WHERE h.name = 'web1' AND tr.task = 'install nginx'`).Scan(&taskRows)).To(Succeed())
 		Expect(taskRows).To(Equal(2))
 
-		// check is a run-level column on runs, not repeated per host row.
+		// check is a run-level column on playbook_runs, not repeated per host row.
 		var checked int
-		Expect(conn.QueryRow(`SELECT COUNT(*) FROM runs WHERE "check" = true`).Scan(&checked)).To(Succeed())
+		Expect(conn.QueryRow(`SELECT COUNT(*) FROM playbook_runs WHERE "check" = true`).Scan(&checked)).To(Succeed())
 		Expect(checked).To(Equal(2))
 	})
 })
