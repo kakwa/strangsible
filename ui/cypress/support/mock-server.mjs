@@ -633,7 +633,7 @@ const SESSION_COOKIE = 'strangsible_session'
 const USERS = { admin: 'secret' }
 const SESSION_TTL_MS = 12 * HOUR
 const sessions = new Map() // token -> { username, expires }
-const TOKEN_PREFIX = 'st_'
+const TOKEN_PREFIX = 'ust_'
 const tokens = new Map() // raw -> { name, owner, prefix, ... }
 
 function parseCookies(header) {

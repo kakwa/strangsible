@@ -10,7 +10,6 @@ import (
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/utils/sshkey"
 	"golang.org/x/crypto/ssh"
-	"gopkg.in/yaml.v3"
 )
 
 // Config holds all runtime configuration for strangsible.
@@ -31,7 +30,7 @@ func (c Config) Project(name string) (ProjectConfig, bool) {
 	return ProjectConfig{}, false
 }
 
-// Base struct to map project.yml into go.
+// ProjectInventory maps project.yml into Go.
 type ProjectInventory struct {
 	Projects []ProjectSpec    `yaml:"projects"`
 	SSH      ProjectSSHConfig `yaml:"ssh,omitempty"`
@@ -71,34 +70,6 @@ type ProjectSSHConfig struct {
 	StaticKeys    []SSHKeySpec         `yaml:"static_keys,omitempty"`
 	UserCAs       []SSHCertificateSpec `yaml:"user_cas,omitempty"`
 	HostCAs       []SSHHostKeySpec     `yaml:"host_cas,omitempty"`
-}
-
-// UnmarshalYAML accepts the `projects` list plus the legacy `collections` and `targets` lists.
-func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
-	var raw struct {
-		Projects    []ProjectSpec    `yaml:"projects"`
-		Collections []ProjectSpec    `yaml:"collections"`
-		Targets     []ProjectSpec    `yaml:"targets"`
-		SSH         ProjectSSHConfig `yaml:"ssh"`
-	}
-	if err := node.Decode(&raw); err != nil {
-		return err
-	}
-	if len(raw.Projects) > 0 && (len(raw.Collections) > 0 || len(raw.Targets) > 0) {
-		return errors.New("project: use either projects, collections or targets, not a combination")
-	}
-	if len(raw.Collections) > 0 && len(raw.Targets) > 0 {
-		return errors.New("project: use either collections or targets, not both")
-	}
-	c.Projects = raw.Projects
-	if len(raw.Collections) > 0 {
-		c.Projects = append(c.Projects, raw.Collections...)
-	}
-	if len(raw.Targets) > 0 {
-		c.Projects = append(c.Projects, raw.Targets...)
-	}
-	c.SSH = raw.SSH
-	return nil
 }
 
 // ProjectSpec is one project.yml entry. It points at the directory of an
@@ -177,18 +148,55 @@ func (g GitConfig) EffectiveRef() string {
 	return g.Branch
 }
 
-// validateKnownHostKeys checks the inventory's git host keys.
-func validateKnownHostKeys(sshConfig *ProjectSSHConfig) error {
-	for i, key := range sshConfig.KnownHostKeys {
-		where := fmt.Sprintf("project: ssh.known_host_keys[%d]", i)
+// validateHostKeys validates a list of host/public_key entries, optionally rejecting duplicate hosts.
+func validateHostKeys(keys []GitHostKeySpec, wherePrefix string, uniqueHost bool) error {
+	seen := map[string]struct{}{}
+	for i, key := range keys {
+		where := fmt.Sprintf("%s[%d]", wherePrefix, i)
 		if key.Host == "" {
 			return errors.New(where + " needs a host")
+		}
+		if uniqueHost {
+			if _, dup := seen[key.Host]; dup {
+				return fmt.Errorf("%s: duplicate git host key %q", where, key.Host)
+			}
+			seen[key.Host] = struct{}{}
 		}
 		if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey)); err != nil {
 			return fmt.Errorf("%s: parse public key: %w", where, err)
 		}
 	}
 	return nil
+}
+
+// resolveAbsPath resolves path against dir when non-empty and relative.
+func resolveAbsPath(dir, path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
+}
+
+// resolveNamed checks non-empty unique names across specs and runs validate on each entry.
+func resolveNamed[T any](specs []T, label, field, kind string, name func(T) string, validate func(where string, spec *T) error) ([]T, error) {
+	out := make([]T, 0, len(specs))
+	seen := map[string]struct{}{}
+	for i, spec := range specs {
+		where := fmt.Sprintf("%s: %s[%d]", label, field, i)
+		n := name(spec)
+		if n == "" {
+			return nil, errors.New(where + " needs a name")
+		}
+		if _, dup := seen[n]; dup {
+			return nil, fmt.Errorf("%s: duplicate %s name %q", where, kind, n)
+		}
+		seen[n] = struct{}{}
+		if err := validate(where, &spec); err != nil {
+			return nil, err
+		}
+		out = append(out, spec)
+	}
+	return out, nil
 }
 
 // mergeUnique appends shared entries whose dedup key the project does not declare.
@@ -232,7 +240,7 @@ func readProject(path string) (ProjectInventory, error) {
 
 // normalizeProjectSpecs checks the fields every loader needs.
 func normalizeProjectSpecs(project *ProjectInventory) error {
-	if err := validateKnownHostKeys(&project.SSH); err != nil {
+	if err := validateHostKeys(project.SSH.KnownHostKeys, "project: ssh.known_host_keys", false); err != nil {
 		return err
 	}
 	seen := map[string]struct{}{}
@@ -280,34 +288,24 @@ func validateProjectVars(spec *ProjectSpec) error {
 
 // resolveStaticKeys reads and validates a project's ssh.static_keys material.
 func resolveStaticKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
-	out := make([]SSHKeySpec, 0, len(specs))
-	seen := map[string]struct{}{}
-	for i, spec := range specs {
-		where := fmt.Sprintf("%s: ssh.static_keys[%d]", label, i)
-		if spec.Name == "" {
-			return nil, errors.New(where + " needs a name")
-		}
-		if _, dup := seen[spec.Name]; dup {
-			return nil, fmt.Errorf("%s: duplicate ssh key name %q", where, spec.Name)
-		}
-		seen[spec.Name] = struct{}{}
+	out, err := resolveNamed(specs, label, "ssh.static_keys", "ssh key", sshKeyName, func(where string, spec *SSHKeySpec) error {
 		if (spec.PrivateKey == "") == (spec.PrivateKeyFile == "") {
-			return nil, errors.New(where + " needs exactly one of private_key or private_key_file")
+			return errors.New(where + " needs exactly one of private_key or private_key_file")
 		}
 		if spec.PrivateKeyFile != "" {
-			path := spec.PrivateKeyFile
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(dir, path)
-			}
+			path := resolveAbsPath(dir, spec.PrivateKeyFile)
 			//nolint:gosec // G304: path is an operator-specified configuration file
 			data, err := os.ReadFile(path)
 			if err != nil {
-				return nil, fmt.Errorf("%s: read private key: %w", where, err)
+				return fmt.Errorf("%s: read private key: %w", where, err)
 			}
 			spec.PrivateKey = string(data)
 			spec.PrivateKeyFile = path
 		}
-		out = append(out, spec)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	// Parse after every entry has been checked so structural mistakes (such
 	// as duplicate names) are reported before any key material error.
@@ -321,19 +319,9 @@ func resolveStaticKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, err
 
 // resolveUserCAs validates one ssh.user_cas list.
 func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSHCertificateSpec, error) {
-	out := make([]SSHCertificateSpec, 0, len(specs))
-	seen := map[string]struct{}{}
-	for i, spec := range specs {
-		where := fmt.Sprintf("%s: %s[%d]", label, field, i)
-		if spec.Name == "" {
-			return nil, errors.New(where + " needs a name")
-		}
-		if _, dup := seen[spec.Name]; dup {
-			return nil, fmt.Errorf("%s: duplicate certificate name %q", where, spec.Name)
-		}
-		seen[spec.Name] = struct{}{}
+	return resolveNamed(specs, label, field, "certificate", sshCertName, func(where string, spec *SSHCertificateSpec) error {
 		if !spec.Backend.Valid() {
-			return nil, fmt.Errorf("%s: backend must be %q (got %q)",
+			return fmt.Errorf("%s: backend must be %q (got %q)",
 				where, CertificateInternal, spec.Backend)
 		}
 		if spec.TTL == "" {
@@ -341,50 +329,38 @@ func resolveUserCAs(specs []SSHCertificateSpec, dir, label, field string) ([]SSH
 		} else {
 			ttl, err := time.ParseDuration(spec.TTL)
 			if err != nil {
-				return nil, fmt.Errorf("%s: ttl %q is not a duration: %w", where, spec.TTL, err)
+				return fmt.Errorf("%s: ttl %q is not a duration: %w", where, spec.TTL, err)
 			}
 			if ttl < time.Minute || ttl > 24*time.Hour {
-				return nil, fmt.Errorf("%s: ttl %q must be between 1m and 24h", where, spec.TTL)
+				return fmt.Errorf("%s: ttl %q must be between 1m and 24h", where, spec.TTL)
 			}
 		}
 		if spec.KeyIDPrefix == "" {
 			spec.KeyIDPrefix = "strangsible"
 		}
-
 		if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
-			return nil, errors.New(where + ": internal requires internal.ca_key_file")
+			return errors.New(where + ": internal requires internal.ca_key_file")
 		}
 		internal := *spec.Internal
 		caKeyFile, err := resolveConfigPath(dir, where, "ca_key_file", internal.CAKeyFile)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		internal.CAKeyFile = caKeyFile
 		spec.Internal = &internal
-		out = append(out, spec)
-	}
-	return out, nil
+		return nil
+	})
 }
 
 func resolveHostCAsField(specs []SSHHostKeySpec, dir, label, field string) ([]SSHHostKeySpec, error) {
-	out := make([]SSHHostKeySpec, 0, len(specs))
-	seen := map[string]struct{}{}
-	for i, spec := range specs {
-		where := fmt.Sprintf("%s: %s[%d]", label, field, i)
-		if spec.Name == "" {
-			return nil, errors.New(where + " needs a name")
-		}
-		if _, dup := seen[spec.Name]; dup {
-			return nil, fmt.Errorf("%s: duplicate host key name %q", where, spec.Name)
-		}
-		seen[spec.Name] = struct{}{}
+	return resolveNamed(specs, label, field, "host key", sshHostKeyName, func(where string, spec *SSHHostKeySpec) error {
 		if spec.KnownHostsFile == "" && len(spec.CAFiles) == 0 {
-			return nil, errors.New(where + " needs a known_hosts_file or ca_files")
+			return errors.New(where + " needs a known_hosts_file or ca_files")
 		}
 		if spec.KnownHostsFile != "" {
 			path, err := resolveConfigPath(dir, where, "known_hosts_file", spec.KnownHostsFile)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			spec.KnownHostsFile = path
 		}
@@ -392,14 +368,13 @@ func resolveHostCAsField(specs []SSHHostKeySpec, dir, label, field string) ([]SS
 		for j, ca := range spec.CAFiles {
 			path, err := resolveConfigPath(dir, where, "ca_files", ca)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			caFiles[j] = path
 		}
 		spec.CAFiles = caFiles
-		out = append(out, spec)
-	}
-	return out, nil
+		return nil
+	})
 }
 
 // resolveConfigPath resolves a declared path against project.yml's directory and requires that it exists.
@@ -407,9 +382,7 @@ func resolveConfigPath(dir, where, field, path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
+	path = resolveAbsPath(dir, path)
 	//nolint:gosec // G304: path is an operator-specified configuration file
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("%s: %s: %w", where, field, err)
@@ -440,41 +413,43 @@ func validateGit(label string, spec *ProjectSpec, dir string, warnings *[]string
 			return fmt.Errorf("%s: git: host_key_policy ca requires at least one ca_files entry", label)
 		}
 	}
-	if git.KnownHostsFile != "" && !filepath.IsAbs(git.KnownHostsFile) {
-		git.KnownHostsFile = filepath.Join(dir, git.KnownHostsFile)
-	}
+	git.KnownHostsFile = resolveAbsPath(dir, git.KnownHostsFile)
 	for i := range git.CAFiles {
-		if !filepath.IsAbs(git.CAFiles[i]) {
-			git.CAFiles[i] = filepath.Join(dir, git.CAFiles[i])
-		}
+		git.CAFiles[i] = resolveAbsPath(dir, git.CAFiles[i])
 	}
 	if git.SSHKey != "" {
-		found := false
-		for _, key := range spec.SSH.StaticKeys {
-			if key.Name == git.SSHKey {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if _, ok := lookupByName(spec.SSH.StaticKeys, git.SSHKey, sshKeyName); !ok {
 			// The key may exist only in the database; syncs resolve keys by name from the DB, so this is a
 			// warning rather than a fatal error.
 			*warnings = append(*warnings, fmt.Sprintf("%s: git: ssh_key %q is not one of the project's ssh.static_keys; it may still resolve from the database", label, git.SSHKey))
 		}
 	}
-	seen := map[string]struct{}{}
-	for i, key := range git.HostKeys {
-		where := fmt.Sprintf("%s: git.host_keys[%d]", label, i)
-		if key.Host == "" {
-			return errors.New(where + " needs a host")
-		}
-		if _, dup := seen[key.Host]; dup {
-			return fmt.Errorf("%s: duplicate git host key %q", where, key.Host)
-		}
-		seen[key.Host] = struct{}{}
-		if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey)); err != nil {
-			return fmt.Errorf("%s: parse public key: %w", where, err)
-		}
+	return validateHostKeys(git.HostKeys, label+": git.host_keys", true)
+}
+
+// resolveProjectSSH resolves one project's SSH blocks and merges them with the shared inventory blocks.
+func resolveProjectSSH(spec *ProjectSpec, shared ProjectSSHConfig, dir, label string) error {
+	var err error
+	if spec.SSH.StaticKeys, err = resolveStaticKeys(spec.SSH.StaticKeys, dir, label); err != nil {
+		return err
+	}
+	if spec.SSH.StaticKeys, err = mergeUnique(spec.SSH.StaticKeys, shared.StaticKeys, spec.SSH.Modes.StaticKeys, "static_keys", sshKeyName); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	if spec.SSH.UserCAs, err = resolveUserCAs(spec.SSH.UserCAs, dir, label, "user_cas"); err != nil {
+		return err
+	}
+	if spec.SSH.UserCAs, err = mergeUnique(spec.SSH.UserCAs, shared.UserCAs, spec.SSH.Modes.UserCAs, "user_cas", sshCertName); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	if spec.SSH.HostCAs, err = resolveHostCAsField(spec.SSH.HostCAs, dir, label, "host_cas"); err != nil {
+		return err
+	}
+	if spec.SSH.HostCAs, err = mergeUnique(spec.SSH.HostCAs, shared.HostCAs, spec.SSH.Modes.HostCAs, "host_cas", sshHostKeyName); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	if spec.SSH.KnownHostKeys, err = mergeUnique(spec.SSH.KnownHostKeys, shared.KnownHostKeys, spec.SSH.Modes.KnownHostKeys, "known_host_keys", gitHostKeyID); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	return nil
 }
@@ -495,19 +470,16 @@ func Load(serverPath, projectPath string) (Config, error) {
 	}
 
 	projectDir := filepath.Dir(projectPath)
-	sharedStaticKeys, err := resolveStaticKeys(project.SSH.StaticKeys, projectDir, "project: ssh")
-	if err != nil {
+	shared := project.SSH
+	if shared.StaticKeys, err = resolveStaticKeys(shared.StaticKeys, projectDir, "project: ssh"); err != nil {
 		return Config{}, err
 	}
-	sharedUserCAs, err := resolveUserCAs(project.SSH.UserCAs, projectDir, "project: ssh", "user_cas")
-	if err != nil {
+	if shared.UserCAs, err = resolveUserCAs(shared.UserCAs, projectDir, "project: ssh", "user_cas"); err != nil {
 		return Config{}, err
 	}
-	sharedHostCAs, err := resolveHostCAsField(project.SSH.HostCAs, projectDir, "project: ssh", "host_cas")
-	if err != nil {
+	if shared.HostCAs, err = resolveHostCAsField(shared.HostCAs, projectDir, "project: ssh", "host_cas"); err != nil {
 		return Config{}, err
 	}
-	sharedKnownHosts := project.SSH.KnownHostKeys
 	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
 	var warnings []string
 	for i := range project.Projects {
@@ -522,51 +494,17 @@ func Load(serverPath, projectPath string) (Config, error) {
 		if err := validateHostCleanup(label, &spec.HostCleanup); err != nil {
 			return Config{}, err
 		}
-		p := spec.Path
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(projectDir, p)
-		}
-		path, err := filepath.Abs(p)
+		path, err := filepath.Abs(resolveAbsPath(projectDir, spec.Path))
 		if err != nil {
 			return Config{}, fmt.Errorf("%s: %w", label, err)
 		}
 		spec.Path = path
-		staticKeys, err := resolveStaticKeys(spec.SSH.StaticKeys, projectDir, label)
-		if err != nil {
+		if err := resolveProjectSSH(spec, shared, projectDir, label); err != nil {
 			return Config{}, err
 		}
-		staticKeys, err = mergeUnique(staticKeys, sharedStaticKeys, spec.SSH.Modes.StaticKeys, "static_keys", func(k SSHKeySpec) string { return k.Name })
-		if err != nil {
-			return Config{}, fmt.Errorf("%s: %w", label, err)
-		}
-		userCAs, err := resolveUserCAs(spec.SSH.UserCAs, projectDir, label, "user_cas")
-		if err != nil {
-			return Config{}, err
-		}
-		userCAs, err = mergeUnique(userCAs, sharedUserCAs, spec.SSH.Modes.UserCAs, "user_cas", func(c SSHCertificateSpec) string { return c.Name })
-		if err != nil {
-			return Config{}, fmt.Errorf("%s: %w", label, err)
-		}
-		hostCAs, err := resolveHostCAsField(spec.SSH.HostCAs, projectDir, label, "host_cas")
-		if err != nil {
-			return Config{}, err
-		}
-		hostCAs, err = mergeUnique(hostCAs, sharedHostCAs, spec.SSH.Modes.HostCAs, "host_cas", func(k SSHHostKeySpec) string { return k.Name })
-		if err != nil {
-			return Config{}, fmt.Errorf("%s: %w", label, err)
-		}
-		knownHostKeys, err := mergeUnique(spec.SSH.KnownHostKeys, sharedKnownHosts,
-			spec.SSH.Modes.KnownHostKeys, "known_host_keys", gitHostKeyID)
-		if err != nil {
-			return Config{}, fmt.Errorf("%s: %w", label, err)
-		}
-		spec.SSH.StaticKeys = staticKeys
-		spec.SSH.UserCAs = userCAs
-		spec.SSH.HostCAs = hostCAs
-		spec.SSH.KnownHostKeys = knownHostKeys
 
 		if spec.Git.IsSet() {
-			spec.Git.HostKeys, _ = mergeUnique(spec.Git.HostKeys, knownHostKeys,
+			spec.Git.HostKeys, _ = mergeUnique(spec.Git.HostKeys, spec.SSH.KnownHostKeys,
 				MergeModeMerge, "known_host_keys", gitHostKeyID)
 			if err := validateGit(label, spec, projectDir, &warnings); err != nil {
 				return Config{}, err
@@ -579,9 +517,9 @@ func Load(serverPath, projectPath string) (Config, error) {
 				HostCleanup: spec.HostCleanup,
 				WorkingDir:  path,
 				Vars:        spec.Vars,
-				SSHKeys:     staticKeys,
-				UserCAs:     userCAs,
-				HostCAs:     hostCAs,
+				SSHKeys:     spec.SSH.StaticKeys,
+				UserCAs:     spec.SSH.UserCAs,
+				HostCAs:     spec.SSH.HostCAs,
 				Roles:       spec.Roles,
 			})
 			continue

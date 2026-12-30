@@ -21,16 +21,10 @@ type Session struct {
 	Expires  time.Time
 }
 
-// SessionStore stores UI sessions. Implementations must be safe for
-// concurrent use and must never store or return the raw session token value.
+// SessionStore stores UI sessions.
 type SessionStore interface {
-	// Create stores a new session for username with the given role and
-	// groups and returns its random token, stored only as a hash.
 	Create(ctx context.Context, username string, role Role, groups []string) (string, error)
-	// Lookup returns the session for raw token, or ErrNotFound if the token
-	// is unknown or expired.
 	Lookup(ctx context.Context, raw string) (*Session, error)
-	// Destroy removes the session for raw token. Unknown tokens are ignored.
 	Destroy(ctx context.Context, raw string) error
 	Close() error
 }

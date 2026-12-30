@@ -121,20 +121,10 @@ func (p PlaybookConfig) SSHKey() string {
 }
 
 // PlaybookPath resolves the playbook file against WorkingDir.
-func (p PlaybookConfig) PlaybookPath() string {
-	if filepath.IsAbs(p.Playbook) {
-		return p.Playbook
-	}
-	return filepath.Join(p.WorkingDir, p.Playbook)
-}
+func (p PlaybookConfig) PlaybookPath() string { return resolveAbsPath(p.WorkingDir, p.Playbook) }
 
 // InventoryPath resolves the inventory against WorkingDir.
-func (p PlaybookConfig) InventoryPath() string {
-	if filepath.IsAbs(p.Inventory) {
-		return p.Inventory
-	}
-	return filepath.Join(p.WorkingDir, p.Inventory)
-}
+func (p PlaybookConfig) InventoryPath() string { return resolveAbsPath(p.WorkingDir, p.Inventory) }
 
 // ArgsWithLimit builds the argument list for one run, restricting Ansible to a host pattern with
 // --limit.
@@ -459,33 +449,31 @@ func validName(name string) bool {
 // ValidSecretName reports whether name is safe as a {{ .Secrets.<name> }} key, a URL path segment and a database key.
 func ValidSecretName(name string) bool { return validName(name) }
 
+// setIfNonEmpty copies src into *dst when src is non-empty.
+func setIfNonEmpty[T ~string](dst *T, src T) {
+	if src != "" {
+		*dst = src
+	}
+}
+
+// setIfNotNil copies src into *dst when src is non-nil.
+func setIfNotNil[T any](dst **T, src *T) {
+	if src != nil {
+		*dst = src
+	}
+}
+
 // mergeOptions overlays a project-level options block on the file-level one.
 func mergeOptions(base, over OptionsSpec) OptionsSpec {
 	out := base
-	if over.User != "" {
-		out.User = over.User
-	}
-	if over.Connection != "" {
-		out.Connection = over.Connection
-	}
-	if over.Become != nil {
-		out.Become = over.Become
-	}
-	if over.BecomeMethod != "" {
-		out.BecomeMethod = over.BecomeMethod
-	}
-	if over.BecomeUser != "" {
-		out.BecomeUser = over.BecomeUser
-	}
-	if over.BecomePasswordFile != "" {
-		out.BecomePasswordFile = over.BecomePasswordFile
-	}
-	if over.ConnectionPasswordFile != "" {
-		out.ConnectionPasswordFile = over.ConnectionPasswordFile
-	}
-	if over.VaultPasswordFile != "" {
-		out.VaultPasswordFile = over.VaultPasswordFile
-	}
+	setIfNonEmpty(&out.User, over.User)
+	setIfNonEmpty(&out.Connection, over.Connection)
+	setIfNotNil(&out.Become, over.Become)
+	setIfNonEmpty(&out.BecomeMethod, over.BecomeMethod)
+	setIfNonEmpty(&out.BecomeUser, over.BecomeUser)
+	setIfNonEmpty(&out.BecomePasswordFile, over.BecomePasswordFile)
+	setIfNonEmpty(&out.ConnectionPasswordFile, over.ConnectionPasswordFile)
+	setIfNonEmpty(&out.VaultPasswordFile, over.VaultPasswordFile)
 	if over.SSH != nil {
 		if out.SSH == nil {
 			out.SSH = over.SSH
@@ -499,33 +487,15 @@ func mergeOptions(base, over OptionsSpec) OptionsSpec {
 // mergeSSH overlays the playbook-level ssh block on the project-level one.
 func mergeSSH(base, over SSHSpec) *SSHSpec {
 	out := base
-	if over.Enabled != nil {
-		out.Enabled = over.Enabled
-	}
-	if over.User != "" {
-		out.User = over.User
-	}
-	if over.Port != nil {
-		out.Port = over.Port
-	}
-	if over.PrivateKey != "" {
-		out.PrivateKey = over.PrivateKey
-	}
-	if over.UseAgent != nil {
-		out.UseAgent = over.UseAgent
-	}
-	if over.Password != "" {
-		out.Password = over.Password
-	}
-	if over.HostKeyPolicy != "" {
-		out.HostKeyPolicy = over.HostKeyPolicy
-	}
-	if over.HostKey != "" {
-		out.HostKey = over.HostKey
-	}
-	if over.Certificate != "" {
-		out.Certificate = over.Certificate
-	}
+	setIfNotNil(&out.Enabled, over.Enabled)
+	setIfNonEmpty(&out.User, over.User)
+	setIfNotNil(&out.Port, over.Port)
+	setIfNonEmpty(&out.PrivateKey, over.PrivateKey)
+	setIfNotNil(&out.UseAgent, over.UseAgent)
+	setIfNonEmpty(&out.Password, over.Password)
+	setIfNonEmpty(&out.HostKeyPolicy, over.HostKeyPolicy)
+	setIfNonEmpty(&out.HostKey, over.HostKey)
+	setIfNonEmpty(&out.Certificate, over.Certificate)
 	return &out
 }
 

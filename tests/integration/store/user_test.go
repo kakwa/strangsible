@@ -16,7 +16,7 @@ var _ = Describe("User store", func() {
 		ctx := context.Background()
 		users := d.Users()
 
-		n, err := users.Count(ctx)
+		n, err := users.CountUsers(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(n).To(Equal(0))
 
@@ -40,7 +40,7 @@ var _ = Describe("User store", func() {
 		Expect(usersList).To(HaveLen(2))
 		Expect(usersList[0].Name).To(Equal("alice"))
 		Expect(usersList[1].Name).To(Equal("bob"))
-		n, err = users.Count(ctx)
+		n, err = users.CountUsers(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(n).To(Equal(2))
 
@@ -48,7 +48,7 @@ var _ = Describe("User store", func() {
 		_, err = users.GetUser(ctx, "alice")
 		Expect(err).To(MatchError(auth.ErrNotFound))
 		Expect(users.RemoveUser(ctx, "alice")).To(MatchError(auth.ErrNotFound))
-		n, err = users.Count(ctx)
+		n, err = users.CountUsers(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(n).To(Equal(1))
 

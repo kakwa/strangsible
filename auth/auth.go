@@ -1,5 +1,3 @@
-// Package auth implements local UI authentication: argon2id hashing, LDAP/OAuth2 login, and
-// database-backed sessions. Users are provisioned out of band, not through the API.
 package auth
 
 import (
@@ -17,7 +15,6 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// ErrNotFound is returned by user stores when a user does not exist.
 var ErrNotFound = errors.New("auth: user not found")
 
 // User is a local UI account. Hash is the argon2id PHC string and is never

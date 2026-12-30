@@ -334,12 +334,20 @@ function AppInner({ me, onLogout }) {
     setParams(next)
   }
 
-  const setPlaybook = (name, replace = false) => {
-    const next = new URLSearchParams(params)
-    if (name) next.set('playbook', name)
-    else next.delete('playbook')
-    setParams(next, { replace })
-  }
+  const setPlaybook = useCallback(
+    (name, replace = false) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (name) next.set('playbook', name)
+          else next.delete('playbook')
+          return next
+        },
+        { replace },
+      )
+    },
+    [setParams],
+  )
 
   const setMatch = useCallback(
     (value) => {
@@ -382,9 +390,12 @@ function AppInner({ me, onLogout }) {
     const query = next.toString()
     return `/runs/${encodeURIComponent(run)}${query ? `?${query}` : ''}`
   }
-  const openHost = (name) => {
+  const openHost = (name, playbook = '') => {
     closeMobile()
-    navigate(withScope(`/hosts/${encodeURIComponent(name)}`))
+    const next = new URLSearchParams(location.search)
+    if (playbook) next.set('playbook', playbook)
+    const query = next.toString()
+    navigate(`/hosts/${encodeURIComponent(name)}${query ? `?${query}` : ''}`)
   }
   const refreshData = useCallback(() => {
     refreshProjects()
@@ -549,7 +560,9 @@ function AppInner({ me, onLogout }) {
                     loadMore={hostsPage.loadMore}
                     hasMore={hostsPage.hasMore}
                     listError={hostsPage.error}
-                    loading={hostsPage.loading || !scopeLoaded}
+                    loading={
+                      hostsPage.loading || playbooksPage.loading || !scopeLoaded
+                    }
                     loadingMore={hostsPage.loadingMore}
                     onRefresh={refreshData}
                   />
@@ -563,7 +576,9 @@ function AppInner({ me, onLogout }) {
                     project={selectedProject}
                     playbooks={playbooks}
                     runHref={runHref}
-                    loading={hostsPage.loading || !scopeLoaded}
+                    loading={
+                      hostsPage.loading || playbooksPage.loading || !scopeLoaded
+                    }
                     reloading={reloading}
                     onBack={() => navigate(withScope('/hosts'))}
                   />

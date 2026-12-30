@@ -49,20 +49,25 @@ export function HostsList({
   }, [match])
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
   const optionsKey = options.join('\u0000')
+  // Resolve the active playbook synchronously once playbooks arrive so the
+  // list, links, and row clicks never render unfiltered or drop `playbook=`
+  // before the URL sync effect runs.
+  const activePlaybook =
+    playbook && options.includes(playbook) ? playbook : options[0] || ''
   // last_runs ships with each host, so selecting a playbook no longer needs
   // one run-history request per row.
-  const visible = hosts.filter(
-    (h) =>
-      !playbook ||
-      Boolean(h.last_runs?.[playbook] || h.last_run?.playbook === playbook),
-  )
+  const visible = activePlaybook
+    ? hosts.filter((h) =>
+        Boolean(
+          h.last_runs?.[activePlaybook] ||
+          h.last_run?.playbook === activePlaybook,
+        ),
+      )
+    : []
 
   // Auto-select the first playbook when none (or an unknown one) is active.
-  // The callback prop is recreated on every parent render, so this effect can
-  // run again with a stale closure after the user has navigated to another
-  // section. The `onPlaybookChange` setter resolves against the pathname it
-  // captured at render time, so a stale run would rewrite the URL back to
-  // /hosts. Only auto-select while the browser is actually on the hosts list.
+  // Only auto-select while the browser is actually on the hosts list so a
+  // late effect run cannot rewrite the URL after navigating away.
   useEffect(() => {
     if (options.length === 0) return
     if (window.location.pathname !== '/hosts') return
@@ -74,11 +79,11 @@ export function HostsList({
   // Queue a run for one host of the selected playbook; the row's own click
   // handler must not fire, so the button stops propagation.
   const runHost = async (host) => {
-    if (!project || !playbook) return
+    if (!project || !activePlaybook) return
     setBusy(host)
     setRunError(null)
     try {
-      await triggerRun(playbookHostPath(project, playbook, host, 'runs'))
+      await triggerRun(playbookHostPath(project, activePlaybook, host, 'runs'))
       onRefresh?.()
     } catch (err) {
       setRunError(err)
@@ -92,7 +97,7 @@ export function HostsList({
   const hostHref = (name) => {
     const next = new URLSearchParams()
     if (project) next.set('project', project)
-    if (playbook) next.set('playbook', playbook)
+    if (activePlaybook) next.set('playbook', activePlaybook)
     const query = next.toString()
     return `/hosts/${encodeURIComponent(name)}${query ? `?${query}` : ''}`
   }
@@ -127,7 +132,7 @@ export function HostsList({
             id="hosts-playbook-select"
             aria-label="Playbook"
             data={options}
-            value={playbook}
+            value={activePlaybook}
             onChange={(event) => onPlaybookChange(event.currentTarget.value)}
             disabled={options.length === 0}
             style={{ minWidth: 220 }}
@@ -192,7 +197,7 @@ export function HostsList({
           {visible.map((h) => (
             <Table.Tr
               key={h.name}
-              onClick={() => onHost(h.name)}
+              onClick={() => onHost(h.name, activePlaybook)}
               style={{ cursor: 'pointer' }}
             >
               <Table.Td>
@@ -218,7 +223,8 @@ export function HostsList({
               </Table.Td>
               <Table.Td>
                 {fmtAgo(
-                  (playbook ? h.last_runs?.[playbook] : null)?.started_at ||
+                  (activePlaybook ? h.last_runs?.[activePlaybook] : null)
+                    ?.started_at ||
                     h.last_run?.started_at ||
                     h.last_run_at,
                 )}
@@ -228,13 +234,13 @@ export function HostsList({
               </Table.Td>
               <Table.Td>
                 <Button
-                  aria-label={`Run ${playbook} on ${h.name}`}
+                  aria-label={`Run ${activePlaybook} on ${h.name}`}
                   size="xs"
                   variant="light"
                   color="blue"
                   leftSection={<IconPlayerPlay size={13} />}
                   loading={busy === h.name}
-                  disabled={!playbook}
+                  disabled={!activePlaybook}
                   onClick={(event) => {
                     event.stopPropagation()
                     runHost(h.name)
@@ -256,7 +262,7 @@ export function HostsList({
                       ? 'No playbooks configured for this project'
                       : search.trim()
                         ? `No hosts matching “${search.trim()}”`
-                        : `No hosts have runs in ${playbook || 'this playbook'} yet`}
+                        : `No hosts have runs in ${activePlaybook || 'this playbook'} yet`}
               </Table.Td>
             </Table.Tr>
           )}

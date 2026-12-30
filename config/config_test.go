@@ -694,16 +694,6 @@ playbooks:
 			want: "invalid schedule",
 		},
 		{
-			name: "legacy interval key",
-			strangsible: `interval: 5m
-playbooks:
-  - name: site
-    playbook: site.yml
-    inventory: inventory
-`,
-			want: "field interval not found",
-		},
-		{
 			name: "invalid playbook schedule",
 			strangsible: `playbooks:
   - name: site

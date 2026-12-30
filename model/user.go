@@ -60,7 +60,7 @@ func (d *DB) Users() *UserStore {
 	return &UserStore{db: d.gdb}
 }
 
-func (u *UserStore) CreateUser(ctx context.Context, name, hash string, roles ...string) error {
+func (u *UserStore) CreateUser(ctx context.Context, name, passwordHash string, roles ...string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("db: user name is empty")
@@ -68,7 +68,7 @@ func (u *UserStore) CreateUser(ctx context.Context, name, hash string, roles ...
 	if err := validateRoles(roles); err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
-	if err := u.db.WithContext(ctx).Create(&UserRecord{Name: name, Hash: hash, Roles: joinRoles(roles)}).Error; err != nil {
+	if err := u.db.WithContext(ctx).Create(&UserRecord{Name: name, Hash: passwordHash, Roles: joinRoles(roles)}).Error; err != nil {
 		// The postgres driver translates unique-constraint violations
 		// (SQLSTATE 23505) into gorm.ErrDuplicatedKey.
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -102,7 +102,7 @@ func (u *UserStore) ListUsers(ctx context.Context) ([]*auth.User, error) {
 	return out, nil
 }
 
-func (u *UserStore) Count(ctx context.Context) (int, error) {
+func (u *UserStore) CountUsers(ctx context.Context) (int, error) {
 	var n int64
 	if err := u.db.WithContext(ctx).Model(&UserRecord{}).Count(&n).Error; err != nil {
 		return 0, err
@@ -110,7 +110,7 @@ func (u *UserStore) Count(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-func (u *UserStore) UpdateUser(ctx context.Context, name, hash string, roles []string) error {
+func (u *UserStore) UpdateUser(ctx context.Context, name, passwordHash string, roles []string) error {
 	if roles != nil {
 		if err := validateRoles(roles); err != nil {
 			return fmt.Errorf("db: %w", err)
@@ -124,8 +124,8 @@ func (u *UserStore) UpdateUser(ctx context.Context, name, hash string, roles []s
 		return err
 	}
 	updates := map[string]any{}
-	if hash != "" {
-		updates["hash"] = hash
+	if passwordHash != "" {
+		updates["hash"] = passwordHash
 	}
 	if roles != nil {
 		updates["roles"] = joinRoles(roles)

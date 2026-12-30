@@ -43,7 +43,7 @@ func (t *TokenStore) Create(ctx context.Context, owner, name string, ttl time.Du
 	if name == "" {
 		return "", nil, errors.New("db: token name is empty")
 	}
-	raw, err := auth.NewTokenValue()
+	raw, err := auth.NewUserTokenValue()
 	if err != nil {
 		return "", nil, err
 	}
@@ -57,7 +57,7 @@ func (t *TokenStore) Create(ctx context.Context, owner, name string, ttl time.Du
 		Owner:     owner,
 		Name:      name,
 		TokenHash: auth.TokenKey(raw),
-		Prefix:    raw[:len(auth.TokenPrefix)+8],
+		Prefix:    raw[:len(auth.UserTokenPrefix)+8],
 		CreatedAt: now,
 		ExpiresAt: expires,
 	}

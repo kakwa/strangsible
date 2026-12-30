@@ -375,7 +375,7 @@ func seedUsers(ctx context.Context, d *store.DB) error {
 }
 
 func requireEmpty(ctx context.Context, d *store.DB) error {
-	users, err := d.Users().Count(ctx)
+	users, err := d.Users().CountUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("count users: %w", err)
 	}

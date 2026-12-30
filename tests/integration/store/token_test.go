@@ -23,11 +23,11 @@ var _ = Describe("Token store", func() {
 
 		raw, tok, err := tokens.Create(ctx, owner, name, 0)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(raw).To(HavePrefix(auth.TokenPrefix))
-		Expect(len(raw)).To(Equal(len(auth.TokenPrefix) + 2*auth.TokenRandomSize))
+		Expect(raw).To(HavePrefix(auth.UserTokenPrefix))
+		Expect(len(raw)).To(Equal(len(auth.UserTokenPrefix) + 2*auth.TokenRandomSize))
 		Expect(tok.Owner).To(Equal(owner))
 		Expect(tok.Name).To(Equal(name))
-		Expect(tok.Prefix).To(Equal(raw[:len(auth.TokenPrefix)+8]))
+		Expect(tok.Prefix).To(Equal(raw[:len(auth.UserTokenPrefix)+8]))
 
 		_, _, err = tokens.Create(ctx, owner, name, 0)
 		Expect(err).To(HaveOccurred())
@@ -42,7 +42,7 @@ var _ = Describe("Token store", func() {
 		Expect(got.Prefix).To(Equal(tok.Prefix))
 		Expect(got.Owner).To(Equal(owner))
 		Expect(got.LastUsedAt).ToNot(BeNil())
-		_, err = tokens.Lookup(ctx, auth.TokenPrefix+"0123456789012345678901234567890123456789")
+		_, err = tokens.Lookup(ctx, auth.UserTokenPrefix+"0123456789012345678901234567890123456789")
 		Expect(err).To(MatchError(auth.ErrNotFound))
 
 		list, err := tokens.List(ctx, owner)
@@ -64,7 +64,7 @@ var _ = Describe("Token store", func() {
 			`SELECT token_hash FROM api_tokens
 			 WHERE owner = $1 AND name = $2`,
 			owner, name).Scan(&hash)).To(Succeed())
-		Expect(strings.Contains(hash, auth.TokenPrefix)).To(BeFalse())
+		Expect(strings.Contains(hash, auth.UserTokenPrefix)).To(BeFalse())
 		Expect(hash).To(HaveLen(64))
 
 		// Removing with a different owner must not delete the token.

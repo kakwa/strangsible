@@ -27,12 +27,12 @@ describe('Tokens', () => {
     cy.get('code')
       .last()
       .should(($code) => {
-        expect($code.text()).to.match(/^st_[0-9a-f]{64}$/)
+        expect($code.text()).to.match(/^ust_[0-9a-f]{64}$/)
       })
 
     cy.contains('td', 'ci')
       .closest('tr')
-      .should('contain.text', 'st_')
+      .should('contain.text', 'ust_')
       .and('contain.text', 'never used')
 
     cy.intercept('DELETE', '/api/v1/tokens/ci').as('deleteToken')

@@ -44,10 +44,7 @@ func (s *ServerConfig) WorkdirPath(serverPath string) string {
 	if dir == "" {
 		dir = "workdir"
 	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(filepath.Dir(serverPath), dir)
-	}
-	return filepath.Clean(dir)
+	return filepath.Clean(resolveAbsPath(filepath.Dir(serverPath), dir))
 }
 
 // LogsConfig is a logging block of server.yml.
@@ -120,65 +117,21 @@ func (r RolesConfig) Enabled() bool {
 
 // LDAPServerConfig is the auth.ldap block of server.yml: an LDAP directory to authenticate users against.
 type LDAPServerConfig struct {
-	Enabled       bool   `yaml:"enabled,omitempty"`
-	URL           string `yaml:"url,omitempty"`
-	BaseDN        string `yaml:"base_dn,omitempty"`
-	UserFilter    string `yaml:"user_filter,omitempty"`
-	BindDN        string `yaml:"bind_dn,omitempty"`
-	BindPassword  string `yaml:"bind_password,omitempty"`
-	GroupBaseDN   string `yaml:"group_base_dn,omitempty"`
-	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
-	SkipTLSVerify bool   `yaml:"skip_tls_verify,omitempty"`
-	CAFile        string `yaml:"ca_file,omitempty"`
+	Enabled         bool `yaml:"enabled,omitempty"`
+	auth.LDAPConfig `yaml:",inline"`
 }
 
 // OAuth2ServerConfig is the auth.oauth2 block of server.yml: an OAuth2/OIDC provider to log in through.
 type OAuth2ServerConfig struct {
-	Enabled       bool     `yaml:"enabled,omitempty"`
-	ClientID      string   `yaml:"client_id,omitempty"`
-	ClientSecret  string   `yaml:"client_secret,omitempty"`
-	AuthURL       string   `yaml:"auth_url,omitempty"`
-	TokenURL      string   `yaml:"token_url,omitempty"`
-	UserInfoURL   string   `yaml:"user_info_url,omitempty"`
-	Scopes        []string `yaml:"scopes,omitempty"`
-	RedirectURL   string   `yaml:"redirect_url,omitempty"`
-	UsernameClaim string   `yaml:"username_claim,omitempty"`
-	GroupsClaim   string   `yaml:"groups_claim,omitempty"`
-	SkipTLSVerify bool     `yaml:"skip_tls_verify,omitempty"`
-	CAFile        string   `yaml:"ca_file,omitempty"`
+	Enabled           bool `yaml:"enabled,omitempty"`
+	auth.OAuth2Config `yaml:",inline"`
 }
 
 // ToAuthConfig converts the config block to the auth package's LDAP config.
-func (l *LDAPServerConfig) ToAuthConfig() auth.LDAPConfig {
-	return auth.LDAPConfig{
-		URL:           l.URL,
-		BaseDN:        l.BaseDN,
-		UserFilter:    l.UserFilter,
-		BindDN:        l.BindDN,
-		BindPassword:  l.BindPassword,
-		GroupBaseDN:   l.GroupBaseDN,
-		GroupUserAttr: l.GroupUserAttr,
-		SkipTLSVerify: l.SkipTLSVerify,
-		CAFile:        l.CAFile,
-	}
-}
+func (l *LDAPServerConfig) ToAuthConfig() auth.LDAPConfig { return l.LDAPConfig }
 
 // ToAuthConfig converts the config block to the auth package's OAuth2 config.
-func (o *OAuth2ServerConfig) ToAuthConfig() auth.OAuth2Config {
-	return auth.OAuth2Config{
-		ClientID:      o.ClientID,
-		ClientSecret:  o.ClientSecret,
-		AuthURL:       o.AuthURL,
-		TokenURL:      o.TokenURL,
-		UserInfoURL:   o.UserInfoURL,
-		Scopes:        o.Scopes,
-		RedirectURL:   o.RedirectURL,
-		UsernameClaim: o.UsernameClaim,
-		GroupsClaim:   o.GroupsClaim,
-		SkipTLSVerify: o.SkipTLSVerify,
-		CAFile:        o.CAFile,
-	}
-}
+func (o *OAuth2ServerConfig) ToAuthConfig() auth.OAuth2Config { return o.OAuth2Config }
 
 // EncryptionConfig is the top-level encryption block.
 type EncryptionConfig struct {

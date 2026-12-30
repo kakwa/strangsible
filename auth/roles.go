@@ -11,23 +11,12 @@ type Role string
 
 // The built-in roles.
 const (
-	// RoleNone grants no access. It is only valid as the configured default
-	// role, to deny authenticated identities that match no explicit mapping.
-	RoleNone Role = "none"
-	// RoleViewer can read projects, runs and hosts.
-	RoleViewer Role = "viewer"
-	// RoleMachine is a machine-to-machine identity: it can read the project
-	// sync hook, but cannot trigger runs.
-	RoleMachine Role = "machine"
-	// RoleUser can trigger runs, accept host keys and manage run
-	// artifacts on top of viewer access.
-	RoleUser Role = "user"
-	// RoleSecretManager can manage secrets and SSH keys on top of user
-	// access. API tokens, projects and users stay admin territory.
-	RoleSecretManager Role = "secret-manager"
-	// RoleAdmin can manage projects, users and tokens on top of
-	// secret-manager access.
-	RoleAdmin Role = "admin"
+	RoleNone          Role = "none"           // Authenticated, but no perms
+	RoleViewer        Role = "viewer"         // Viewer/Read Only role
+	RoleMachine       Role = "machine"        // Role for service accounts
+	RoleUser          Role = "user"           // viewer role + trigger jobs and accept hosts keys
+	RoleSecretManager Role = "secret-manager" // user role + manage secrets
+	RoleAdmin         Role = "admin"          // Full set of version
 )
 
 // ParseRole parses a role name from configuration or an identity claim.
@@ -64,8 +53,6 @@ func (r Role) rank() int {
 		return 1
 	case RoleNone:
 		return 0
-	case "":
-		return 1 // the zero role ranks at viewer level
 	default:
 		return -1
 	}

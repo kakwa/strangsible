@@ -88,7 +88,7 @@ export function TokensList() {
         </Title>
         <Text size="sm" c="dimmed" mb="md">
           A token authenticates <Code>/api/v1</Code> requests as your account
-          for every project. Send it as <Code>Authorization: Bearer st_…</Code>{' '}
+          for every project. Send it as <Code>Authorization: Bearer ust_…</Code>{' '}
           or as an <Code>X-Strangsible-Token</Code> header.
         </Text>
         <form onSubmit={create}>

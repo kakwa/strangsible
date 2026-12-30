@@ -52,7 +52,7 @@ var _ = Describe("Token CRUD With Session", func() {
 			Token *auth.Token `json:"token"`
 		}
 		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
-		Expect(created.Raw).To(HavePrefix(auth.TokenPrefix))
+		Expect(created.Raw).To(HavePrefix(auth.UserTokenPrefix))
 		Expect(created.Token).ToNot(BeNil())
 		Expect(created.Token.Name).To(Equal("ci"))
 

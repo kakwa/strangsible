@@ -76,7 +76,7 @@ var _ = Describe("Worker Tokens", func() {
 	It("rejects unknown tokens", func() {
 		s, _ := newWorkerTokenServer(GinkgoT())
 		rec := getWith(GinkgoT(), s, "/api/v1/projects/home/secrets/llama_bearer_key",
-			map[string]string{"Authorization": "Bearer stw_unknown"})
+			map[string]string{"Authorization": "Bearer wst_unknown"})
 		Expect(rec.Code).To(Equal(http.StatusUnauthorized), "body %s", rec.Body.String())
 	})
 
