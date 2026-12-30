@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -25,7 +26,7 @@ func openTestDB(t GinkgoTInterface) (*store.DB, string) {
 // lookupRunID returns the ID of the saved run with the given playbook. It
 // exists because SaveRun assigns the run ID on its own copy, so the caller's
 // record does not carry it back.
-func lookupRunID(t GinkgoTInterface, d *store.DB, playbook string) uint64 {
+func lookupRunID(t GinkgoTInterface, d *store.DB, playbook string) uuid.UUID {
 	t.Helper()
 	runs, err := d.ListRuns(context.Background(), 100)
 	Expect(err).ToNot(HaveOccurred())
@@ -35,7 +36,7 @@ func lookupRunID(t GinkgoTInterface, d *store.DB, playbook string) uint64 {
 		}
 	}
 	Fail(fmt.Sprintf("no saved run for playbook %q", playbook))
-	return 0
+	return uuid.Nil
 }
 
 var _ = Describe("Run round trip", func() {
@@ -43,6 +44,7 @@ var _ = Describe("Run round trip", func() {
 		d, _ := openTestDB(GinkgoT())
 		defer d.Close()
 		ctx := context.Background()
+		seedRunProjects(GinkgoT(), d)
 
 		t1 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 		t2 := t1.Add(time.Hour)
@@ -68,12 +70,12 @@ var _ = Describe("Run round trip", func() {
 		runs, err := d.ListRuns(ctx, 10)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(runs).To(HaveLen(1))
-		Expect(runs[0].ID).ToNot(Equal(uint64(0)))
+		Expect(runs[0].ID).ToNot(Equal(uuid.Nil))
 		full, err := d.Run(ctx, runs[0].ID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(full.ExitCode).To(Equal(0))
 		Expect(full.Success).To(BeTrue())
-		_, err = d.Run(ctx, 999999)
+		_, err = d.Run(ctx, uuid.MustParse("00000000-0000-7000-8000-000000999999"))
 		Expect(err).To(HaveOccurred())
 
 		// Only hosts seen in the recap exist; h3 never ran, so it has no row.
@@ -118,7 +120,7 @@ var _ = Describe("Run round trip", func() {
 		Expect(taskHistory[0].Status).To(Equal("changed"))
 		Expect(taskHistory[0].Diff).To(Equal("-a\n+b"))
 		Expect(taskHistory[0].RunID).To(Equal(runs[0].ID))
-		_, err = d.RunTasks(ctx, 999999)
+		_, err = d.RunTasks(ctx, uuid.MustParse("00000000-0000-7000-8000-000000999999"))
 		Expect(err).To(HaveOccurred())
 
 		// A second run must not duplicate host-run rows.
@@ -193,6 +195,7 @@ var _ = Describe("Run round trip", func() {
 		d, _ := openTestDB(GinkgoT())
 		defer d.Close()
 		ctx := context.Background()
+		seedRunProjects(GinkgoT(), d)
 		finished := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 		// Direct save: the run row is inserted with the count in one go. SaveRun
@@ -241,6 +244,7 @@ var _ = Describe("Run round trip", func() {
 		d, _ := openTestDB(GinkgoT())
 		defer d.Close()
 		ctx := context.Background()
+		seedRunProjects(GinkgoT(), d)
 		base := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
 
 		for i, status := range []string{"changed", "ok"} {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/model"
@@ -53,9 +54,19 @@ func testTarget(dir string) cfg.ProjectConfig {
 	}
 }
 
+// syncTargets persists the given project configs (and their playbooks) into
+// the store, mirroring the server's startup sync: run recording resolves the
+// project and playbook names against these rows, so every spec that records a
+// run needs them first.
+func syncTargets(t GinkgoTInterface, st *store.DB, projects ...cfg.ProjectConfig) {
+	t.Helper()
+	Expect(st.SyncProjects(context.Background(), projects)).To(Succeed())
+}
+
 var _ = Describe("Ansible", func() {
 	It("passes check mode to the executor and marks the recorded run as a check", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier")
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		var gotArgs []string
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
@@ -76,9 +87,10 @@ var _ = Describe("Ansible", func() {
 
 	It("passes the queued run's host limit to the executor and preserves it", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier-host-limit")
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		ctx := context.Background()
 		record := store.RunRecord{
-			Project: "prod", Playbook: "site", Comment: "one host", Limit: "web1",
+			Project: "prod", Playbook: "site", Limit: "web1",
 		}
 		Expect(st.CreateRun(ctx, &record)).ToNot(HaveOccurred())
 		var gotArgs []string
@@ -96,12 +108,12 @@ var _ = Describe("Ansible", func() {
 
 		run, err := st.Run(ctx, record.ID)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(run.Comment).To(Equal("one host"))
 		Expect(run.Limit).To(Equal("web1"))
 	})
 
 	It("persists the run failure with the captured display tail", func() {
 		st := testutil.OpenDB(GinkgoT(), "applier-run-error")
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
 			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
@@ -134,6 +146,7 @@ var _ = Describe("Ansible", func() {
 			}},
 		}
 		st := testutil.OpenDB(GinkgoT(), "applier-missing-inventory")
+		syncTargets(GinkgoT(), st, target)
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{target},
 			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
@@ -164,6 +177,7 @@ var _ = Describe("Ansible", func() {
 			}},
 		}
 		st := testutil.OpenDB(GinkgoT(), "applier-inline-inventory")
+		syncTargets(GinkgoT(), st, target)
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{target},
 			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
@@ -195,6 +209,7 @@ var _ = Describe("Ansible", func() {
 			}},
 		}
 		st := testutil.OpenDB(GinkgoT(), "applier")
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},
 			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
@@ -225,6 +240,7 @@ var _ = Describe("Ansible", func() {
 		core, logs := observer.New(zap.InfoLevel)
 		st := testutil.OpenDB(GinkgoT(), "applier-task-log")
 		dir := GinkgoT().TempDir()
+		syncTargets(GinkgoT(), st, testTarget(dir))
 		result := ansible_playbook_wrapper.Result{
 			Hosts: []ansible_playbook_wrapper.HostSummary{
 				{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}},
@@ -248,7 +264,8 @@ var _ = Describe("Ansible", func() {
 			}),
 			st, zap.New(core),
 		)
-		Expect(apr.Trigger(ansible_playbook_wrapper.WithRunID(context.Background(), 42), "prod", "site")).ToNot(HaveOccurred())
+		runID := uuid.New()
+		Expect(apr.Trigger(ansible_playbook_wrapper.WithRunID(context.Background(), runID), "prod", "site")).ToNot(HaveOccurred())
 
 		wantInventory := filepath.Join(dir, "inventory")
 		wantPlaybookFile := filepath.Join(dir, "site.yml")
@@ -282,7 +299,7 @@ var _ = Describe("Ansible", func() {
 		for i, want := range wants {
 			entry := entries[i]
 			fields := entry.ContextMap()
-			Expect(fields["run"]).To(Equal(uint64(42)))
+			Expect(fields["run"]).To(Equal(runID.String()))
 			Expect(fields[logging.ComponentKey]).To(Equal(logging.ComponentAnsibleRunner))
 			Expect(fields["playbook"]).To(Equal("site"))
 			Expect(fields["playbook_file"]).To(Equal(wantPlaybookFile))
@@ -337,6 +354,7 @@ var _ = Describe("Ansible", func() {
 			}},
 		}
 		st := testutil.OpenDB(GinkgoT(), "applier")
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		facts := result.Facts
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{testTarget(GinkgoT().TempDir())},

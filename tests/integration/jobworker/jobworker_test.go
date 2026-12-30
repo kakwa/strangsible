@@ -83,7 +83,11 @@ func newStore(t GinkgoTInterface) *store.DB {
 	t.Helper()
 	st := testutil.OpenDB(t, "jobworker")
 	t.Cleanup(func() { _ = st.Close() })
-	Expect(st.SyncProjects(context.Background(), []cfg.ProjectConfig{{Name: "home"}})).To(Succeed())
+	Expect(st.SyncProjects(context.Background(), []cfg.ProjectConfig{
+		{Name: "home", Playbooks: []cfg.PlaybookConfig{
+			{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
+		}},
+	})).To(Succeed())
 	return st
 }
 

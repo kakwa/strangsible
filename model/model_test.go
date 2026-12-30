@@ -163,7 +163,7 @@ var _ = Describe("SQLite round trip", func() {
 			if err != nil {
 				return uuid.Nil, err
 			}
-			if _, err := ensurePlaybook(d.gdb.WithContext(ctx), pid, rec.Playbook, ""); err != nil {
+			if err := ensurePlaybook(d.gdb.WithContext(ctx), pid, rec.Playbook, ""); err != nil {
 				return uuid.Nil, err
 			}
 			if err := d.SaveRun(ctx, in); err != nil {

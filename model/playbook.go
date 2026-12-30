@@ -21,30 +21,27 @@ type Playbook struct {
 
 func (Playbook) TableName() string { return "playbooks" }
 
-// ensurePlaybook returns the playbook ID for (projectID, playbook, inventory),
-// creating the row if it does not exist yet.
-func ensurePlaybook(tx *gorm.DB, projectID uint64, playbook, inventory string) (uint64, error) {
-	name := playbook
-	if inventory != "" {
-		name = playbook + "@" + inventory
-	}
+// ensurePlaybook creates the (projectID, name) row if it does not exist yet;
+// callers only need to know whether it succeeded. Project config validation
+// already rejects duplicate playbook names, so the name alone is unique.
+func ensurePlaybook(tx *gorm.DB, projectID uint64, playbook, inventory string) error {
 	var pb Playbook
-	err := tx.Where("project_id = ? AND name = ?", projectID, name).First(&pb).Error
+	err := tx.Where("project_id = ? AND name = ?", projectID, playbook).First(&pb).Error
 	if err == nil {
-		return pb.ID, nil
+		return nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, err
+		return err
 	}
 	pb = Playbook{
 		ProjectID: projectID,
-		Name:      name,
+		Name:      playbook,
 		Playbook:  playbook,
 		Inventory: inventory,
 		Options:   []byte("{}"),
 	}
 	if err := tx.Create(&pb).Error; err != nil {
-		return 0, fmt.Errorf("insert playbook %q: %w", name, err)
+		return fmt.Errorf("insert playbook %q: %w", playbook, err)
 	}
-	return pb.ID, nil
+	return nil
 }

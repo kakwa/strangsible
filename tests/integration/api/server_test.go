@@ -28,6 +28,7 @@ func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, .
 func newTestServer(t GinkgoTInterface) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
+	syncTestProjects(t, st)
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }

@@ -3,6 +3,7 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/model"
@@ -44,6 +45,7 @@ var _ = Describe("Ansible", func() {
 		st, dsn := openDBWithDSN(GinkgoT(), "applier-results")
 		defer st.Close()
 		ctx := context.Background()
+		syncTargets(GinkgoT(), st, testTarget(GinkgoT().TempDir()))
 		sqlDB := testutil.SQLDB(GinkgoT(), dsn)
 
 		apr := ansible_playbook_wrapper.NewAnsible(
@@ -55,15 +57,14 @@ var _ = Describe("Ansible", func() {
 		)
 		Expect(apr.Trigger(ctx, "prod", "site")).ToNot(HaveOccurred())
 
-		var runID uint64
+		var runID uuid.UUID
 		Expect(sqlDB.QueryRowContext(ctx, `SELECT id FROM runs WHERE project = $1 AND playbook = $2`, "prod", "site").Scan(&runID)).ToNot(HaveOccurred())
 		for _, tc := range []struct {
 			table string
 			where string
 		}{
 			{"host_runs", "run_id"},
-			{"task_run_results", "run_id"},
-			{"task_states", "last_run_id"},
+			{"task_runs", "run_id"},
 		} {
 			var count int
 			Expect(sqlDB.QueryRowContext(ctx,

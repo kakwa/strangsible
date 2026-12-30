@@ -42,15 +42,25 @@ var testProjects = []cfg.ProjectConfig{
 	},
 }
 
+// syncTestProjects syncs the standard test projects into the store. Runs are
+// recorded against project and playbook rows resolved by name, so every spec
+// that seeds runs needs the rows first.
+func syncTestProjects(t GinkgoTInterface, st *store.DB) {
+	t.Helper()
+	Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
+}
+
 // newProjectServer builds a server with both test projects over the store.
-func newProjectServer(st store.Store) *api.Server {
+func newProjectServer(st *store.DB) *api.Server {
+	syncTestProjects(GinkgoT(), st)
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 // seedRunAt persists one successful run for a project/playbook/host triple.
-func seedRunAt(t GinkgoTInterface, st store.Store, project, playbook, host string, started time.Time) {
+func seedRunAt(t GinkgoTInterface, st *store.DB, project, playbook, host string, started time.Time) {
 	t.Helper()
+	syncTestProjects(t, st)
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
 			Project: project, Playbook: playbook, StartedAt: started,

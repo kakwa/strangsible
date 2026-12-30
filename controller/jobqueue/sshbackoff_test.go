@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,7 +19,7 @@ import (
 // jobRowFor builds a job row whose encoded args name the given pair, the way
 // River hands job state to the error handler.
 func jobRowFor(project, playbook string) *rivertype.JobRow {
-	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: "42"})
+	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: uuid.MustParse("01940000-0000-7000-8000-000000000042")})
 	if err != nil {
 		panic(err)
 	}
@@ -32,7 +33,7 @@ type stubBackend struct {
 	staleCall int
 }
 
-func (b *stubBackend) EnqueueRun(_ context.Context, project, playbook string, _ uint64, _ bool) (string, error) {
+func (b *stubBackend) EnqueueRun(_ context.Context, project, playbook string, _ uuid.UUID, _ bool) (string, error) {
 	b.enqueued = append(b.enqueued, project+"/"+playbook)
 	return "1", nil
 }

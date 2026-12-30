@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
 	"github.com/kakwa/strangsible/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -20,6 +22,27 @@ func TestStoreIntegration(t *testing.T) {
 func openStore(t GinkgoTInterface) *store.DB {
 	t.Helper()
 	return testutil.OpenDB(t, "store")
+}
+
+// seedRunProjects syncs the projects and playbooks the run-recording specs
+// save runs against. SaveRun resolves both by name, so every name a spec
+// uses needs a row before its first SaveRun.
+func seedRunProjects(t GinkgoTInterface, d *store.DB) {
+	t.Helper()
+	Expect(d.SyncProjects(context.Background(), []cfg.ProjectConfig{
+		{Name: "home", Path: "/tmp/home", Playbooks: []cfg.PlaybookConfig{
+			{Name: "site", Inventory: "inventory.ini"},
+			{Name: "site.yml", Inventory: "inventory.ini"},
+			{Name: "common.yml", Inventory: "inventory.ini"},
+			{Name: "retry.yml", Inventory: "inventory.ini"},
+		}},
+		{Name: "other", Path: "/tmp/other", Playbooks: []cfg.PlaybookConfig{
+			{Name: "site.yml", Inventory: "inventory.ini"},
+		}},
+		{Name: "edge", Path: "/tmp/edge", Playbooks: []cfg.PlaybookConfig{
+			{Name: "site", Inventory: "inventory.ini"},
+		}},
+	})).To(Succeed())
 }
 
 func testRun(project, playbook string, finished time.Time) store.RunRecord {
@@ -43,6 +66,7 @@ var _ = Describe("Run records", func() {
 		ctx := context.Background()
 		s := openStore(GinkgoT())
 		defer s.Close()
+		seedRunProjects(GinkgoT(), s)
 
 		t1 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 		t2 := t1.Add(time.Hour)
@@ -67,7 +91,7 @@ var _ = Describe("Run records", func() {
 		full, err := s.Run(ctx, runs[0].ID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(full.ID).To(Equal(runs[0].ID))
-		_, err = s.Run(ctx, 999)
+		_, err = s.Run(ctx, uuid.MustParse("00000000-0000-7000-8000-000000000999"))
 		Expect(err).To(MatchError(store.ErrNotFound))
 
 		// Only hosts seen in the recap exist; h3 never ran, so it has no row.
@@ -119,7 +143,7 @@ var _ = Describe("Run records", func() {
 		Expect(history[0].Status).To(Equal("changed"))
 		Expect(history[0].Diff).To(Equal("-a\n+b"))
 		Expect(history[0].RunID).To(Equal(runs[0].ID))
-		_, err = s.RunTasks(ctx, 999)
+		_, err = s.RunTasks(ctx, uuid.MustParse("00000000-0000-7000-8000-000000000999"))
 		Expect(err).To(MatchError(store.ErrNotFound))
 
 		// A host sharing a prefix must not leak its task states.
@@ -186,6 +210,7 @@ var _ = Describe("Host facts", func() {
 		ctx := context.Background()
 		s := openStore(GinkgoT())
 		defer s.Close()
+		seedRunProjects(GinkgoT(), s)
 
 		facts := json.RawMessage(`{"ansible_hostname":"web1"}`)
 		in := store.RunInput{
@@ -221,6 +246,7 @@ var _ = Describe("Host last runs", func() {
 		ctx := context.Background()
 		s := openStore(GinkgoT())
 		defer s.Close()
+		seedRunProjects(GinkgoT(), s)
 
 		t1 := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
 		t2 := t1.Add(time.Hour)

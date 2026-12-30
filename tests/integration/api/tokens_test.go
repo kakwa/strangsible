@@ -21,6 +21,7 @@ import (
 // newTokenTestServer builds a server with DB-backed user and token stores.
 func newTokenTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
+	syncTestProjects(t, d)
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
 	return api.New(serverCfg,
 		&controller.Controller{Applier: apr, Store: d},

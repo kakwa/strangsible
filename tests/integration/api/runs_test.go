@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller"
@@ -24,6 +24,7 @@ var _ = Describe("Project Run Detail", func() {
 		st := testutil.OpenDB(GinkgoT(), "api-runs")
 		GinkgoT().Cleanup(func() { _ = st.Close() })
 		ctx := context.Background()
+		syncTestProjects(GinkgoT(), st)
 		Expect(st.SaveRun(ctx, store.RunInput{
 			Run: store.RunRecord{
 				Project: "home", Playbook: "site", Success: false, Hosts: 2, FailedHosts: 1,
@@ -38,23 +39,28 @@ var _ = Describe("Project Run Detail", func() {
 				{Host: "db1", Task: "Install nginx", Status: "failed", LastError: "boom"},
 			},
 		})).To(Succeed())
+		// A run of another project, to prove the detail endpoint scopes runs.
+		edgeRunID := uuid.New()
+		Expect(st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
+			ID: edgeRunID, Project: "edge", Playbook: "site",
+		}})).To(Succeed())
 		s := newProjectServer(st)
 
 		list := doGet(GinkgoT(), s, "/api/v1/projects/home/runs")
 		Expect(list.Code).To(Equal(http.StatusOK), "body %s", list.Body.String())
 		runs, _ := decodeList[struct {
-			ID          uint64 `json:"id"`
-			FailedHosts int    `json:"failed_hosts"`
+			ID          uuid.UUID `json:"id"`
+			FailedHosts int       `json:"failed_hosts"`
 		}](GinkgoT(), list.Body.Bytes())
 		Expect(runs).To(HaveLen(1), "want one run with its host counts")
 		Expect(runs[0].FailedHosts).To(Equal(1))
 
-		detail := doGet(GinkgoT(), s, "/api/v1/projects/home/runs/"+strconv.FormatUint(runs[0].ID, 10))
+		detail := doGet(GinkgoT(), s, "/api/v1/projects/home/runs/"+runs[0].ID.String())
 		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var run struct {
-			ID      uint64 `json:"id"`
-			Success bool   `json:"success"`
-			Error   string `json:"error"`
+			ID      uuid.UUID `json:"id"`
+			Success bool      `json:"success"`
+			Error   string    `json:"error"`
 			Tasks   []struct {
 				Host   string `json:"host"`
 				Task   string `json:"task"`
@@ -76,14 +82,15 @@ var _ = Describe("Project Run Detail", func() {
 		Expect(run.Tasks[1].Error).ToNot(BeEmpty())
 
 		// A run of another project is not reachable through this one.
-		Expect(doGet(GinkgoT(), s, "/api/v1/projects/home/runs/999999").Code).To(Equal(http.StatusNotFound))
+		Expect(doGet(GinkgoT(), s, "/api/v1/projects/home/runs/"+edgeRunID.String()).Code).
+			To(Equal(http.StatusNotFound))
 	})
 })
 
 type enqueueCall struct {
 	project  string
 	playbook string
-	runID    uint64
+	runID    uuid.UUID
 	check    bool
 }
 
@@ -92,7 +99,7 @@ type recordingEnqueuer struct {
 	err   error
 }
 
-func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
 	e.calls = append(e.calls, enqueueCall{project, playbook, runID, check})
 	if e.err != nil {
 		return "", e.err
@@ -100,8 +107,9 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook stri
 	return "job-1", nil
 }
 
-func newRunTestServer(t GinkgoTInterface, st store.Store, enq jobqueue.RunEnqueuer) *api.Server {
+func newRunTestServer(t GinkgoTInterface, st *store.DB, enq jobqueue.RunEnqueuer) *api.Server {
 	t.Helper()
+	syncTestProjects(t, st)
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st, Enqueuer: enq}, nil, zap.NewNop())
 }
@@ -124,23 +132,21 @@ var _ = Describe("Playbook Run Trigger", func() {
 			`{"comment":"deploy hotfix","check":true,"limit":"web1"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusAccepted), "body %s", rec.Body.String())
 		var out struct {
-			Status   string `json:"status"`
-			RunID    uint64 `json:"run_id"`
-			Project  string `json:"project"`
-			Playbook string `json:"playbook"`
-			Check    bool   `json:"check"`
-			Comment  string `json:"comment"`
-			Limit    string `json:"limit"`
+			Status   string    `json:"status"`
+			RunID    uuid.UUID `json:"run_id"`
+			Project  string    `json:"project"`
+			Playbook string    `json:"playbook"`
+			Check    bool      `json:"check"`
+			Limit    string    `json:"limit"`
 		}
 		Expect(json.Unmarshal(rec.Body.Bytes(), &out)).To(Succeed())
 		Expect(out.Status).To(Equal(store.RunStateQueued))
-		Expect(out.RunID).ToNot(BeZero())
+		Expect(out.RunID).ToNot(Equal(uuid.Nil))
 		Expect(out.Project).To(Equal("home"))
 		Expect(out.Playbook).To(Equal("site"))
 		Expect(out.Check).To(BeTrue())
-		Expect(out.Comment).To(Equal("deploy hotfix"))
 		Expect(out.Limit).To(Equal("web1"))
-		Expect(enq.calls).To(HaveLen(1), "want one home/site call for run %d with check", out.RunID)
+		Expect(enq.calls).To(HaveLen(1), "want one home/site call for run %s with check", out.RunID)
 		Expect(enq.calls[0].runID).To(Equal(out.RunID))
 		Expect(enq.calls[0].project).To(Equal("home"))
 		Expect(enq.calls[0].playbook).To(Equal("site"))
@@ -148,7 +154,6 @@ var _ = Describe("Playbook Run Trigger", func() {
 
 		record, err := st.Run(context.Background(), out.RunID)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(record.Comment).To(Equal("deploy hotfix"))
 		Expect(record.Limit).To(Equal("web1"))
 		Expect(record.JobID).To(Equal("job-1"))
 		Expect(record.State).To(Equal(store.RunStateQueued))
@@ -162,33 +167,33 @@ var _ = Describe("Playbook Run Trigger", func() {
 		list := doGet(GinkgoT(), s, siteRunsPath+"?limit=1")
 		Expect(list.Code).To(Equal(http.StatusOK), "body %s", list.Body.String())
 		runs, links := decodeList[struct {
-			ID      uint64 `json:"id"`
-			Comment string `json:"comment"`
-			Limit   string `json:"limit"`
+			ID    uuid.UUID `json:"id"`
+			Limit string    `json:"limit"`
 		}](GinkgoT(), list.Body.Bytes())
 		Expect(runs).To(HaveLen(1), "want just the triggered run")
 		Expect(runs[0].ID).To(Equal(out.RunID))
-		Expect(runs[0].Comment).To(Equal("deploy hotfix"))
 		Expect(runs[0].Limit).To(Equal("web1"))
 		Expect(links.Limit).To(Equal(1))
 		Expect(links.HasMore).To(BeTrue())
 		Expect(links.Next).ToNot(BeEmpty())
 
-		detailPath := siteRunsPath + "/" + strconv.FormatUint(out.RunID, 10)
+		detailPath := siteRunsPath + "/" + out.RunID.String()
 		detail := doGet(GinkgoT(), s, detailPath)
 		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var detailRun struct {
-			Comment string                `json:"comment"`
-			Limit   string                `json:"limit"`
-			Tasks   []store.TaskRunRecord `json:"tasks"`
+			Limit string                `json:"limit"`
+			Tasks []store.TaskRunRecord `json:"tasks"`
 		}
 		Expect(json.Unmarshal(detail.Body.Bytes(), &detailRun)).To(Succeed())
-		Expect(detailRun.Comment).To(Equal("deploy hotfix"))
 		Expect(detailRun.Limit).To(Equal("web1"))
 		Expect(detailRun.Tasks).To(BeEmpty(), "want an empty task list for a queued run")
-		Expect(doGet(GinkgoT(), s, siteRunsPath+"/999999").Code).To(Equal(http.StatusNotFound))
+		// A malformed run ID is a bad request; a well-formed but unknown one
+		// is not found.
+		Expect(doGet(GinkgoT(), s, siteRunsPath+"/999999").Code).To(Equal(http.StatusBadRequest))
 		Expect(doGet(GinkgoT(), s,
-			"/api/v1/projects/home/playbooks/other/runs/"+strconv.FormatUint(out.RunID, 10)).Code).
+			siteRunsPath+"/"+uuid.NewString()).Code).To(Equal(http.StatusNotFound))
+		Expect(doGet(GinkgoT(), s,
+			"/api/v1/projects/home/playbooks/other/runs/"+out.RunID.String()).Code).
 			To(Equal(http.StatusNotFound))
 	})
 
@@ -221,16 +226,14 @@ var _ = Describe("Host Run Trigger", func() {
 		rec := postJSON(GinkgoT(), s, path, `{"comment":"one host","limit":"ignored"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusAccepted), "body %s", rec.Body.String())
 		var out struct {
-			RunID   uint64 `json:"run_id"`
-			Comment string `json:"comment"`
-			Limit   string `json:"limit"`
+			RunID uuid.UUID `json:"run_id"`
+			Limit string    `json:"limit"`
 		}
 		Expect(json.Unmarshal(rec.Body.Bytes(), &out)).To(Succeed())
 		Expect(out.Limit).To(Equal("web1"))
-		Expect(out.Comment).To(Equal("one host"))
 
 		// A queued host run is readable immediately, before any recap exists.
-		id := strconv.FormatUint(out.RunID, 10)
+		id := out.RunID.String()
 		queued := doGet(GinkgoT(), s, path+"/"+id)
 		Expect(queued.Code).To(Equal(http.StatusOK), "body %s", queued.Body.String())
 		var queuedRun struct {
@@ -245,8 +248,8 @@ var _ = Describe("Host Run Trigger", func() {
 		hostList := doGet(GinkgoT(), s, path+"?limit=10")
 		Expect(hostList.Code).To(Equal(http.StatusOK), "body %s", hostList.Body.String())
 		listed, _ := decodeList[struct {
-			RunID  uint64 `json:"run_id"`
-			Status string `json:"status"`
+			RunID  uuid.UUID `json:"run_id"`
+			Status string    `json:"status"`
 		}](GinkgoT(), hostList.Body.Bytes())
 		Expect(listed).To(HaveLen(1), "want the queued web1 run")
 		Expect(listed[0].RunID).To(Equal(out.RunID))
@@ -264,13 +267,12 @@ var _ = Describe("Host Run Trigger", func() {
 		record, err := st.Run(context.Background(), out.RunID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(record.Limit).To(Equal("web1"))
-		Expect(record.Comment).To(Equal("one host"))
 
 		detail := doGet(GinkgoT(), s, path+"/"+id)
 		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var detailRun struct {
-			ID    uint64 `json:"id"`
-			Limit string `json:"limit"`
+			ID    uuid.UUID `json:"id"`
+			Limit string    `json:"limit"`
 			Tasks []struct {
 				Host   string `json:"host"`
 				Status string `json:"status"`
@@ -293,6 +295,7 @@ var _ = Describe("Run Task Listing", func() {
 		var record store.RunRecord
 		record.Project = "home"
 		record.Playbook = "site"
+		syncTestProjects(GinkgoT(), st)
 		Expect(st.CreateRun(ctx, &record)).To(Succeed())
 		// The run touches two hosts. A host-scoped tasks URL must return only
 		// that host's results; the playbook-scoped URL still returns all of
@@ -311,7 +314,7 @@ var _ = Describe("Run Task Listing", func() {
 			},
 		})).To(Succeed())
 		s := newRunTestServer(GinkgoT(), st, &recordingEnqueuer{})
-		id := strconv.FormatUint(record.ID, 10)
+		id := record.ID.String()
 
 		type taskRow struct {
 			ID     uint64 `json:"id"`

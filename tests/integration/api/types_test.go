@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 )
 
@@ -19,7 +20,7 @@ type playbookInfo struct {
 	Playbook         string     `json:"playbook"`
 	Inventory        string     `json:"inventory"`
 	LastStatus       string     `json:"last_status,omitempty"`
-	LastRunID        uint64     `json:"last_run_id,omitempty"`
+	LastRunID        uuid.UUID  `json:"last_run_id,omitempty"`
 	LastRunAt        *time.Time `json:"last_run_at,omitempty"`
 	Hosts            int        `json:"hosts"`
 	FailedHosts      int        `json:"failed_hosts"`

@@ -65,7 +65,7 @@ var _ = Describe("Host List With Queued Runs", func() {
 		seedRunAt(GinkgoT(), st, "home", "site", "web-01", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
 		Expect(st.SaveRun(context.Background(), store.RunInput{
 			Run: store.RunRecord{
-				Project: "home", Playbook: "adhoc", Limit: "web-01",
+				Project: "home", Playbook: "other", Limit: "web-01",
 				StartedAt: time.Date(2026, 11, 24, 13, 0, 0, 0, time.UTC),
 				State:     store.RunStateQueued,
 			},
@@ -76,10 +76,10 @@ var _ = Describe("Host List With Queued Runs", func() {
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		hosts, _ := decodeList[store.HostRecord](GinkgoT(), rec.Body.Bytes())
 		Expect(hosts).To(HaveLen(1))
-		adhoc, ok := hosts[0].LastRuns["adhoc"]
-		Expect(ok).To(BeTrue(), "last_runs[adhoc] missing: %+v", hosts[0].LastRuns)
-		Expect(adhoc.Status).To(Equal(store.RunStateQueued))
+		queued, ok := hosts[0].LastRuns["other"]
+		Expect(ok).To(BeTrue(), "last_runs[other] missing: %+v", hosts[0].LastRuns)
+		Expect(queued.Status).To(Equal(store.RunStateQueued))
 		Expect(hosts[0].LastRun).ToNot(BeNil())
-		Expect(hosts[0].LastRun.RunID).To(Equal(adhoc.RunID))
+		Expect(hosts[0].LastRun.RunID).To(Equal(queued.RunID))
 	})
 })

@@ -28,13 +28,13 @@ type runTriggerRequest struct {
 // runTriggerResponse confirms that a run record was created and its queue job
 // was inserted.
 type runTriggerResponse struct {
-	Status   string `json:"status"`
+	Status   string    `json:"status"`
 	RunID    uuid.UUID `json:"run_id"`
-	Project  string `json:"project"`
-	Playbook string `json:"playbook"`
-	Check    bool   `json:"check,omitempty"`
-	Comment  string `json:"comment,omitempty"`
-	Limit    string `json:"limit,omitempty"`
+	Project  string    `json:"project"`
+	Playbook string    `json:"playbook"`
+	Check    bool      `json:"check,omitempty"`
+	Comment  string    `json:"comment,omitempty"`
+	Limit    string    `json:"limit,omitempty"`
 }
 
 // bindRunTrigger decodes an optional JSON body. Missing bodies are valid; a

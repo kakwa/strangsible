@@ -13,12 +13,12 @@ import (
 // TaskRun is one task result of one run, append-only. The latest state of a
 // task on a host is derived by taking the newest TaskRun row per (host, task).
 type TaskRun struct {
-	ID         uint64     `gorm:"primaryKey"`
-	RunID      uuid.UUID  `gorm:"type:uuid;index"`
-	HostID     uint64     `gorm:"index"`
-	Task       string     `gorm:"size:512"`
+	ID         uint64    `gorm:"primaryKey"`
+	RunID      uuid.UUID `gorm:"type:uuid;index"`
+	HostID     uint64    `gorm:"index"`
+	Task       string    `gorm:"size:512"`
 	Status     string
-	Diff       string     `gorm:"type:text"`
+	Diff       string `gorm:"type:text"`
 	Error      string
 	FinishedAt time.Time
 	Run        *RunRecord `gorm:"foreignKey:RunID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`

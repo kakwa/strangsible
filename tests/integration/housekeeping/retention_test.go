@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/housekeeping"
 	"github.com/kakwa/strangsible/model"
@@ -20,7 +21,7 @@ func TestHousekeepingIntegration(t *testing.T) {
 	RunSpecs(t, "Housekeeping Integration Suite")
 }
 
-func seedRun(t GinkgoTInterface, st *store.DB, id uint64, project string, finished time.Time) {
+func seedRun(t GinkgoTInterface, st *store.DB, id uuid.UUID, project string, finished time.Time) {
 	t.Helper()
 	run := store.RunRecord{
 		ID: id, Project: project, Playbook: "site",
@@ -28,7 +29,7 @@ func seedRun(t GinkgoTInterface, st *store.DB, id uint64, project string, finish
 		State: store.RunStateCompleted, Success: true,
 	}
 	if err := st.SaveRun(context.Background(), store.RunInput{Run: run}); err != nil {
-		Fail(fmt.Sprintf("SaveRun(%d) error: %v", id, err))
+		Fail(fmt.Sprintf("SaveRun(%s) error: %v", id, err))
 	}
 }
 
@@ -38,10 +39,18 @@ var _ = Describe("Retention", func() {
 		defer st.Close()
 		now := time.Now().UTC()
 
-		seedRun(GinkgoT(), st, 1, "home", now.Add(-72*time.Hour))
-		seedRun(GinkgoT(), st, 2, "home", now.Add(-time.Hour))
-		seedRun(GinkgoT(), st, 3, "edge", now.Add(-2*time.Hour))
-		seedRun(GinkgoT(), st, 4, "edge", now.Add(-time.Hour))
+		// SaveRun resolves the project and playbook by name, so seed the rows
+		// the runs below refer to.
+		Expect(st.SyncProjects(context.Background(), []cfg.ProjectConfig{
+			{Name: "home", Playbooks: []cfg.PlaybookConfig{{Name: "site", Inventory: "inventory.ini"}}},
+			{Name: "edge", Playbooks: []cfg.PlaybookConfig{{Name: "site", Inventory: "inventory.ini"}}},
+		})).To(Succeed())
+
+		id1, id2, id3, id4 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		seedRun(GinkgoT(), st, id1, "home", now.Add(-72*time.Hour))
+		seedRun(GinkgoT(), st, id2, "home", now.Add(-time.Hour))
+		seedRun(GinkgoT(), st, id3, "edge", now.Add(-2*time.Hour))
+		seedRun(GinkgoT(), st, id4, "edge", now.Add(-time.Hour))
 
 		projects := []cfg.ProjectConfig{
 			{Name: "home"},
@@ -56,7 +65,7 @@ var _ = Describe("Retention", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(runs).To(HaveLen(2), "remaining runs = %v, want home #2 and edge #4", runs)
 		for _, r := range runs {
-			Expect([]uint64{2, 4}).To(ContainElement(r.ID), "unexpected remaining run %d", r.ID)
+			Expect([]uuid.UUID{id2, id4}).To(ContainElement(r.ID), "unexpected remaining run %s", r.ID)
 		}
 	})
 

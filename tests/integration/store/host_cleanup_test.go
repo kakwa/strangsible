@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-func seedHostRun(t GinkgoTInterface, st *store.DB, id uint64, project string, finished time.Time, hosts []string) {
+func seedHostRun(t GinkgoTInterface, st *store.DB, id uuid.UUID, project string, finished time.Time, hosts []string) {
 	t.Helper()
 	run := testRun(project, "site", finished)
 	run.ID = id
@@ -31,13 +32,14 @@ var _ = Describe("Host pruning", func() {
 		st := openStore(GinkgoT())
 		defer st.Close()
 		ctx := context.Background()
+		seedRunProjects(GinkgoT(), st)
 		now := time.Now().UTC()
 
 		// home/old was last seen 72h ago (stale past the 24h delay), home/recent
 		// 1h ago (fresh), and edge/old 72h ago but in another project.
-		seedHostRun(GinkgoT(), st, 1, "home", now.Add(-72*time.Hour), []string{"old", "recent"})
-		seedHostRun(GinkgoT(), st, 2, "home", now.Add(-time.Hour), []string{"recent"})
-		seedHostRun(GinkgoT(), st, 3, "edge", now.Add(-72*time.Hour), []string{"old"})
+		seedHostRun(GinkgoT(), st, uuid.MustParse("01940000-0000-7000-8000-000000000001"), "home", now.Add(-72*time.Hour), []string{"old", "recent"})
+		seedHostRun(GinkgoT(), st, uuid.MustParse("01940000-0000-7000-8000-000000000002"), "home", now.Add(-time.Hour), []string{"recent"})
+		seedHostRun(GinkgoT(), st, uuid.MustParse("01940000-0000-7000-8000-000000000003"), "edge", now.Add(-72*time.Hour), []string{"old"})
 
 		removed, err := st.PruneHosts(ctx, "home", 24*time.Hour)
 		Expect(err).ToNot(HaveOccurred())

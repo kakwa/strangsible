@@ -41,6 +41,7 @@ var _ = Describe("Playbook Host Counts", func() {
 	It("reports host and failed-host counts per playbook", func() {
 		st := testutil.OpenDB(GinkgoT(), "playbook-host-counts")
 		finished := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+		syncTestProjects(GinkgoT(), st)
 		Expect(st.SaveRun(context.Background(), store.RunInput{
 			Run: store.RunRecord{
 				Project: "home", Playbook: "site", StartedAt: finished.Add(-time.Minute),
@@ -82,6 +83,7 @@ var _ = Describe("Playbook Unreachable Status", func() {
 				FinishedAt: finished, ExitCode: 4, Success: false,
 				Hosts: 3, FailedHosts: 1, UnreachableHosts: 1},
 		}
+		syncTestProjects(GinkgoT(), st)
 		for _, r := range runs {
 			Expect(st.SaveRun(context.Background(), store.RunInput{Run: r})).To(Succeed())
 		}

@@ -3,6 +3,7 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/tests/testutil"
 
@@ -32,6 +33,7 @@ var _ = Describe("Ansible", func() {
 	It("runs every target in sorted order and records a run for each", func() {
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "applier")
+		syncTargets(GinkgoT(), st, namedTarget("zeta", GinkgoT().TempDir()), namedTarget("alpha", GinkgoT().TempDir()))
 		executed := make(chan string, 4)
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("zeta", GinkgoT().TempDir()), namedTarget("alpha", GinkgoT().TempDir())},
@@ -60,7 +62,8 @@ var _ = Describe("Ansible", func() {
 	It("marks the run in-flight while the executor runs and surfaces the runner error", func() {
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "applier")
-		id := uint64(42)
+		syncTargets(GinkgoT(), st, namedTarget("prod", GinkgoT().TempDir()))
+		id := uuid.New()
 		Expect(st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
 			ID: id, Project: "prod", Playbook: "site", State: store.RunStateQueued,
 		}})).ToNot(HaveOccurred())
@@ -95,7 +98,8 @@ var _ = Describe("Ansible", func() {
 	It("records a cancelled run when the run context is cancelled", func() {
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "applier")
-		id := uint64(7)
+		syncTargets(GinkgoT(), st, namedTarget("prod", GinkgoT().TempDir()))
+		id := uuid.New()
 		Expect(st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
 			ID: id, Project: "prod", Playbook: "site", State: store.RunStateQueued,
 		}})).ToNot(HaveOccurred())
@@ -120,6 +124,7 @@ var _ = Describe("Ansible", func() {
 	It("creates host rows only for the hosts reported in the recap", func() {
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "applier")
+		syncTargets(GinkgoT(), st, namedTarget("prod", GinkgoT().TempDir()))
 		apr := ansible_playbook_wrapper.NewAnsible(
 			[]cfg.ProjectConfig{namedTarget("prod", GinkgoT().TempDir())},
 			executorFunc(func(context.Context, string, string, string, bool, ...string) (ansible_playbook_wrapper.Result, error) {

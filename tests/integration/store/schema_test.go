@@ -38,24 +38,34 @@ var _ = Describe("Schema", func() {
 		}}
 		Expect(d.SyncProjects(ctx, projects)).To(Succeed())
 
-		var path, options, playbooks, settings string
-		Expect(conn.QueryRow(`SELECT path, options::text, playbooks::text, settings::text
-			FROM projects WHERE name = 'home'`).Scan(&path, &options, &playbooks, &settings)).To(Succeed())
+		var path, options, settings string
+		Expect(conn.QueryRow(`SELECT path, options::text, settings::text
+			FROM projects WHERE name = 'home'`).Scan(&path, &options, &settings)).To(Succeed())
 		Expect(path).To(Equal("/tmp/home"))
 		assertContains(GinkgoT(), options, `"User":"root"`)
-		assertContains(GinkgoT(), playbooks, `"Name":"site"`)
 		assertContains(GinkgoT(), settings, `"path":"/tmp/home"`)
 
-		// A second load overwrites the row rather than appending to it.
+		// The playbooks live in their own table now, one row per configured
+		// playbook of the project.
+		var pbName string
+		Expect(conn.QueryRow(`SELECT p.name FROM playbooks p
+			JOIN projects c ON c.id = p.project_id
+			WHERE c.name = 'home'`).Scan(&pbName)).To(Succeed())
+		Expect(pbName).To(Equal("site"))
+
+		// A second load overwrites the row rather than appending to it, and
+		// drops the playbooks the file no longer configures.
 		projects[0].Path = "/tmp/other"
 		projects[0].Playbooks = nil
 		Expect(d.SyncProjects(ctx, projects)).To(Succeed())
-		Expect(conn.QueryRow(`SELECT path, playbooks::text FROM projects WHERE name = 'home'`).
-			Scan(&path, &playbooks)).To(Succeed())
+		Expect(conn.QueryRow(`SELECT path FROM projects WHERE name = 'home'`).
+			Scan(&path)).To(Succeed())
 		Expect(path).To(Equal("/tmp/other"))
-		Expect(playbooks).To(Equal("[]"))
-
 		var count int
+		Expect(conn.QueryRow(`SELECT COUNT(*) FROM playbooks p
+			JOIN projects c ON c.id = p.project_id
+			WHERE c.name = 'home'`).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
 		// The project membership layer is gone: there is no project_members
 		// table left.
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
@@ -88,13 +98,19 @@ var _ = Describe("Schema", func() {
 		defer d.Close()
 		conn := testutil.SQLDB(GinkgoT(), dsn)
 
-		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "home", Path: "/tmp/home"}})).To(Succeed())
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{
+			Name: "home", Path: "/tmp/home",
+			Playbooks: []cfg.PlaybookConfig{
+				{Name: "site.yml", Playbook: "site.yml", Inventory: "inventory.ini"},
+				{Name: "other.yml", Playbook: "other.yml", Inventory: "inventory.ini"},
+			},
+		}})).To(Succeed())
 
 		save := func(playbook string, finished time.Time) {
 			GinkgoT().Helper()
 			Expect(d.SaveRun(ctx, store.RunInput{
 				Run: store.RunRecord{
-					Project: "home", Playbook: playbook, Inventory: "hosts.ini",
+					Project: "home", Playbook: playbook,
 					Check: true, StartedAt: finished.Add(-time.Minute), FinishedAt: finished,
 				},
 				Hosts: []store.HostRunRecord{{Host: "web1", Status: "changed", Ok: 2, Changed: 1}},
@@ -131,10 +147,10 @@ var _ = Describe("Schema", func() {
 		Expect(changed).To(Equal(1))
 		testutil.AssertJSONEqual(GinkgoT(), json.RawMessage(facts), json.RawMessage(`{"os":"linux"}`))
 
-		// task_run_results is append-only: the same task name reappears in every
+		// task_runs is append-only: the same task name reappears in every
 		// run of the host's context.
 		var taskRows int
-		Expect(conn.QueryRow(`SELECT COUNT(*) FROM task_run_results tr
+		Expect(conn.QueryRow(`SELECT COUNT(*) FROM task_runs tr
 			JOIN hosts h ON h.id = tr.host_id
 			WHERE h.name = 'web1' AND tr.task = 'install nginx'`).Scan(&taskRows)).To(Succeed())
 		Expect(taskRows).To(Equal(2))

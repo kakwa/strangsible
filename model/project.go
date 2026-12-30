@@ -78,14 +78,40 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 		}
 	}
 	for _, pb := range t.Playbooks {
-		if _, err := ensurePlaybook(tx, project.ID, pb.Name, pb.Inventory); err != nil {
+		if err := ensurePlaybook(tx, project.ID, pb.Name, pb.Inventory); err != nil {
 			return err
 		}
+	}
+	if err := deleteStalePlaybooks(tx, project.ID, t.Playbooks); err != nil {
+		return err
 	}
 	if err := d.syncSSHKeys(tx, project.ID, t.SSHKeys); err != nil {
 		return err
 	}
 	return d.syncGitHostKeys(tx, project.ID, t.Git.HostKeys)
+}
+
+// deleteStalePlaybooks drops the project's playbook rows that the file no
+// longer configures, so a reload cannot leave stale playbooks behind. The
+// hosts of a removed playbook go with it through the foreign key.
+func deleteStalePlaybooks(tx *gorm.DB, projectID uint64, playbooks []cfg.PlaybookConfig) error {
+	kept := make(map[string]struct{}, len(playbooks))
+	for _, pb := range playbooks {
+		kept[pb.Name] = struct{}{}
+	}
+	var existing []Playbook
+	if err := tx.Where("project_id = ?", projectID).Find(&existing).Error; err != nil {
+		return err
+	}
+	for _, pb := range existing {
+		if _, ok := kept[pb.Name]; ok {
+			continue
+		}
+		if err := tx.Delete(&Playbook{}, "id = ?", pb.ID).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteStaleProjects drops projects removed from the file, with their

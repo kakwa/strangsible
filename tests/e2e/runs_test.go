@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/jobqueue"
 	store "github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
@@ -19,23 +20,21 @@ var _ = Describe("Run Triggers", func() {
 		auth := sessionAuth(s.login(GinkgoT(), "runner", "runner-pw"))
 
 		resp := s.post(GinkgoT(), siteRuns,
-			`{"comment":"deploy hotfix","check":true,"limit":"web1"}`, auth)
+			`{"check":true,"limit":"web1"}`, auth)
 		Expect(resp.Status).To(Equal(http.StatusAccepted), "body %s", resp.Body)
 		trig := decodeJSON[struct {
-			Status   string `json:"status"`
-			RunID    uint64 `json:"run_id"`
-			Project  string `json:"project"`
-			Playbook string `json:"playbook"`
-			Check    bool   `json:"check"`
-			Comment  string `json:"comment"`
-			Limit    string `json:"limit"`
+			Status   string    `json:"status"`
+			RunID    uuid.UUID `json:"run_id"`
+			Project  string    `json:"project"`
+			Playbook string    `json:"playbook"`
+			Check    bool      `json:"check"`
+			Limit    string    `json:"limit"`
 		}](GinkgoT(), resp.Body)
 		Expect(trig.Status).To(Equal(store.RunStateQueued))
-		Expect(trig.RunID).ToNot(BeZero())
+		Expect(trig.RunID).ToNot(Equal(uuid.Nil))
 		Expect(trig.Project).To(Equal("home"))
 		Expect(trig.Playbook).To(Equal("site"))
 		Expect(trig.Check).To(BeTrue())
-		Expect(trig.Comment).To(Equal("deploy hotfix"))
 		Expect(trig.Limit).To(Equal("web1"))
 
 		// The queue was handed the run.
@@ -47,7 +46,6 @@ var _ = Describe("Run Triggers", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(record.State).To(Equal(store.RunStateQueued))
 		Expect(record.JobID).To(Equal("job-1"))
-		Expect(record.Comment).To(Equal("deploy hotfix"))
 		Expect(record.Limit).To(Equal("web1"))
 		Expect(record.Check).To(BeTrue())
 
@@ -56,10 +54,9 @@ var _ = Describe("Run Triggers", func() {
 		Expect(resp.Status).To(Equal(http.StatusOK), "body %s", resp.Body)
 		history := decodeJSON[struct {
 			Data []struct {
-				ID       uint64 `json:"id"`
-				Playbook string `json:"playbook"`
-				State    string `json:"state"`
-				Comment  string `json:"comment"`
+				ID       uuid.UUID `json:"id"`
+				Playbook string    `json:"playbook"`
+				State    string    `json:"state"`
 			} `json:"data"`
 		}](GinkgoT(), resp.Body)
 		Expect(history.Data).To(HaveLen(1))

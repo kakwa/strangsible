@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/auth"
 	cfg "github.com/kakwa/strangsible/config"
@@ -62,7 +63,7 @@ func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, .
 type enqueueCall struct {
 	project  string
 	playbook string
-	runID    uint64
+	runID    uuid.UUID
 	check    bool
 }
 
@@ -73,7 +74,7 @@ type recordingEnqueuer struct {
 	err   error
 }
 
-func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
 	e.calls = append(e.calls, enqueueCall{project, playbook, runID, check})
 	if e.err != nil {
 		return "", e.err

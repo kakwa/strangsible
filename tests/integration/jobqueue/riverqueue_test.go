@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller/jobqueue"
 	"github.com/kakwa/strangsible/tests/testutil"
 	"github.com/riverqueue/river"
@@ -31,7 +32,7 @@ func TestJobQueueIntegration(t *testing.T) {
 
 // openTestClient opens the queue against a private, freshly created database
 // so the test never contends with (or steals jobs from) another River client.
-func openTestClient(t GinkgoTInterface, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error) *jobqueue.Client {
+func openTestClient(t GinkgoTInterface, workers int, run func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error) *jobqueue.Client {
 	t.Helper()
 	dsn := testutil.TestDSN(t, "river")
 	c, err := jobqueue.Open(context.Background(), dsn, workers, run, zap.NewNop())
@@ -49,29 +50,30 @@ var _ = Describe("PlaybookRunArgs", func() {
 var _ = Describe("PlaybookWorker", func() {
 	It("forwards the job arguments to the run function", func() {
 		var gotTarget, gotPlaybook string
-		var gotRunID uint64
+		var gotRunID uuid.UUID
 		var gotCheck bool
+		wantRunID := uuid.New()
 		w := &jobqueue.PlaybookWorker{
-			RunWithID: func(_ context.Context, project, playbook string, runID uint64, check bool) error {
+			RunWithID: func(_ context.Context, project, playbook string, runID uuid.UUID, check bool) error {
 				gotTarget, gotPlaybook, gotRunID, gotCheck = project, playbook, runID, check
 				return nil
 			},
 		}
 		job := &river.Job[jobqueue.PlaybookRunArgs]{Args: jobqueue.PlaybookRunArgs{
-			Project: "home", Playbook: "site.yml", RunID: 7, Check: true,
+			Project: "home", Playbook: "site.yml", RunID: wantRunID, Check: true,
 		}}
 		Expect(w.Work(context.Background(), job)).To(Succeed())
 		Expect(gotTarget).To(Equal("home"))
 		Expect(gotPlaybook).To(Equal("site.yml"))
-		Expect(gotRunID).To(Equal(uint64(7)))
+		Expect(gotRunID).To(Equal(wantRunID))
 		Expect(gotCheck).To(BeTrue())
 	})
 
 	It("propagates errors from the run function so River can retry", func() {
 		boom := errors.New("boom")
-		w := &jobqueue.PlaybookWorker{RunWithID: func(context.Context, string, string, uint64, bool) error { return boom }}
+		w := &jobqueue.PlaybookWorker{RunWithID: func(context.Context, string, string, uuid.UUID, bool) error { return boom }}
 		job := &river.Job[jobqueue.PlaybookRunArgs]{Args: jobqueue.PlaybookRunArgs{
-			Project: "home", Playbook: "site.yml", RunID: 7, Check: true,
+			Project: "home", Playbook: "site.yml", RunID: uuid.New(), Check: true,
 		}}
 		err := w.Work(context.Background(), job)
 		Expect(errors.Is(err, boom)).To(BeTrue())
@@ -80,7 +82,7 @@ var _ = Describe("PlaybookWorker", func() {
 	It("treats a worker without a run function as a misconfiguration, not a retryable error", func() {
 		w := &jobqueue.PlaybookWorker{}
 		job := &river.Job[jobqueue.PlaybookRunArgs]{Args: jobqueue.PlaybookRunArgs{
-			Project: "home", Playbook: "site.yml", RunID: 7, Check: true,
+			Project: "home", Playbook: "site.yml", RunID: uuid.New(), Check: true,
 		}}
 		Expect(w.Work(context.Background(), job)).To(HaveOccurred())
 	})
@@ -93,16 +95,16 @@ var _ = Describe("Client", func() {
 		ctx := context.Background()
 
 		calls := make(chan [2]string, 16)
-		c := openTestClient(GinkgoT(), 2, func(_ context.Context, project, playbook string, _ uint64, _ bool) error {
+		c := openTestClient(GinkgoT(), 2, func(_ context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
 			calls <- [2]string{project, playbook}
 			return nil
 		})
 
-		jobID, err := c.EnqueueRun(ctx, "t1", "pb1", 11, false)
+		jobID, err := c.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = strconv.ParseInt(jobID, 10, 64)
 		Expect(err).ToNot(HaveOccurred())
-		_, err = c.EnqueueRun(ctx, "t2", "pb2", 12, false)
+		_, err = c.EnqueueRun(ctx, "t2", "pb2", uuid.New(), false)
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(c.Start(ctx)).To(Succeed())
@@ -129,12 +131,12 @@ var _ = Describe("Client", func() {
 		ctx := context.Background()
 
 		attempts := make(chan struct{}, 16)
-		c := openTestClient(GinkgoT(), 1, func(context.Context, string, string, uint64, bool) error {
+		c := openTestClient(GinkgoT(), 1, func(context.Context, string, string, uuid.UUID, bool) error {
 			attempts <- struct{}{}
 			return errors.New("always fails")
 		})
 
-		_, err := c.EnqueueRun(ctx, "t1", "pb1", 13, false)
+		_, err := c.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(c.Start(ctx)).To(Succeed())
 
@@ -160,7 +162,7 @@ var _ = Describe("Client", func() {
 
 		started := make(chan struct{}, 8)
 		release := make(chan struct{})
-		c := openTestClient(GinkgoT(), 1, func(ctx context.Context, _, _ string, _ uint64, _ bool) error {
+		c := openTestClient(GinkgoT(), 1, func(ctx context.Context, _, _ string, _ uuid.UUID, _ bool) error {
 			started <- struct{}{}
 			select {
 			case <-release:
@@ -170,7 +172,7 @@ var _ = Describe("Client", func() {
 			return nil
 		})
 
-		_, err := c.EnqueueRun(ctx, "t1", "pb1", 21, false)
+		_, err := c.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(c.Start(ctx)).To(Succeed())
 
@@ -183,16 +185,16 @@ var _ = Describe("Client", func() {
 
 		// The pair is marked in flight: a second run of it is rejected while
 		// the first is still working.
-		_, err = c.EnqueueRun(ctx, "t1", "pb1", 22, false)
+		_, err = c.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
 		Expect(errors.Is(err, jobqueue.ErrRunInFlight)).To(BeTrue(), "want ErrRunInFlight, got %v", err)
 		// A different pair is unaffected.
-		_, err = c.EnqueueRun(ctx, "t2", "pb1", 23, false)
+		_, err = c.EnqueueRun(ctx, "t2", "pb1", uuid.New(), false)
 		Expect(err).ToNot(HaveOccurred())
 
 		// Once the run finishes its mark is released and the pair is free.
 		close(release)
 		Eventually(func() error {
-			_, err := c.EnqueueRun(ctx, "t1", "pb1", 24, false)
+			_, err := c.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
 			return err
 		}, "30s", "100ms").Should(Succeed(), "the pair should be free after the run finishes")
 
@@ -205,7 +207,7 @@ var _ = Describe("Client", func() {
 var _ = Describe("Open", func() {
 	It("returns an error against an unreachable database", func() {
 		_, err := jobqueue.Open(context.Background(), "postgres://nobody:nothing@127.0.0.1:1/strangsible", 1,
-			func(context.Context, string, string, uint64, bool) error { return nil }, zap.NewNop())
+			func(context.Context, string, string, uuid.UUID, bool) error { return nil }, zap.NewNop())
 		Expect(err).To(HaveOccurred())
 	})
 })
