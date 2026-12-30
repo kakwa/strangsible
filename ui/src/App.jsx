@@ -48,7 +48,7 @@ import { HostViewRoute } from './HostView'
 import { NotificationTray } from './NotificationTray'
 import { PlaybookView } from './PlaybookView'
 import { PlaybooksList } from './PlaybooksList'
-import { RunViewRoute } from './RunView'
+import { RunView } from './RunView'
 import { HostKeysList } from './HostKeysList'
 import { SSHKeysList } from './SSHKeysList'
 import { SecretsList } from './SecretsList'
@@ -93,22 +93,6 @@ function sectionFromPath(pathname) {
   // /api-spec instead of /api: the dev server proxies /api/* to the backend.
   if (pathname === '/api-spec') return { section: 'API', selectedHost: null }
   return { section: 'Dashboard', selectedHost: null }
-}
-
-// PlaybookViewRoute reads the playbook name from the URL so the page can be
-// deep-linked and bookmarked like the other single-item screens.
-function PlaybookViewRoute({ runHref, onBack }) {
-  const { playbook } = useParams()
-  const params = useSearchParams()[0]
-  const project = params.get('project') || ''
-  return (
-    <PlaybookView
-      project={project}
-      playbook={playbook}
-      runHref={runHref}
-      onBack={onBack}
-    />
-  )
 }
 
 export default function App() {
@@ -607,7 +591,7 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/playbooks/:playbook"
                 element={
-                  <PlaybookViewRoute
+                  <PlaybookView
                     runHref={runHref}
                     onBack={() => navigate(withScope('/playbooks'))}
                   />
@@ -616,7 +600,7 @@ function AppInner({ me, onLogout }) {
               <Route
                 path="/runs/:run"
                 element={
-                  <RunViewRoute
+                  <RunView
                     project={selectedProject}
                     playbooks={playbooks}
                     loading={playbooksPage.loading || !scopeLoaded}

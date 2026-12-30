@@ -508,7 +508,6 @@ func jobRowFor(project, playbook string) *rivertype.JobRow {
 
 type stubBackend struct {
 	enqueued  []string
-	canceled  []string
 	staleMax  time.Duration
 	staleCall int
 }
@@ -516,11 +515,6 @@ type stubBackend struct {
 func (b *stubBackend) EnqueueRun(_ context.Context, project, playbook string, _ uuid.UUID, _ bool) (string, error) {
 	b.enqueued = append(b.enqueued, project+"/"+playbook)
 	return "1", nil
-}
-
-func (b *stubBackend) CancelRun(_ context.Context, jobID string) error {
-	b.canceled = append(b.canceled, jobID)
-	return nil
 }
 
 func (b *stubBackend) CancelStale(_ context.Context, maxAge time.Duration) (int64, error) {

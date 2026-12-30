@@ -95,7 +95,6 @@ func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArg
 // backend is the common surface of the PostgreSQL and SQLite River clients.
 type backend interface {
 	EnqueueRun(context.Context, string, string, uuid.UUID, bool) (string, error)
-	CancelRun(context.Context, string) error
 	CancelStale(context.Context, time.Duration) (int64, error)
 	Start(context.Context) error
 	Stop(context.Context) error
@@ -441,15 +440,6 @@ func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook st
 	return strconv.FormatInt(res.Job.ID, 10), nil
 }
 
-func (b *riverBackend[TTx]) CancelRun(ctx context.Context, jobID string) error {
-	id, err := strconv.ParseInt(jobID, 10, 64)
-	if err != nil {
-		return fmt.Errorf("riverqueue: invalid job ID %q: %w", jobID, err)
-	}
-	_, err = b.client.JobCancel(ctx, id)
-	return err
-}
-
 func (b *riverBackend[TTx]) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
 	ids, err := b.queryStale(ctx, maxAge)
 	if err != nil {
@@ -525,12 +515,6 @@ func (c *Client) releaseRun(project, playbook string) {
 		c.logger.Errorw("releasing an unmarked in-flight run",
 			"project", project, "playbook", playbook)
 	}
-}
-
-// CancelRun marks a queued or running job canceled; for running jobs River cancels the worker's context, which the
-// applier observes and uses to finalize the run record as canceled.
-func (c *Client) CancelRun(ctx context.Context, jobID string) error {
-	return c.backend.CancelRun(ctx, jobID)
 }
 
 // Start begins fetching and working queued playbook runs. Canceling ctx later

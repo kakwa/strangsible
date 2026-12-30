@@ -105,7 +105,6 @@ type Manager struct {
 
 	mu       sync.Mutex
 	slots    []*slot
-	jobs     map[int]int64 // in-flight runs per slot id
 	rr       int
 	stopping bool
 	down     chan struct{}
@@ -131,7 +130,6 @@ func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string
 		projectConfig: projectConfig,
 		ctx:           ctx,
 		logger:        logging.WithComponent(logger, logging.ComponentWorkerManager),
-		jobs:          map[int]int64{},
 		down:          make(chan struct{}),
 		stopCh:        make(chan struct{}),
 	}
@@ -243,17 +241,6 @@ func (m *Manager) addSlot(s *slot) error {
 	s.workerLog(m.logger).Infow("worker started",
 		"pid", pid, "socket", s.socket, "project", s.project)
 	return nil
-}
-
-// slotList returns the slot slice, fixed after NewManager; take m.mu to read
-// or change any slot's mutable fields.
-func (m *Manager) slotList() []*slot {
-	return m.slots
-}
-
-// snapshot copies the slot's mutable fields; the caller must hold m.mu.
-func (s *slot) snapshot() (cli *Client, cmd *exec.Cmd, restarts int) {
-	return s.cli, s.cmd, s.restarts
 }
 
 // slotManifest clones the project's base policy, adding this worker's private scratch and runtime directories; the
@@ -522,9 +509,9 @@ func (m *Manager) supervise(ctx context.Context) {
 // checkHealth pings every live worker; one that does not answer pingFailuresToKill times in a row is killed and
 // restarted by its watch goroutine. A ping forgives the slot's failures after failureReset of uptime.
 func (m *Manager) checkHealth() {
-	for _, s := range m.slotList() {
+	for _, s := range m.slots {
 		m.mu.Lock()
-		cli, cmd, _ := s.snapshot()
+		cli, cmd := s.cli, s.cmd
 		m.mu.Unlock()
 		if cli == nil || cmd == nil {
 			continue // dead, stopping, or (re)spawning
@@ -562,13 +549,13 @@ func (m *Manager) checkHealth() {
 	}
 }
 
-// pickSlot returns the next live round-robin slot that can serve the project, counting its new in-flight run; nil
-// when none is left. Pinned workers serve only their project; shared-pool slots (no project) serve everything.
-func (m *Manager) pickSlot(project string) (*slot, *Client) {
+// pickSlot returns the next live round-robin worker client that can serve the project, or nil when none is left.
+// Pinned workers serve only their project; shared-pool slots (no project) serve everything.
+func (m *Manager) pickSlot(project string) *Client {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopping || len(m.slots) == 0 {
-		return nil, nil
+		return nil
 	}
 	n := len(m.slots)
 	for i := 0; i < n; i++ {
@@ -580,25 +567,19 @@ func (m *Manager) pickSlot(project string) (*slot, *Client) {
 			continue
 		}
 		m.rr = (m.rr + i + 1) % n
-		m.jobs[c.id]++
-		return c, c.cli
+		return c.cli
 	}
-	return nil, nil
+	return nil
 }
 
 func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, args ...string) (ansible.Result, error) {
-	s, cli := m.pickSlot(project)
+	cli := m.pickSlot(project)
 	if cli == nil {
 		if m.projects != nil {
 			return ansible.Result{}, fmt.Errorf("no worker available for project %q", project)
 		}
 		return ansible.Result{}, fmt.Errorf("no workers available")
 	}
-	defer func() {
-		m.mu.Lock()
-		m.jobs[s.id]--
-		m.mu.Unlock()
-	}()
 
 	return cli.RunPlaybook(ctx, project, scope, workingDir, externalFacts, args...)
 }

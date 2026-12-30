@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  asArray,
   asObject,
   normalizeHosts,
   normalizePlaybooks,
@@ -26,7 +25,6 @@ export function usePagedList(
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState(null)
-  const [reloadKey, setReloadKey] = useState(0)
   const inFlight = useRef(false)
 
   useEffect(() => {
@@ -66,7 +64,7 @@ export function usePagedList(
     return () => {
       active = false
     }
-  }, [resource, project, match, group, reloadKey, externalReloadKey])
+  }, [resource, project, match, group, externalReloadKey])
 
   const loadMore = useCallback(async () => {
     // The ref guards against repeated scroll events racing the state update;
@@ -100,15 +98,12 @@ export function usePagedList(
     }
   }, [links?.next, resource])
 
-  const refresh = useCallback(() => setReloadKey((n) => n + 1), [])
-
   return {
     items,
     loading,
     loadingMore,
     error,
     loadMore,
-    refresh,
     hasMore: Boolean(links?.has_more && links?.next),
   }
 }

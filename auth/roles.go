@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -19,44 +20,18 @@ const (
 	RoleAdmin         Role = "admin"          // Full set of version
 )
 
+var roleOrder = []Role{RoleNone, RoleViewer, RoleMachine, RoleUser, RoleSecretManager, RoleAdmin}
+
 // ParseRole parses a role name from configuration or an identity claim.
 func ParseRole(s string) (Role, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "none":
-		return RoleNone, nil
-	case "machine":
-		return RoleMachine, nil
-	case "viewer":
-		return RoleViewer, nil
-	case "user":
-		return RoleUser, nil
-	case "secret-manager":
-		return RoleSecretManager, nil
-	case "admin":
-		return RoleAdmin, nil
-	default:
-		return "", fmt.Errorf("auth: unknown role %q (want none, machine, viewer, user, secret-manager or admin)", s)
+	r := Role(strings.ToLower(strings.TrimSpace(s)))
+	if r.rank() >= 0 {
+		return r, nil
 	}
+	return "", fmt.Errorf("auth: unknown role %q (want none, viewer, machine, user, secret-manager or admin)", s)
 }
 
-func (r Role) rank() int {
-	switch r {
-	case RoleAdmin:
-		return 5
-	case RoleSecretManager:
-		return 4
-	case RoleUser:
-		return 3
-	case RoleMachine:
-		return 2
-	case RoleViewer:
-		return 1
-	case RoleNone:
-		return 0
-	default:
-		return -1
-	}
-}
+func (r Role) rank() int { return slices.Index(roleOrder, r) }
 
 // AtLeast reports whether r grants at least the requested role.
 func (r Role) AtLeast(other Role) bool {
@@ -71,6 +46,18 @@ type RoleSettings struct {
 	Projects map[string]map[string]Role
 }
 
+func parseRoleMap(raw map[string]string, prefix string) (map[string]Role, error) {
+	out := make(map[string]Role, len(raw))
+	for name, v := range raw {
+		role, err := ParseRole(v)
+		if err != nil {
+			return nil, fmt.Errorf("auth: %sgroup %q: %w", prefix, name, err)
+		}
+		out[name] = role
+	}
+	return out, nil
+}
+
 // NewRoleSettings builds RoleSettings from raw configuration values,
 // validating every role name. An empty default becomes RoleViewer.
 func NewRoleSettings(defaultRole string, groups map[string]string, projects map[string]map[string]string) (*RoleSettings, error) {
@@ -82,54 +69,22 @@ func NewRoleSettings(defaultRole string, groups map[string]string, projects map[
 		}
 		def = parsed
 	}
-	rs := &RoleSettings{Default: def, Groups: map[string]Role{}, Projects: map[string]map[string]Role{}}
-	for name, raw := range groups {
-		role, err := ParseRole(raw)
-		if err != nil {
-			return nil, fmt.Errorf("auth: group %q: %w", name, err)
-		}
-		rs.Groups[name] = role
+	parsedGroups, err := parseRoleMap(groups, "")
+	if err != nil {
+		return nil, err
 	}
+	parsedProjects := make(map[string]map[string]Role, len(projects))
 	for project, byGroup := range projects {
-		mapping := map[string]Role{}
-		for name, raw := range byGroup {
-			role, err := ParseRole(raw)
-			if err != nil {
-				return nil, fmt.Errorf("auth: project %q group %q: %w", project, name, err)
-			}
-			mapping[name] = role
+		mapping, err := parseRoleMap(byGroup, fmt.Sprintf("project %q ", project))
+		if err != nil {
+			return nil, err
 		}
-		rs.Projects[project] = mapping
+		parsedProjects[project] = mapping
 	}
-	return rs, nil
+	return &RoleSettings{Default: def, Groups: parsedGroups, Projects: parsedProjects}, nil
 }
 
-// Resolve returns the role for username given its group memberships.
-// A nil or zero settings means authentication is unrestricted: admin.
-func (rs *RoleSettings) Resolve(username string, groups []string) Role {
-	if rs == nil {
-		return RoleAdmin
-	}
-	role := rs.Default
-	for _, g := range groups {
-		if r, ok := rs.Groups[g]; ok && r.AtLeast(role) {
-			role = r
-		}
-	}
-	return role
-}
-
-// ResolveFor returns the role username holds in one project: the highest of the
-// global resolution and the project's group mappings, which only ever raise it.
-func (rs *RoleSettings) ResolveFor(username string, groups []string, project string) Role {
-	if rs == nil {
-		return RoleAdmin
-	}
-	role := rs.Resolve(username, groups)
-	mapping, ok := rs.Projects[project]
-	if !ok {
-		return role
-	}
+func raiseByGroups(role Role, groups []string, mapping map[string]Role) Role {
 	for _, g := range groups {
 		if r, ok := mapping[g]; ok && r.AtLeast(role) {
 			role = r
@@ -138,16 +93,30 @@ func (rs *RoleSettings) ResolveFor(username string, groups []string, project str
 	return role
 }
 
+// Resolve returns the role for username given its group memberships.
+// A nil or zero settings means authentication is unrestricted: admin.
+func (rs *RoleSettings) Resolve(_ string, groups []string) Role {
+	if rs == nil {
+		return RoleAdmin
+	}
+	return raiseByGroups(rs.Default, groups, rs.Groups)
+}
+
+// ResolveFor returns the role username holds in one project: the highest of the
+// global resolution and the project's group mappings, which only ever raise it.
+func (rs *RoleSettings) ResolveFor(username string, groups []string, project string) Role {
+	if rs == nil {
+		return RoleAdmin
+	}
+	return raiseByGroups(rs.Resolve(username, groups), groups, rs.Projects[project])
+}
+
 // ResolveLocal returns the role for a local account: the highest of what settings
 // resolve and the roles stored with the account; unknown names are skipped.
 func (rs *RoleSettings) ResolveLocal(username string, roles []string) Role {
 	role := rs.Resolve(username, nil)
 	for _, raw := range roles {
-		r, err := ParseRole(raw)
-		if err != nil {
-			continue
-		}
-		if r.AtLeast(role) {
+		if r, err := ParseRole(raw); err == nil && r.AtLeast(role) {
 			role = r
 		}
 	}

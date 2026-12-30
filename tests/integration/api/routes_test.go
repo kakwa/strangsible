@@ -81,9 +81,10 @@ var _ = Describe("Project Hook Success", func() {
 		fake := &fakeSyncer{projects: refreshed, rev: "abc123", changed: true}
 		s, apr := newSyncTestServer(GinkgoT(), fake)
 
-		got := apr.Playbooks("home")
-		Expect(got).To(HaveLen(2))
-		Expect(got[1]).To(Equal("other"))
+		proj, ok := apr.Project("home")
+		Expect(ok).To(BeTrue())
+		Expect(proj.Playbooks).To(HaveLen(2))
+		Expect(proj.Playbooks[1].Name).To(Equal("other"))
 
 		rec := postHook(GinkgoT(), s, homeHook, `{"branch":"develop"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
@@ -99,9 +100,10 @@ var _ = Describe("Project Hook Success", func() {
 		Expect(fake.called).To(Equal(1))
 		Expect(fake.lastTgt).To(Equal("home"))
 		Expect(fake.lastBr).To(Equal("develop"))
-		got = apr.Playbooks("home")
-		Expect(got).To(HaveLen(2))
-		Expect(got[1]).To(Equal("newjob"))
+		proj, ok = apr.Project("home")
+		Expect(ok).To(BeTrue())
+		Expect(proj.Playbooks).To(HaveLen(2))
+		Expect(proj.Playbooks[1].Name).To(Equal("newjob"))
 	})
 })
 

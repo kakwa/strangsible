@@ -9,13 +9,12 @@ body {
   scroll-margin-top: 72px;
 }
 
-/* Cards are tagged with `app-card` (see main.jsx) and keep the default body
-   surface. Mantine paints default inputs with that same surface color, so
+/* Mantine paints cards and default inputs with the same surface color, so
    form fields would blend into the card around them — give inputs a
    slightly recessed background instead: a very light blue-grey in light
-   mode (whiter than before), a shade darker than the card surface in dark
-   mode. Mantine's own disabled-input rule has higher specificity, so
-   disabled fields keep their muted look. */
+   mode, a shade darker than the card surface in dark mode. Mantine's own
+   disabled-input rule has higher specificity, so disabled fields keep their
+   muted look. */
 input,
 textarea,
 select,

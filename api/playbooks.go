@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,14 +45,6 @@ func projectFileRelativePath(root, workingDir, configured string) (string, error
 	return rel, nil
 }
 
-// playbookListResponse is the list envelope of playbookInfo; the concrete
-// response types named in the OpenAPI annotations exist because swag does not
-// resolve generic types in @Success declarations.
-type playbookListResponse struct {
-	Data  []playbookInfo `json:"data"`
-	Links listLinks      `json:"_links"`
-}
-
 type playbookInfo struct {
 	Name             string     `json:"name"`
 	Playbook         string     `json:"playbook"`
@@ -88,7 +79,7 @@ func (s *Server) requirePlaybook(c *echo.Context) error {
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	if s.ctl.Applier != nil && !s.ctl.Applier.KnownPlaybook(project, playbook) {
-		return errUnknownPlaybook(playbook, project)
+		return probUnknownPlaybook.new(playbook, project)
 	}
 	return nil
 }
@@ -105,7 +96,7 @@ func (s *Server) requirePlaybook(c *echo.Context) error {
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Param   match query string false "Case-insensitive substring match on playbook name"
-// @Success 200 {object} playbookListResponse "Playbooks"
+// @Success 200 {object} listPage[playbookInfo] "Playbooks"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown project"
@@ -119,7 +110,7 @@ func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 	}
 	runs, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	latest := map[string]store.RunRecord{}
 	for _, run := range runs {
@@ -152,12 +143,7 @@ func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 		}
 		infos = append(infos, pb)
 	}
-	page, err := paginate(r, infos, defaultListLimit,
-		func(pb playbookInfo) cursorKey { return stringKey(pb.Name) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, playbookListResponse(page))
+	return writePage(c, infos, defaultListLimit, func(pb playbookInfo) string { return pb.Name })
 }
 
 // playbookFileResponse is the raw config source behind a playbook or inventory
@@ -196,7 +182,7 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 	name := c.Param("playbook")
 	pb, ok := t.Playbook(name)
 	if !ok {
-		return errUnknownPlaybook(name, t.Name)
+		return probUnknownPlaybook.new(name, t.Name)
 	}
 
 	kind := c.Param("kind")
@@ -207,38 +193,35 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 	case "inventory":
 		configuredPath, resolvedPath = pb.Inventory, pb.InventoryPath()
 	default:
-		return errInvalidRequest(fmt.Sprintf("unknown file kind %q", kind))
+		return probInvalidRequest.new(fmt.Sprintf("unknown file kind %q", kind))
 	}
 	if resolvedPath == "" {
-		return errNoFileConfigured(fmt.Sprintf("no %s configured for playbook %q", kind, name))
+		return probNoFileConfigured.new(fmt.Sprintf("no %s configured for playbook %q", kind, name))
 	}
 
 	// Re-check containment at open time: a git sync may have replaced a directory
 	// with a symlink since validation; os.Root refuses escapes via ".." or symlinks.
 	root, err := os.OpenRoot(t.Path)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	defer func() { _ = root.Close() }()
 	relPath, err := projectFileRelativePath(t.Path, pb.WorkingDir, configuredPath)
 	if err != nil {
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
 	f, err := root.Open(relPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return errNoFileConfigured(err.Error())
-		}
-		return errInternal(err)
+		return mapErr(err, os.ErrNotExist, probNoFileConfigured.new(err))
 	}
 	defer func() { _ = f.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(f, maxPlaybookFileBytes+1))
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	if len(data) > maxPlaybookFileBytes {
-		return errFileTooLarge(fmt.Sprintf("%s exceeds the %d byte limit", kind, maxPlaybookFileBytes))
+		return probFileTooLarge.new(fmt.Sprintf("%s exceeds the %d byte limit", kind, maxPlaybookFileBytes))
 	}
 
 	return c.JSON(http.StatusOK, playbookFileResponse{
@@ -267,13 +250,6 @@ type runInfo struct {
 	Limit            string    `json:"limit,omitempty"`
 }
 
-// runListResponse is the list envelope of runInfo, shared by the project and
-// playbook run-history endpoints.
-type runListResponse struct {
-	Data  []runInfo `json:"data"`
-	Links listLinks `json:"_links"`
-}
-
 // newRunInfo copies a run record into the list summary.
 func newRunInfo(run store.RunRecord) runInfo {
 	return runInfo{
@@ -297,7 +273,7 @@ func newRunInfo(run store.RunRecord) runInfo {
 // @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of runs" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} runListResponse
+// @Success 200 {object} listPage[runInfo]
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown project"
@@ -328,27 +304,5 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/runs/{run} [get]
 func (s *Server) ProjectRun(c *echo.Context) error {
-	t, err := s.requireProject(c)
-	if err != nil {
-		return err
-	}
-	id, err := uuid.Parse(c.Param("run"))
-	if err != nil {
-		return errInvalidRunID(c.Param("run"))
-	}
-	run, err := s.ctl.Store.Run(c.Request().Context(), id)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownRun(fmt.Sprintf("unknown run %s", id))
-		}
-		return errInternal(err)
-	}
-	if run.Project != t.Name {
-		return errUnknownRun(fmt.Sprintf("run %s does not belong to project %q", id, t.Name))
-	}
-	tasks, err := s.runTasksOf(c, run)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, newRunDetail(run, tasks, ""))
+	return s.serveRunDetail(c, "")
 }

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -20,17 +19,6 @@ type tokenCreateResponse struct {
 	Token auth.Token `json:"token"`
 }
 
-type tokenListResponse struct {
-	Data  []*auth.Token `json:"data"`
-	Links listLinks     `json:"_links"`
-}
-
-// tokenOwner resolves the identity owning managed tokens: a session or user token
-// supplies its username, otherwise tokens are ownerless (works with auth disabled).
-func tokenOwner(r *http.Request) string {
-	return FromRequest(r).User
-}
-
 // ListTokens godoc
 //
 // @ID      get_tokens
@@ -41,27 +29,22 @@ func tokenOwner(r *http.Request) string {
 // @Security userBearer
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} tokenListResponse "Tokens"
+// @Success 200 {object} listPage[auth.Token] "Tokens"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/tokens [get]
 func (s *Server) ListTokens(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return errTokenStorageNotConfigured()
+		return probTokenStorageNotConfigured.new()
 	}
 	r := c.Request()
-	owner := tokenOwner(r)
+	owner := FromRequest(r).User
 	tokens, err := s.authn.Tokens.List(r.Context(), owner)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
-	page, err := paginate(r, tokens, defaultListLimit,
-		func(t *auth.Token) cursorKey { return stringKey(t.Name) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, tokenListResponse(page))
+	return writePage(c, tokens, defaultListLimit, func(t *auth.Token) string { return t.Name })
 }
 
 // CreateToken godoc
@@ -82,25 +65,23 @@ func (s *Server) ListTokens(c *echo.Context) error {
 // @Router  /api/v1/tokens [post]
 func (s *Server) CreateToken(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return errTokenStorageNotConfigured()
+		return probTokenStorageNotConfigured.new()
 	}
 	r := c.Request()
-	owner := tokenOwner(r)
+	owner := FromRequest(r).User
 	var req tokenCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
 	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, req.Name, time.Duration(req.TTLHours)*time.Hour)
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
-			return errConflict(err.Error())
+			return probConflict.new(err)
 		}
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
-	if s.authLogger != nil {
-		s.authLogger.Infow("API token created",
-			"username", owner, "token", tok.Name)
-	}
+	s.authLogger.Infow("API token created",
+		"username", owner, "token", tok.Name)
 	return c.JSON(http.StatusCreated, tokenCreateResponse{Raw: raw, Token: *tok})
 }
 
@@ -121,15 +102,12 @@ func (s *Server) CreateToken(c *echo.Context) error {
 // @Router  /api/v1/tokens/{name} [delete]
 func (s *Server) DeleteToken(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return errTokenStorageNotConfigured()
+		return probTokenStorageNotConfigured.new()
 	}
 	r := c.Request()
-	owner := tokenOwner(r)
+	owner := FromRequest(r).User
 	if err := s.authn.Tokens.Remove(r.Context(), owner, c.Param("name")); err != nil {
-		if errors.Is(err, auth.ErrNotFound) {
-			return errUnknownToken(c.Param("name"))
-		}
-		return errInternal(err)
+		return mapErr(err, auth.ErrNotFound, probUnknownToken.new(c.Param("name")))
 	}
 	return c.NoContent(http.StatusNoContent)
 }

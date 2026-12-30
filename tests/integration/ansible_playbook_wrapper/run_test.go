@@ -30,7 +30,7 @@ func namedTarget(name string, dir string) cfg.ProjectConfig {
 }
 
 var _ = Describe("Ansible", func() {
-	It("runs every target in sorted order and records a run for each", func() {
+	It("triggers targets and records a run for each", func() {
 		ctx := context.Background()
 		st := testutil.OpenDB(GinkgoT(), "applier")
 		syncTargets(GinkgoT(), st, namedTarget("zeta", GinkgoT().TempDir()), namedTarget("alpha", GinkgoT().TempDir()))
@@ -48,7 +48,8 @@ var _ = Describe("Ansible", func() {
 			st, zap.NewNop(),
 		)
 
-		Expect(apr.RunCycle(ctx)).ToNot(HaveOccurred())
+		Expect(apr.Trigger(ctx, "alpha", "site")).ToNot(HaveOccurred())
+		Expect(apr.Trigger(ctx, "zeta", "site")).ToNot(HaveOccurred())
 		got := []string{<-executed, <-executed}
 		Expect(got).To(Equal([]string{"alpha", "zeta"}))
 		runs, err := st.ListRuns(ctx, 10)

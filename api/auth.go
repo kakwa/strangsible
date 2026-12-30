@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/kakwa/strangsible/auth"
@@ -108,7 +107,7 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 		a.Role = sess.Role
 		a.Groups = sess.Groups
 	} else if raw, ok := bearerTokenValue(r); ok {
-		if wt, ok := s.workerToken(raw); ok {
+		if wt, ok := s.authn.WorkerTokens.Lookup(raw); ok {
 			// Machine-issued worker tokens carry the secret-manager role and are
 			// bound to one project; the scope is enforced in requireAuth.
 			a.User = wt.Owner
@@ -127,24 +126,15 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 	return a
 }
 
-// workerToken resolves a machine-issued worker token against the master's
-// in-memory registry; the registry is nil when worker tokens are not used.
-func (s *Server) workerToken(raw string) (auth.WorkerToken, bool) {
-	if s.authn.WorkerTokens == nil {
-		return auth.WorkerToken{}, false
-	}
-	return s.authn.WorkerTokens.Lookup(raw)
-}
-
 // tokenRole resolves a bearer token owner's role: local accounts add stored roles on top of
 // the default; external identities use default and group mappings, with no group claims.
 func (s *Server) tokenRole(ctx context.Context, owner string) auth.Role {
 	if s.authn.Users != nil {
 		if u, err := s.authn.Users.GetUser(ctx, owner); err == nil {
-			return s.resolveLocalRole(owner, u.Roles)
+			return s.authn.Roles.ResolveLocal(owner, u.Roles)
 		}
 	}
-	return s.resolveRole(owner, nil)
+	return s.authn.Roles.Resolve(owner, nil)
 }
 
 // sessionFrom resolves the session carried by the request cookie, if any.
@@ -197,59 +187,26 @@ func (s *Server) requireAuth(next echo.HandlerFunc) echo.HandlerFunc {
 		if s.authOn {
 			id := FromRequest(c.Request())
 			if id.User == "" {
-				return errNotAuthenticated()
+				return probNotAuthenticated.new()
 			}
 			if id.WorkerToken != "" && c.Param("project") != id.WorkerToken {
-				return errForbidden("worker token is scoped to project " + id.WorkerToken)
+				return probForbidden.new("worker token is scoped to project " + id.WorkerToken)
 			}
 		}
 		return next(c)
 	}
 }
 
-// requireRole returns route-level middleware that admits the request when
-// the resolved identity's role is one of roles.
-func requireRole(roles ...auth.Role) echo.MiddlewareFunc {
+// requireRole gates a route on the caller holding at least min. On project-scoped routes
+// (:project present), project.yml group mappings may raise the role above the session role.
+func (s *Server) requireRole(min auth.Role) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			id := FromRequest(c.Request())
-			if slices.Contains(roles, id.Role) {
+			if s.roleForProject(c.Param("project"), id).AtLeast(min) {
 				return next(c)
 			}
-			return errInsufficientRole(roleNames(roles))
-		}
-	}
-}
-
-// roleNames renders the admitted roles of a gate as "a, b or c" for the 403
-// body.
-func roleNames(roles []auth.Role) string {
-	if len(roles) == 0 {
-		return "any"
-	}
-	names := make([]string, len(roles))
-	for i, r := range roles {
-		names[i] = string(r)
-	}
-	if len(names) == 1 {
-		return names[0]
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
-}
-
-// projectRole gates project-scoped routes on the identity's role for the project, re-resolved
-// via directory groups so project.yml can raise it; routes without {project} use the global role.
-func (s *Server) projectRole(roles ...auth.Role) echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c *echo.Context) error {
-			id := FromRequest(c.Request())
-			role := s.roleForProject(c.Param("project"), id)
-			for _, r := range roles {
-				if role == r {
-					return next(c)
-				}
-			}
-			return errInsufficientRole(roleNames(roles))
+			return probInsufficientRole.new(min)
 		}
 	}
 }

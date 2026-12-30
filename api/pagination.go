@@ -1,14 +1,15 @@
 package api
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/labstack/echo/v5"
 )
 
 // Every list endpoint answers with the same envelope: records plus links for walking the list.
@@ -18,29 +19,13 @@ const (
 	maxListLimit     = 200
 )
 
-type listCursor struct {
-	ID  json.RawMessage `json:"id"`
-	Dir string          `json:"dir,omitempty"`
+type cursorKey interface {
+	~uint64 | ~string
 }
 
-// cursorKey is the comparable form of a cursor's id. Lists keyed by a numeric
-// ID compare numerically; lists without IDs use a string key.
-type cursorKey struct {
-	num     uint64
-	text    string
-	numeric bool
-}
-
-func numericKey(v uint64) cursorKey {
-	return cursorKey{num: v, text: strconv.FormatUint(v, 10), numeric: true}
-}
-
-func stringKey(v string) cursorKey {
-	return cursorKey{text: v}
-}
-
-func (k cursorKey) equal(other cursorKey) bool {
-	return k.numeric == other.numeric && k.text == other.text
+type listCursor[K cursorKey] struct {
+	ID  *K     `json:"id"`
+	Dir string `json:"dir,omitempty"`
 }
 
 // listLinks is the `_links` object of every list response; next/prev and *_qs stay
@@ -69,12 +54,9 @@ func matchFilter(r *http.Request, values ...string) bool {
 	if needle == "" {
 		return true
 	}
-	for _, value := range values {
-		if strings.Contains(strings.ToLower(value), needle) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(values, func(v string) bool {
+		return strings.Contains(strings.ToLower(v), needle)
+	})
 }
 
 func pageLimit(r *http.Request, def int) (int, error) {
@@ -84,99 +66,53 @@ func pageLimit(r *http.Request, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n <= 0 {
-		return 0, errInvalidLimitOrCursor(errInvalidLimit.Error())
+		return 0, probInvalidLimitOrCursor.new("limit must be a positive integer")
 	}
-	if n > maxListLimit {
-		return maxListLimit, nil
-	}
-	return n, nil
+	return min(n, maxListLimit), nil
 }
 
-var errInvalidLimit = errors.New("limit must be a positive integer")
+var cursorDecoders = []*base64.Encoding{
+	base64.RawURLEncoding, base64.RawStdEncoding,
+	base64.URLEncoding, base64.StdEncoding,
+}
 
-func decodeCursor(s string) (*listCursor, cursorKey, error) {
+func decodeCursor[K cursorKey](s string) (*listCursor[K], error) {
 	if s == "" {
-		return nil, cursorKey{}, nil
-	}
-	decoders := []*base64.Encoding{
-		base64.RawURLEncoding, base64.RawStdEncoding,
-		base64.URLEncoding, base64.StdEncoding,
+		return nil, nil
 	}
 	var raw []byte
 	var err error
-	for _, enc := range decoders {
-		raw, err = enc.DecodeString(s)
-		if err == nil {
+	for _, enc := range cursorDecoders {
+		if raw, err = enc.DecodeString(s); err == nil {
 			break
 		}
 	}
 	if err != nil {
-		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor")
+		return nil, probInvalidLimitOrCursor.new("invalid cursor")
 	}
-	var c listCursor
-	if err := json.Unmarshal(raw, &c); err != nil || len(c.ID) == 0 {
-		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor")
+	var c listCursor[K]
+	if err := json.Unmarshal(raw, &c); err != nil || c.ID == nil {
+		return nil, probInvalidLimitOrCursor.new("invalid cursor")
 	}
 	if c.Dir != "" && c.Dir != "prev" && c.Dir != "next" {
-		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor direction")
+		return nil, probInvalidLimitOrCursor.new("invalid cursor direction")
 	}
-	key, err := parseCursorKey(c.ID)
-	if err != nil {
-		return nil, cursorKey{}, err
-	}
-	return &c, key, nil
+	return &c, nil
 }
 
-func parseCursorKey(raw json.RawMessage) (cursorKey, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
-	}
-	switch x := v.(type) {
-	case json.Number:
-		n, err := strconv.ParseUint(string(x), 10, 64)
-		if err != nil {
-			return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
-		}
-		return numericKey(n), nil
-	case string:
-		return stringKey(x), nil
-	default:
-		return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
-	}
-}
-
-func encodeCursor(key cursorKey, dir string) string {
-	c := listCursor{Dir: dir}
-	if key.numeric {
-		c.ID = json.RawMessage(strconv.FormatUint(key.num, 10))
-	} else {
-		b, _ := json.Marshal(key.text)
-		c.ID = b
-	}
-	raw, _ := json.Marshal(c)
+func encodeCursor[K cursorKey](key K, dir string) string {
+	raw, _ := json.Marshal(listCursor[K]{ID: &key, Dir: dir})
 	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-func indexOfKey[T any](items []T, key func(T) cursorKey, want cursorKey) int {
-	for i, item := range items {
-		if key(item).equal(want) {
-			return i
-		}
-	}
-	return -1
 }
 
 // paginate slices an already-sorted, filtered list by limit and cursor, building links
 // for surrounding pages; it validates the query first so bad input gets a 400.
-func paginate[T any](r *http.Request, items []T, defLimit int, key func(T) cursorKey) (listPage[T], error) {
+func paginate[T any, K cursorKey](r *http.Request, items []T, defLimit int, key func(T) K) (listPage[T], error) {
 	limit, err := pageLimit(r, defLimit)
 	if err != nil {
 		return listPage[T]{}, err
 	}
-	cur, cursorID, err := decodeCursor(r.URL.Query().Get("cursor"))
+	cur, err := decodeCursor[K](r.URL.Query().Get("cursor"))
 	if err != nil {
 		return listPage[T]{}, err
 	}
@@ -184,14 +120,14 @@ func paginate[T any](r *http.Request, items []T, defLimit int, key func(T) curso
 	start, end := 0, 0
 	if cur == nil || cur.Dir == "" || cur.Dir == "next" {
 		if cur != nil {
-			if i := indexOfKey(items, key, cursorID); i >= 0 {
+			if i := slices.IndexFunc(items, func(item T) bool { return key(item) == *cur.ID }); i >= 0 {
 				start = i + 1
 			}
 		}
 		end = min(start+limit, len(items))
 	} else { // dir == "prev": the page ending just before the cursor's item
 		end = len(items)
-		if i := indexOfKey(items, key, cursorID); i >= 0 {
+		if i := slices.IndexFunc(items, func(item T) bool { return key(item) == *cur.ID }); i >= 0 {
 			end = i
 		}
 		start = max(0, end-limit)
@@ -200,20 +136,17 @@ func paginate[T any](r *http.Request, items []T, defLimit int, key func(T) curso
 	data := make([]T, end-start)
 	copy(data, items[start:end])
 
-	q := cloneQuery(r.URL.Query())
+	q := r.URL.Query()
 	q.Set("limit", strconv.Itoa(limit))
 	firstQS := cursorQS(q, "")
-	nextQS := map[string]string{}
-	prevQS := map[string]string{}
+	nextQS, prevQS := map[string]string{}, map[string]string{}
 	var next, prev string
 	if end < len(items) {
-		c := encodeCursor(key(items[end-1]), "")
-		nextQS = cursorQS(q, c)
+		nextQS = cursorQS(q, encodeCursor(key(items[end-1]), ""))
 		next = requestURL(r, nextQS)
 	}
 	if start > 0 {
-		c := encodeCursor(key(items[start]), "prev")
-		prevQS = cursorQS(q, c)
+		prevQS = cursorQS(q, encodeCursor(key(items[start]), "prev"))
 		prev = requestURL(r, prevQS)
 	}
 
@@ -232,14 +165,13 @@ func paginate[T any](r *http.Request, items []T, defLimit int, key func(T) curso
 	}, nil
 }
 
-func cloneQuery(src url.Values) url.Values {
-	out := make(url.Values, len(src))
-	for k, values := range src {
-		for _, v := range values {
-			out.Add(k, v)
-		}
+// writePage paginates items and writes the 200 JSON list response.
+func writePage[T any, K cursorKey](c *echo.Context, items []T, defLimit int, key func(T) K) error {
+	page, err := paginate(c.Request(), items, defLimit, key)
+	if err != nil {
+		return err
 	}
-	return out
+	return c.JSON(http.StatusOK, page)
 }
 
 // cursorQS builds the query-string map advertised in next_qs/prev_qs.

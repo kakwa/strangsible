@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/kakwa/strangsible/model"
@@ -19,11 +18,6 @@ type sshKeyCreateRequest struct {
 type sshKeyInfo struct {
 	Name        string `json:"name"`
 	Fingerprint string `json:"fingerprint,omitempty"`
-}
-
-type sshKeyListResponse struct {
-	Data  []sshKeyInfo `json:"data"`
-	Links listLinks    `json:"_links"`
 }
 
 // sshKeyFingerprint parses stored key material, returning the SHA256 fingerprint
@@ -47,7 +41,7 @@ func sshKeyFingerprint(priv, passphrase string) string {
 // @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} sshKeyListResponse "Stored keys (material is never returned)"
+// @Success 200 {object} listPage[sshKeyInfo] "Stored keys (material is never returned)"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown project"
@@ -60,7 +54,7 @@ func (s *Server) ListSSHKeys(c *echo.Context) error {
 	}
 	keys, err := s.ctl.Store.ListSSHKeys(r.Context(), id)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	items := make([]sshKeyInfo, 0, len(keys))
 	for _, k := range keys {
@@ -69,12 +63,7 @@ func (s *Server) ListSSHKeys(c *echo.Context) error {
 			Fingerprint: sshKeyFingerprint(k.PrivateKey, k.Passphrase),
 		})
 	}
-	page, err := paginate(r, items, defaultListLimit,
-		func(i sshKeyInfo) cursorKey { return stringKey(i.Name) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, sshKeyListResponse(page))
+	return writePage(c, items, defaultListLimit, func(i sshKeyInfo) string { return i.Name })
 }
 
 // CreateSSHKey godoc
@@ -96,37 +85,29 @@ func (s *Server) ListSSHKeys(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/ssh-keys [post]
 func (s *Server) CreateSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
+	id, err := s.requireProjectID(c)
+	if err != nil {
 		return err
 	}
 	var req sshKeyCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
 	if req.Name == "" || req.PrivateKey == "" {
-		return errInvalidRequest("name and private_key are required")
+		return probInvalidRequest.new("name and private_key are required")
 	}
 	// Reject material the workers could not use, so a bad key never sits in
 	// the store turning every dial of the project into a failure.
 	fingerprint := sshKeyFingerprint(req.PrivateKey, req.Passphrase)
 	if fingerprint == "" {
-		return errInvalidSSHKey()
-	}
-	id, err := s.requireProjectID(c)
-	if err != nil {
-		return err
+		return probInvalidSSHKey.new()
 	}
 	key := store.SSHKeyRecord{ProjectID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
 	if err := s.ctl.Store.AddSSHKey(r.Context(), key); err != nil {
-		if errors.Is(err, store.ErrSSHKeyExists) {
-			return errConflict(err.Error())
-		}
-		return errInternal(err)
+		return mapErr(err, store.ErrSSHKeyExists, probConflict.new(err))
 	}
-	if s.authLogger != nil {
-		s.authLogger.Infow("SSH key stored",
-			"project", c.Param("project"), "key", req.Name)
-	}
+	s.authLogger.Infow("SSH key stored",
+		"project", c.Param("project"), "key", req.Name)
 	return c.JSON(http.StatusCreated, sshKeyInfo{Name: req.Name, Fingerprint: fingerprint})
 }
 
@@ -152,10 +133,7 @@ func (s *Server) DeleteSSHKey(c *echo.Context) error {
 		return err
 	}
 	if err := s.ctl.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return errUnknownSSHKey(c.Param("name"))
-		}
-		return errInternal(err)
+		return mapErr(err, store.ErrNotFound, probUnknownSSHKey.new(c.Param("name")))
 	}
 	return c.NoContent(http.StatusNoContent)
 }

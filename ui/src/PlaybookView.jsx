@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
 import {
   IconAlertCircle,
   IconPlayerPlay,
@@ -25,11 +26,12 @@ import { TextLink } from './TextLink'
 // PlaybookView lists the recent runs of a single playbook, mirroring the
 // per-host run history: the header card names the playbook and links back to
 // the playbooks list, and the runs card refreshes or triggers new runs.
-export function PlaybookView({ project, playbook, runHref, onBack }) {
+export function PlaybookView({ runHref, onBack }) {
+  const { playbook } = useParams()
+  const project = useSearchParams()[0].get('project') || ''
   const [runs, setRuns] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [triggered, setTriggered] = useState(null)
   const [runError, setRunError] = useState(null)
@@ -42,9 +44,7 @@ export function PlaybookView({ project, playbook, runHref, onBack }) {
   useEffect(() => {
     if (!project) return
     const controller = new AbortController()
-    const refresh = refreshing
-    if (refresh) setRefreshing(true)
-    else setLoading(true)
+    setLoading(true)
     setError(null)
     fetch(playbookPath(project, playbook, 'runs?limit=10'), {
       signal: controller.signal,
@@ -65,11 +65,10 @@ export function PlaybookView({ project, playbook, runHref, onBack }) {
       .finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false)
-          setRefreshing(false)
         }
       })
     return () => controller.abort()
-  }, [project, playbook, refreshKey, refreshing])
+  }, [project, playbook, refreshKey])
 
   const onRefresh = useCallback(() => {
     setRefreshKey((n) => n + 1)

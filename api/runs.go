@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller"
@@ -54,15 +53,15 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 		return err
 	}
 	if s.ctl.Store == nil {
-		return errRunHistoryStoreUnavailable()
+		return probRunHistoryStoreUnavailable.new()
 	}
 	if s.ctl.Enqueuer == nil {
-		return errRunTriggeringUnavailable()
+		return probRunTriggeringUnavailable.new()
 	}
 
 	req, err := bindRunTrigger(c)
 	if err != nil {
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
 	req.Comment = strings.TrimSpace(req.Comment)
 	req.Limit = strings.TrimSpace(req.Limit)
@@ -76,10 +75,8 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 			Comment: req.Comment, Limit: req.Limit, Check: req.Check},
 		s.logger)
 	if err != nil {
-		if errors.Is(err, jobqueue.ErrRunInFlight) {
-			return errConflict(fmt.Sprintf("a run of %s/%s is already in flight", project, playbook))
-		}
-		return errInternal(err)
+		return mapErr(err, jobqueue.ErrRunInFlight,
+			probConflict.new(fmt.Sprintf("a run of %s/%s is already in flight", project, playbook)))
 	}
 
 	return c.JSON(http.StatusAccepted, runTriggerResponse{
@@ -93,30 +90,36 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	})
 }
 
-// scopedRunDetail loads one run, checks it belongs to the current project/playbook,
-// and — when host is set — requires a per-host result for that host.
+// scopedRunDetail loads one run, checks it belongs to the current project (and playbook
+// when :playbook is present), and — when host is set — requires a per-host result for host.
 func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
-	if err := s.requirePlaybook(c); err != nil {
+	playbook := c.Param("playbook")
+	if playbook != "" {
+		if err := s.requirePlaybook(c); err != nil {
+			return store.RunRecord{}, err
+		}
+	} else if _, err := s.requireProject(c); err != nil {
 		return store.RunRecord{}, err
 	}
 	if s.ctl.Store == nil {
-		return store.RunRecord{}, errRunHistoryStoreUnavailable()
+		return store.RunRecord{}, probRunHistoryStoreUnavailable.new()
 	}
 	id, err := uuid.Parse(c.Param("run"))
 	if err != nil {
-		return store.RunRecord{}, errInvalidRunID(c.Param("run"))
+		return store.RunRecord{}, probInvalidRunID.new(c.Param("run"))
 	}
 	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("unknown run %s", id))
-		}
-		return store.RunRecord{}, errInternal(err)
+		return store.RunRecord{}, mapErr(err, store.ErrNotFound, probUnknownRun.new(fmt.Sprintf("unknown run %s", id)))
 	}
-	project, playbook := c.Param("project"), c.Param("playbook")
-	if run.Project != project || run.Playbook != playbook {
-		return store.RunRecord{}, errUnknownRun(
-			fmt.Sprintf("run %s does not belong to project %q / playbook %q", id, project, playbook))
+	project := c.Param("project")
+	if run.Project != project || (playbook != "" && run.Playbook != playbook) {
+		if playbook != "" {
+			return store.RunRecord{}, probUnknownRun.new(
+				fmt.Sprintf("run %s does not belong to project %q / playbook %q", id, project, playbook))
+		}
+		return store.RunRecord{}, probUnknownRun.new(
+			fmt.Sprintf("run %s does not belong to project %q", id, project))
 	}
 	if host != "" {
 		// A host-scoped trigger stores the host as the run's limit, so a
@@ -125,7 +128,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 		if !found {
 			hostRuns, err := s.ctl.Store.HostRuns(c.Request().Context(), host, 0)
 			if err != nil {
-				return store.RunRecord{}, errInternal(err)
+				return store.RunRecord{}, probInternal.new(err)
 			}
 			for _, hr := range hostRuns {
 				if hr.RunID == id && hr.Project == project && hr.Playbook == playbook {
@@ -135,7 +138,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 			}
 		}
 		if !found {
-			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("run %s has no result for host %q", id, host))
+			return store.RunRecord{}, probUnknownRun.new(fmt.Sprintf("run %s has no result for host %q", id, host))
 		}
 	}
 	return run, nil
@@ -144,26 +147,13 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 // runDetailResponse is one run's full payload: metadata plus per-task results.
 // Tasks is never nil; runs without results carry an empty list.
 type runDetailResponse struct {
-	ID               uuid.UUID             `json:"id"`
-	Project          string                `json:"project"`
-	Playbook         string                `json:"playbook"`
-	StartedAt        time.Time             `json:"started_at"`
-	FinishedAt       time.Time             `json:"finished_at"`
-	DurationMS       int64                 `json:"duration_ms"`
-	ExitCode         int                   `json:"exit_code"`
-	Success          bool                  `json:"success"`
-	Hosts            int                   `json:"hosts"`
-	ChangedHosts     int                   `json:"changed_hosts"`
-	FailedHosts      int                   `json:"failed_hosts"`
-	UnreachableHosts int                   `json:"unreachable_hosts"`
-	State            string                `json:"state,omitempty"`
-	Canceled         bool                  `json:"canceled,omitempty"`
-	Check            bool                  `json:"check,omitempty"`
-	Comment          string                `json:"comment,omitempty"`
-	Limit            string                `json:"limit,omitempty"`
-	Inventory        string                `json:"inventory,omitempty"`
-	Error            string                `json:"error,omitempty"`
-	Tasks            []store.TaskRunRecord `json:"tasks"`
+	runInfo
+	Project      string                `json:"project"`
+	ChangedHosts int                   `json:"changed_hosts"`
+	Canceled     bool                  `json:"canceled,omitempty"`
+	Inventory    string                `json:"inventory,omitempty"`
+	Error        string                `json:"error,omitempty"`
+	Tasks        []store.TaskRunRecord `json:"tasks"`
 }
 
 // tasksForHost keeps only tasks recorded for host (empty host keeps all, as the
@@ -189,15 +179,12 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		tasks = []store.TaskRunRecord{}
 	}
 	return runDetailResponse{
-		ID: run.ID, Project: run.Project, Playbook: run.Playbook,
-		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
-		DurationMS: run.DurationMS, ExitCode: run.ExitCode, Success: run.Success,
-		Hosts: run.Hosts, ChangedHosts: run.ChangedHosts, FailedHosts: run.FailedHosts,
-		UnreachableHosts: run.UnreachableHosts,
-		State:            run.State, Canceled: run.Canceled, Check: run.Check,
-		Limit: run.Limit,
-		Error: run.ErrorMessage,
-		Tasks: tasks,
+		runInfo:      newRunInfo(run),
+		Project:      run.Project,
+		ChangedHosts: run.ChangedHosts,
+		Canceled:     run.Canceled,
+		Error:        run.ErrorMessage,
+		Tasks:        tasks,
 	}
 }
 
@@ -205,12 +192,22 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunRecord, error) {
 	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), run.ID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, errUnknownRun(fmt.Sprintf("unknown run %s", run.ID))
-		}
-		return nil, errInternal(err)
+		return nil, mapErr(err, store.ErrNotFound, probUnknownRun.new(fmt.Sprintf("unknown run %s", run.ID)))
 	}
 	return tasks, nil
+}
+
+// serveRunDetail loads a scoped run and its tasks, returning the runDetailResponse JSON.
+func (s *Server) serveRunDetail(c *echo.Context, host string) error {
+	run, err := s.scopedRunDetail(c, host)
+	if err != nil {
+		return err
+	}
+	tasks, err := s.runTasksOf(c, run)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, newRunDetail(run, tasks, host))
 }
 
 // TriggerPlaybookRun godoc
@@ -249,7 +246,7 @@ func (s *Server) TriggerPlaybookRun(c *echo.Context) error {
 // @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
 // @Param   limit query int false "Maximum number of runs" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} runListResponse "Runs"
+// @Success 200 {object} listPage[runInfo] "Runs"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown project or playbook"
@@ -266,11 +263,11 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 // restricted to one playbook, newest first.
 func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 	if s.ctl.Store == nil {
-		return errRunHistoryStoreUnavailable()
+		return probRunHistoryStoreUnavailable.new()
 	}
 	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
@@ -279,12 +276,7 @@ func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 		}
 		infos = append(infos, newRunInfo(run))
 	}
-	page, err := paginate(c.Request(), infos, defaultListLimit,
-		func(run runInfo) cursorKey { return stringKey(run.ID.String()) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, runListResponse(page))
+	return writePage(c, infos, defaultListLimit, func(run runInfo) string { return run.ID.String() })
 }
 
 // PlaybookRun godoc
@@ -305,15 +297,7 @@ func (s *Server) listRuns(c *echo.Context, project, playbook string) error {
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run} [get]
 func (s *Server) PlaybookRun(c *echo.Context) error {
-	run, err := s.scopedRunDetail(c, "")
-	if err != nil {
-		return err
-	}
-	tasks, err := s.runTasksOf(c, run)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, newRunDetail(run, tasks, ""))
+	return s.serveRunDetail(c, "")
 }
 
 // TriggerHostRun godoc
@@ -359,23 +343,7 @@ func (s *Server) TriggerHostRun(c *echo.Context) error {
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
 func (s *Server) HostRun(c *echo.Context) error {
-	host := c.Param("host")
-	run, err := s.scopedRunDetail(c, host)
-	if err != nil {
-		return err
-	}
-	tasks, err := s.runTasksOf(c, run)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, newRunDetail(run, tasks, host))
-}
-
-// taskRunListResponse is the list envelope of store.TaskRunRecord, shared by
-// the playbook-run and host-run task endpoints.
-type taskRunListResponse struct {
-	Data  []store.TaskRunRecord `json:"data"`
-	Links listLinks             `json:"_links"`
+	return s.serveRunDetail(c, c.Param("host"))
 }
 
 // runTasks lists the per-task results of one run after verifying the scope of
@@ -393,12 +361,7 @@ func (s *Server) runTasks(c *echo.Context, host string) error {
 	if tasks == nil {
 		tasks = []store.TaskRunRecord{}
 	}
-	page, err := paginate(c.Request(), tasks, defaultListLimit,
-		func(task store.TaskRunRecord) cursorKey { return numericKey(task.ID) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, taskRunListResponse(page))
+	return writePage(c, tasks, defaultListLimit, func(task store.TaskRunRecord) uint64 { return task.ID })
 }
 
 // PlaybookRunTasks godoc
@@ -414,7 +377,7 @@ func (s *Server) runTasks(c *echo.Context, host string) error {
 // @Param   run path uint64 true "Run ID"
 // @Param   limit query int false "Maximum number of tasks" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} taskRunListResponse "Tasks"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks"
 // @Failure 400 {object} apiError "invalid limit, cursor or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run"
@@ -438,7 +401,7 @@ func (s *Server) PlaybookRunTasks(c *echo.Context) error {
 // @Param   run path uint64 true "Run ID"
 // @Param   limit query int false "Maximum number of tasks" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} taskRunListResponse "Tasks"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Tasks"
 // @Failure 400 {object} apiError "invalid limit, cursor or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown run or host"

@@ -54,31 +54,11 @@ func setSessionCookie(c *echo.Context, token string) {
 func (s *Server) startSession(c *echo.Context, name string, role auth.Role, groups []string, via string) error {
 	token, err := s.sessions.Create(c.Request().Context(), name, role, groups)
 	if err != nil {
-		return errInternal(err)
+		return probInternal.new(err)
 	}
 	setSessionCookie(c, token)
-	if s.authLogger != nil {
-		s.authLogger.Infow("user logged in"+via, "username", name, "role", role)
-	}
+	s.authLogger.Infow("user logged in"+via, "username", name, "role", role)
 	return nil
-}
-
-// resolveRole maps an authenticated identity to its role. A nil role
-// settings (roles not configured) resolves everything to admin.
-func (s *Server) resolveRole(name string, groups []string) auth.Role {
-	if s.authn.Roles == nil {
-		return auth.RoleAdmin
-	}
-	return s.authn.Roles.Resolve(name, groups)
-}
-
-// resolveLocalRole maps a local account to the configured default raised by its
-// stored roles; nil role settings resolve everything to admin.
-func (s *Server) resolveLocalRole(name string, roles []string) auth.Role {
-	if s.authn.Roles == nil {
-		return auth.RoleAdmin
-	}
-	return s.authn.Roles.ResolveLocal(name, roles)
 }
 
 // Health godoc
@@ -97,6 +77,24 @@ func (s *Server) Health(c *echo.Context) error {
 	return c.JSON(http.StatusOK, statusResponse{Status: status})
 }
 
+func (s *Server) passwordLogin(c *echo.Context, via string, authFn func(loginRequest) (string, auth.Role, []string, error)) error {
+	var req loginRequest
+	if err := c.Bind(&req); err != nil {
+		return probInvalidRequest.new(err)
+	}
+	if s.cfg.AuthDisable {
+		return probAuthenticationDisabled.new()
+	}
+	name, role, groups, err := authFn(req)
+	if err != nil {
+		return err
+	}
+	if err := s.startSession(c, name, role, groups, via); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: name, Role: string(role)})
+}
+
 // Login godoc
 //
 // @ID      post_login
@@ -109,31 +107,17 @@ func (s *Server) Health(c *echo.Context) error {
 // @Failure 401 {object} apiError "invalid credentials"
 // @Router  /api/v1/login [post]
 func (s *Server) Login(c *echo.Context) error {
-	var req loginRequest
-	if err := c.Bind(&req); err != nil {
-		return errInvalidRequest(err.Error())
-	}
-	if s.cfg.AuthDisable {
-		return errAuthenticationDisabled()
-	}
-	if !s.cfg.Auth.Local.Enabled || s.authn.Users == nil {
-		return errLocalLoginDisabled()
-	}
-	user, err := s.authn.Users.GetUser(c.Request().Context(), req.Username)
-	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
-		if s.authLogger != nil {
-			s.authLogger.Warnw("user login rejected", "username", req.Username)
+	return s.passwordLogin(c, "", func(req loginRequest) (string, auth.Role, []string, error) {
+		if !s.cfg.Auth.Local.Enabled || s.authn.Users == nil {
+			return "", "", nil, probLocalLoginDisabled.new()
 		}
-		// Same error for unknown user and wrong password: no account enumeration.
-		return errInvalidCredentials()
-	}
-	// The role is fixed for the session's lifetime; changes via `strangsible-server
-	// user update` take effect at the next login. Local accounts store no groups.
-	role := s.resolveLocalRole(user.Name, user.Roles)
-	if err := s.startSession(c, user.Name, role, nil, ""); err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
+		user, err := s.authn.Users.GetUser(c.Request().Context(), req.Username)
+		if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
+			s.authLogger.Warnw("user login rejected", "username", req.Username)
+			return "", "", nil, probInvalidCredentials.new()
+		}
+		return user.Name, s.authn.Roles.ResolveLocal(user.Name, user.Roles), nil, nil
+	})
 }
 
 // LoginMethods godoc
@@ -163,29 +147,17 @@ func (s *Server) LoginMethods(c *echo.Context) error {
 // @Failure 401 {object} apiError "invalid credentials or LDAP not configured"
 // @Router  /api/v1/login/ldap [post]
 func (s *Server) LoginLDAP(c *echo.Context) error {
-	var req loginRequest
-	if err := c.Bind(&req); err != nil {
-		return errInvalidRequest(err.Error())
-	}
-	if s.cfg.AuthDisable {
-		return errAuthenticationDisabled()
-	}
-	if s.authn.LDAP == nil {
-		return errLDAPNotConfigured()
-	}
-	id, err := s.authn.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
-	if err != nil {
-		if s.authLogger != nil {
-			s.authLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
+	return s.passwordLogin(c, " via ldap", func(req loginRequest) (string, auth.Role, []string, error) {
+		if s.authn.LDAP == nil {
+			return "", "", nil, probLDAPNotConfigured.new()
 		}
-		// Same error for unknown user and wrong password: no account enumeration.
-		return errInvalidCredentials()
-	}
-	role := s.resolveRole(id.Name, id.Groups)
-	if err := s.startSession(c, id.Name, role, id.Groups, " via ldap"); err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
+		id, err := s.authn.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
+		if err != nil {
+			s.authLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
+			return "", "", nil, probInvalidCredentials.new()
+		}
+		return id.Name, s.authn.Roles.Resolve(id.Name, id.Groups), id.Groups, nil
+	})
 }
 
 // LoginOAuth2 godoc
@@ -200,10 +172,10 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 // @Router  /api/v1/login/oauth2 [get]
 func (s *Server) LoginOAuth2(c *echo.Context) error {
 	if s.cfg.AuthDisable {
-		return errAuthenticationDisabled()
+		return probAuthenticationDisabled.new()
 	}
 	if s.authn.OAuth2 == nil {
-		return errOAuth2NotConfigured()
+		return probOAuth2NotConfigured.new()
 	}
 	// Begin embeds a random state in the provider URL; the callback matches
 	// the echoed state against the in-memory state store.
@@ -224,7 +196,7 @@ func (s *Server) LoginOAuth2(c *echo.Context) error {
 // @Router  /api/v1/login/oauth2/callback [get]
 func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 	if s.cfg.AuthDisable || s.authn.OAuth2 == nil {
-		return errOAuth2NotConfigured()
+		return probOAuth2NotConfigured.new()
 	}
 	q := c.Request().URL.Query()
 	state, code := q.Get("state"), q.Get("code")
@@ -234,13 +206,11 @@ func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 	}
 	id, err := s.authn.OAuth2.Complete(c.Request().Context(), state, code)
 	if err != nil {
-		if s.authLogger != nil {
-			s.authLogger.Warnw("oauth2 login rejected", "error", err)
-		}
+		s.authLogger.Warnw("oauth2 login rejected", "error", err)
 		_ = c.Redirect(http.StatusFound, "/?login_error=1")
 		return nil
 	}
-	role := s.resolveRole(id.Name, id.Groups)
+	role := s.authn.Roles.Resolve(id.Name, id.Groups)
 	if err := s.startSession(c, id.Name, role, id.Groups, " via oauth2"); err != nil {
 		return err
 	}
@@ -279,7 +249,7 @@ func (s *Server) Me(c *echo.Context) error {
 	}
 	id := FromRequest(c.Request())
 	if id.SessionUser == "" {
-		return errNotAuthenticated()
+		return probNotAuthenticated.new()
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.SessionUser, Role: string(id.Role)})
 }

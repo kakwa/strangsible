@@ -83,6 +83,9 @@ func (w *WorkerTokens) Token(project string) (WorkerToken, error) {
 
 // Lookup finds the token matching raw in constant time.
 func (w *WorkerTokens) Lookup(raw string) (WorkerToken, bool) {
+	if w == nil {
+		return WorkerToken{}, false
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, t := range w.byProject {

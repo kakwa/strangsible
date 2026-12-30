@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"sort"
 
@@ -21,14 +20,6 @@ type projectDetailResponse struct {
 	Links     map[string]string `json:"links"`
 }
 
-// projectListResponse is the list envelope of projectInfo; the concrete
-// response types named in the OpenAPI annotations exist because swag does not
-// resolve generic types in @Success declarations.
-type projectListResponse struct {
-	Data  []projectInfo `json:"data"`
-	Links listLinks     `json:"_links"`
-}
-
 // projectByName resolves a project by its globally unique name.
 func (s *Server) projectByName(name string) (cfg.ProjectConfig, bool) {
 	if s.ctl.Applier == nil {
@@ -43,7 +34,7 @@ func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 	name := c.Param("project")
 	t, ok := s.projectByName(name)
 	if !ok {
-		return cfg.ProjectConfig{}, errUnknownProject(name)
+		return cfg.ProjectConfig{}, probUnknownProject.new(name)
 	}
 	return t, nil
 }
@@ -57,10 +48,7 @@ func (s *Server) requireProjectID(c *echo.Context) (uint64, error) {
 	name := c.Param("project")
 	id, err := s.ctl.Store.ProjectID(c.Request().Context(), name)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return 0, errUnknownProject(name)
-		}
-		return 0, errInternal(err)
+		return 0, mapErr(err, store.ErrNotFound, probUnknownProject.new(name))
 	}
 	return id, nil
 }
@@ -95,17 +83,12 @@ func (s *Server) visibleProjects() []projectInfo {
 // @Security userBearer
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} projectListResponse "Projects"
+// @Success 200 {object} listPage[projectInfo] "Projects"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Router  /api/v1/projects [get]
 func (s *Server) ListProjects(c *echo.Context) error {
-	page, err := paginate(c.Request(), s.visibleProjects(), defaultListLimit,
-		func(col projectInfo) cursorKey { return stringKey(col.Name) })
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, projectListResponse(page))
+	return writePage(c, s.visibleProjects(), defaultListLimit, func(col projectInfo) string { return col.Name })
 }
 
 // GetProject godoc

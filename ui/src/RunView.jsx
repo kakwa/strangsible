@@ -41,7 +41,12 @@ function runErrorSummary(error) {
 // embedded in the run detail response. Tasks are filterable by status and
 // expand in place to show their captured diff/error. The same screen handles
 // playbook and host links; the host variant uses the host-scoped URLs.
-export function RunView({ runID, project, playbook, host, loading, onBack }) {
+export function RunView({ project, playbooks, loading, onBack }) {
+  const { run: runID } = useParams()
+  const [params] = useSearchParams()
+  const host = params.get('host') || ''
+  const scope =
+    params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
   const [error, setError] = useState(null)
@@ -50,7 +55,6 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
   const [statusFilter, setStatusFilter] = useState(() => defaultTaskStatuses())
   const [expandedID, setExpandedID] = useState(null)
   const [rawLogsOpen, setRawLogsOpen] = useState(false)
-  const scope = playbook || ''
 
   useEffect(() => {
     setRun(null)
@@ -414,23 +418,5 @@ export function RunView({ runID, project, playbook, host, loading, onBack }) {
         </div>
       </Card>
     </Stack>
-  )
-}
-
-export function RunViewRoute({ project, playbooks, loading, onBack }) {
-  const { run } = useParams()
-  const [params] = useSearchParams()
-  const host = params.get('host') || ''
-  const playbook =
-    params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
-  return (
-    <RunView
-      runID={run}
-      project={project}
-      playbook={playbook}
-      host={host}
-      loading={loading}
-      onBack={onBack}
-    />
   )
 }

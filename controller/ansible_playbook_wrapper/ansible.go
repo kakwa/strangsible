@@ -110,21 +110,6 @@ func (a *Ansible) Project(name string) (cfg.ProjectConfig, bool) {
 	return t, ok
 }
 
-// Playbooks returns the names of the configured jobs of one project.
-func (a *Ansible) Playbooks(project string) []string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	t, ok := a.projects[project]
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(t.Playbooks))
-	for _, pb := range t.Playbooks {
-		names = append(names, pb.Name)
-	}
-	return names
-}
-
 // KnownPlaybook reports whether name is one of the project's job names.
 func (a *Ansible) KnownPlaybook(project, name string) bool {
 	a.mu.RLock()
@@ -137,34 +122,7 @@ func (a *Ansible) KnownPlaybook(project, name string) bool {
 	return found
 }
 
-// RunCycle runs every playbook of every project in order and records the
-// results. It returns the first error; later playbooks still run.
-func (a *Ansible) RunCycle(ctx context.Context) error {
-	a.mu.RLock()
-	projects := make([]cfg.ProjectConfig, 0, len(a.projects))
-	for _, t := range a.projects {
-		projects = append(projects, t)
-	}
-	a.mu.RUnlock()
-	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
-
-	var firstErr error
-	for _, t := range projects {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := a.runTarget(ctx, t); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			a.logger.Errorw("project cycle failed", "project", t.Name, "error", err)
-		}
-	}
-	return firstErr
-}
-
-// Trigger runs one named job now, blocking until it finishes. Runs dispatched
-// through different workers may overlap with an in-progress cycle.
+// Trigger runs one named job now, blocking until it finishes.
 func (a *Ansible) Trigger(ctx context.Context, project, name string) error {
 	a.mu.RLock()
 	t, ok := a.projects[project]
@@ -176,42 +134,25 @@ func (a *Ansible) Trigger(ctx context.Context, project, name string) error {
 	if !ok {
 		return fmt.Errorf("unknown playbook %q for project %q", name, project)
 	}
-	return a.runTarget(ctx, t, pb)
-}
-
-// runTarget runs the project's playbooks (or one, when specified) on a
-// snapshot safe without a.mu; returns the first error, later playbooks run.
-func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cfg.PlaybookConfig) error {
-	playbooks := t.Playbooks
-	if len(only) > 0 {
-		playbooks = only
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-
-	var targetErr error
-	for _, pb := range playbooks {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// The bridge carries no scope information, so mark which SSH
-		// manager serves this job; every job runs through strangsible_ssh.
-		sshScope := pb.SSHKey()
-		a.logger.Infow("running playbook",
+	// The bridge carries no scope information, so mark which SSH
+	// manager serves this job; every job runs through strangsible_ssh.
+	a.logger.Infow("running playbook",
+		"project", t.Name,
+		"playbook", pb.Name,
+		"file", pb.PlaybookPath(),
+	)
+	if err := a.runPlaybook(ctx, t, pb, pb.SSHKey()); err != nil {
+		a.logger.Errorw("playbook failed",
 			"project", t.Name,
 			"playbook", pb.Name,
-			"file", pb.PlaybookPath(),
+			"error", err,
 		)
-		if err := a.runPlaybook(ctx, t, pb, sshScope); err != nil {
-			a.logger.Errorw("playbook failed",
-				"project", t.Name,
-				"playbook", pb.Name,
-				"error", err,
-			)
-			if targetErr == nil {
-				targetErr = err
-			}
-		}
+		return err
 	}
-	return targetErr
+	return nil
 }
 
 // runPlaybook dispatches one playbook and persists its structured results.
@@ -338,7 +279,7 @@ func runFailure(result Result, runErr error) error {
 	case result.ExitCode == 0:
 		return nil
 	default:
-		err = playbookError(result)
+		err = withDisplayTail(fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode), result.DisplayTail)
 	}
 	if isSSHConnectionFailure(result) {
 		return fmt.Errorf("%w: %v", ErrSSHConnection, err)
@@ -384,16 +325,6 @@ func failureMessage(err error) string {
 		return ""
 	}
 	return err.Error()
-}
-
-// playbookError renders a non-zero exit code with the display tail so the
-// failure is diagnosable from the error alone; the tail may be empty.
-func playbookError(result Result) error {
-	tail := strings.TrimSpace(result.DisplayTail)
-	if tail == "" {
-		return fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode)
-	}
-	return fmt.Errorf("ansible-playbook exited with code %d; last output:\n%s", result.ExitCode, tail)
 }
 
 // logTaskEvents emits one structured event per task, grouping Ansible's

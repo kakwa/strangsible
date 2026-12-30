@@ -147,45 +147,31 @@ func (c *OAuth2Client) identity(ctx context.Context, accessToken string) (*Ident
 	if err := json.Unmarshal(body, &claims); err != nil {
 		return nil, fmt.Errorf("auth: oauth2 userinfo parse: %w", err)
 	}
-	name, _ := claimString(claims, c.cfg.UsernameClaim)
+	name := claimString(claims, c.cfg.UsernameClaim)
 	if name == "" {
-		if v, ok := claims["sub"]; ok {
-			var s string
-			if json.Unmarshal(v, &s) == nil {
-				name = s
-			}
-		}
+		name = claimString(claims, "sub")
 	}
 	if name == "" {
 		return nil, ErrOAuthIdentity
 	}
 	var groups []string
-	if c.cfg.GroupsClaim != "" {
-		if raw, ok := claims[c.cfg.GroupsClaim]; ok {
-			var list []string
-			if json.Unmarshal(raw, &list) == nil {
-				groups = list
-			} else {
-				var s string
-				if json.Unmarshal(raw, &s) == nil && s != "" {
-					groups = strings.Split(s, ",")
-				}
-			}
+	if raw, ok := claims[c.cfg.GroupsClaim]; c.cfg.GroupsClaim != "" && ok {
+		var list []string
+		if json.Unmarshal(raw, &list) == nil {
+			groups = list
+		} else if s := claimString(claims, c.cfg.GroupsClaim); s != "" {
+			groups = strings.Split(s, ",")
 		}
 	}
 	return &Identity{Name: name, Groups: groups}, nil
 }
 
-func claimString(claims map[string]json.RawMessage, name string) (string, bool) {
-	raw, ok := claims[name]
-	if !ok {
-		return "", false
-	}
+func claimString(claims map[string]json.RawMessage, name string) string {
 	var s string
-	if json.Unmarshal(raw, &s) != nil {
-		return "", false
+	if raw, ok := claims[name]; ok {
+		_ = json.Unmarshal(raw, &s)
 	}
-	return s, true
+	return s
 }
 
 func randomState() string {

@@ -15,6 +15,7 @@ import (
 	"github.com/kakwa/strangsible/controller"
 	"github.com/kakwa/strangsible/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangsible/tests/testutil"
+	"github.com/labstack/echo/v5"
 	"github.com/moogar0880/problems"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -33,7 +34,7 @@ var _ = Describe("problem type URLs", func() {
 			&controller.Controller{}, nil, zap.NewNop())
 		want := "https://example.com/problems.md#unknown-project"
 		Expect(problemType("unknown-project")).To(Equal(want))
-		Expect(errUnknownProject("acme").Type).To(Equal(want))
+		Expect(probUnknownProject.new("acme").Type).To(Equal(want))
 	})
 
 	It("falls back to the repository docs when problem_docs_url is unset", func() {
@@ -126,6 +127,9 @@ var _ = Describe("Generated OpenAPI spec", func() {
 		// and every documented operation must be registered on the router.
 		registered := map[string]bool{}
 		for _, route := range e.Router().Routes() {
+			if route.Method == echo.RouteNotFound {
+				continue
+			}
 			path := echoParamPattern.ReplaceAllString(route.Path, "{$1}")
 			method := strings.ToLower(route.Method)
 			registered[method+" "+path] = true
@@ -250,7 +254,7 @@ var _ = Describe("matchFilter", func() {
 var _ = Describe("paginate", func() {
 	It("walks first, next and prev cursors preserving other query params", func() {
 		items := []uint64{100, 99, 98, 97}
-		key := numericKey
+		key := func(v uint64) uint64 { return v }
 
 		first, err := paginate(paginationRequest("/api/v1/articles?limit=2&status=published"), items, 10, key)
 		Expect(err).ToNot(HaveOccurred())
@@ -258,7 +262,7 @@ var _ = Describe("paginate", func() {
 		Expect(first.Links.HasMore).To(BeTrue())
 		Expect(first.Links.NextQS).To(HaveKeyWithValue("status", "published"))
 		Expect(first.Links.NextQS).To(HaveKeyWithValue("limit", "2"))
-		wantNext := encodeCursor(numericKey(99), "")
+		wantNext := encodeCursor(uint64(99), "")
 		Expect(first.Links.NextQS["cursor"]).To(Equal(wantNext))
 
 		second, err := paginate(paginationRequest("/api/v1/articles?limit=2&status=published&cursor="+wantNext), items, 10, key)
@@ -267,7 +271,7 @@ var _ = Describe("paginate", func() {
 		Expect(second.Links.HasMore).To(BeFalse())
 		Expect(second.Links.Next).To(BeEmpty())
 		Expect(second.Links.NextQS).To(BeEmpty())
-		Expect(second.Links.PrevQS["cursor"]).To(Equal(encodeCursor(numericKey(98), "prev")))
+		Expect(second.Links.PrevQS["cursor"]).To(Equal(encodeCursor(uint64(98), "prev")))
 
 		back, err := paginate(paginationRequest("/api/v1/articles?limit=2&cursor="+second.Links.PrevQS["cursor"]), items, 10, key)
 		Expect(err).ToNot(HaveOccurred())
@@ -275,7 +279,7 @@ var _ = Describe("paginate", func() {
 	})
 
 	It("rejects a bad query with a 400 error", func() {
-		key := numericKey
+		key := func(v uint64) uint64 { return v }
 		for _, project := range []string{
 			"/api/v1/articles?limit=abc",
 			"/api/v1/articles?limit=0",
@@ -294,7 +298,7 @@ var _ = Describe("paginate", func() {
 
 	It("caps the limit at maxListLimit", func() {
 		page, err := paginate(paginationRequest("/api/v1/articles?limit=9999"), []uint64{1}, 10,
-			numericKey)
+			func(v uint64) uint64 { return v })
 		Expect(err).ToNot(HaveOccurred())
 		Expect(page.Links.Limit).To(Equal(maxListLimit))
 	})

@@ -38,25 +38,25 @@ type syncResponse struct {
 func (s *Server) Hook(c *echo.Context) error {
 	r := c.Request()
 	if s.ctl.Syncer == nil {
-		return errNoGitSyncConfigured()
+		return probNoGitSyncConfigured.new()
 	}
 	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req syncRequest
 	if err := c.Bind(&req); err != nil {
-		return errInvalidRequest(err.Error())
+		return probInvalidRequest.new(err)
 	}
 	project := c.Param("project")
 	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), project, req.Branch)
 	if err != nil {
 		switch {
 		case errors.Is(err, project_manager.ErrUnknownTarget):
-			return errUnknownProject(project)
+			return probUnknownProject.new(project)
 		case errors.Is(err, project_manager.ErrNotGit):
-			return errInvalidRequest(err.Error())
+			return probInvalidRequest.new(err)
 		default:
-			return errBadGateway(err)
+			return probBadGateway.new(err)
 		}
 	}
 	if s.ctl.Applier != nil {

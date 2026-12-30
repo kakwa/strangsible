@@ -340,11 +340,6 @@ var _ = Describe("Manager.RunPlaybook", func() {
 			Expect(result.Tasks).To(HaveLen(1))
 			Expect(result.Tasks[0].Status).To(Equal("ok"))
 		}
-
-		// No run is in flight anymore.
-		for _, st := range m.WorkerStatuses(ctx) {
-			Expect(st.Jobs).To(Equal(int64(0)))
-		}
 	})
 
 	It("fails with a clear error once the manager has stopped", func() {
@@ -447,32 +442,23 @@ var _ = Describe("Manager.Stop", func() {
 
 // WorkerStatus describes one worker slot for test reporting. A slot is the
 // fixed place in the pool of a worker process: the process (and its PID) may
-// be replaced by a restart, but the slot keeps its id and job counters.
+// be replaced by a restart, but the slot keeps its id and restart counter.
 type WorkerStatus struct {
 	ID       int    `json:"id"`
 	PID      int    `json:"pid"`
 	Socket   string `json:"socket"`
 	Project  string `json:"project,omitempty"`
 	Alive    bool   `json:"alive"`
-	Jobs     int64  `json:"jobs"`
 	Restarts int    `json:"restarts"`
 }
 
 // WorkerStatuses returns one entry per worker slot, with liveness probed
 // over the worker's JSON-RPC API.
 func (m *Manager) WorkerStatuses(ctx context.Context) []WorkerStatus {
-	m.mu.Lock()
-	jobs := make(map[int]int64, len(m.jobs))
-	for id, n := range m.jobs {
-		jobs[id] = n
-	}
-	m.mu.Unlock()
-
-	slots := m.slotList()
-	out := make([]WorkerStatus, 0, len(slots))
-	for _, s := range slots {
+	out := make([]WorkerStatus, 0, len(m.slots))
+	for _, s := range m.slots {
 		m.mu.Lock()
-		cli, cmd, restarts := s.snapshot()
+		cli, cmd, restarts := s.cli, s.cmd, s.restarts
 		m.mu.Unlock()
 		pid := 0
 		if cmd != nil {
@@ -486,7 +472,6 @@ func (m *Manager) WorkerStatuses(ctx context.Context) []WorkerStatus {
 			Socket:   s.socket,
 			Project:  s.project,
 			Alive:    alive,
-			Jobs:     jobs[s.id],
 			Restarts: restarts,
 		})
 	}

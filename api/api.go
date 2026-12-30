@@ -89,7 +89,7 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/openapi.json", func(c *echo.Context) error {
 		doc, err := swag.ReadDoc()
 		if err != nil {
-			return errInternal(err)
+			return probInternal.new(err)
 		}
 		return c.Blob(http.StatusOK, "application/json", []byte(doc))
 	})

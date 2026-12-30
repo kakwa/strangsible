@@ -12,26 +12,6 @@ const apiVersion = "v1"
 // apiPrefix is the versioned prefix of every API route.
 const apiPrefix = "/api/" + apiVersion
 
-// Role gates; reading is viewer-level, so userRORoles admits every role. Project-scoped gates
-// resolve the role for the route's project (project.yml can raise it); global gates use login-time.
-var (
-	// userRORoles admits every role: reading is granted at the viewer level.
-	userRORoles = []auth.Role{auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
-	// userRWRoles admits user and above.
-	userRWRoles = []auth.Role{auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
-	// secretManagerRoles manages secrets and SSH keys, and reads secrets
-	// (whose responses carry their values): secret-manager and admin only.
-	secretManagerRoles = []auth.Role{auth.RoleSecretManager, auth.RoleAdmin}
-	// adminRoles manages projects, users and tokens.
-	adminRoles = []auth.Role{auth.RoleAdmin}
-	// hookRoles is the sync hook: a write that also admits the machine role,
-	// which must not reach the other user-gated routes.
-	hookRoles = []auth.Role{auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin, auth.RoleMachine}
-
-	asUserRO = requireRole(userRORoles...)
-	asAdmin  = requireRole(adminRoles...)
-)
-
 // registerAPIRoutes wires the versioned route table — the single source of truth for URLs.
 // Admission is per route: no middleware is public; requireAuth needs a session; role gates restrict.
 func (s *Server) registerAPIRoutes(e *echo.Echo) {
@@ -39,8 +19,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/health", s.Health)
 	e.POST(apiPrefix+"/login", s.Login)
 	e.POST(apiPrefix+"/login/ldap", s.LoginLDAP)
-	// Public: the sign-in screen needs the enabled backends before any
-	// session exists.
+	// Public: the sign-in screen needs the enabled backends before any session exists.
 	e.GET(apiPrefix+"/login/methods", s.LoginMethods)
 	e.GET(apiPrefix+"/login/oauth2", s.LoginOAuth2)
 	e.GET(apiPrefix+"/login/oauth2/callback", s.LoginOAuth2Callback)
@@ -48,59 +27,56 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/me", s.Me)
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
 
-	// --- API tokens --------------------------------------------------------
-	// Owner-global credentials working against every project, so routes aren't project-nested.
-	tokens := e.Group(apiPrefix + "/tokens")
-	tokens.GET("", s.ListTokens, s.requireAuth, asUserRO)
-	tokens.POST("", s.CreateToken, s.requireAuth, asAdmin)
-	tokens.DELETE("/:name", s.DeleteToken, s.requireAuth, asAdmin)
+	// Role gates follow the role hierarchy (viewer < machine < user < secret-manager < admin);
+	// project-scoped routes re-resolve against project.yml mappings automatically.
+	asViewer := s.requireRole(auth.RoleViewer)
+	asMachine := s.requireRole(auth.RoleMachine)
+	asUser := s.requireRole(auth.RoleUser)
+	asSecretManager := s.requireRole(auth.RoleSecretManager)
+	asAdmin := s.requireRole(auth.RoleAdmin)
 
-	// Project-scoped gates resolve the caller's role for the route's project, so
-	// project.yml mappings can raise it above the login-time global role.
-	projRO := s.projectRole(userRORoles...)
-	projRW := s.projectRole(userRWRoles...)
-	projSecretManager := s.projectRole(secretManagerRoles...)
-	projHook := s.projectRole(hookRoles...)
+	// --- API tokens (owner-global credentials) -----------------------------
+	tokens := e.Group(apiPrefix+"/tokens", s.requireAuth)
+	tokens.GET("", s.ListTokens, asViewer)
+	tokens.POST("", s.CreateToken, asAdmin)
+	tokens.DELETE("/:name", s.DeleteToken, asAdmin)
 
-	// --- projects --------------------------------------------------------
-	e.GET(apiPrefix+"/projects", s.ListProjects, s.requireAuth, asUserRO)
-	e.GET(apiPrefix+"/projects/:project", s.GetProject, s.requireAuth, projRO)
+	// --- projects and project-scoped resources -----------------------------
+	projects := e.Group(apiPrefix+"/projects", s.requireAuth)
+	projects.GET("", s.ListProjects, asViewer)
 
-	// --- project resources ----------------------------------------------
-	project := e.Group(apiPrefix + "/projects/:project")
-	project.GET("/hosts", s.ListHosts, s.requireAuth, projRO)
-	project.GET("/playbooks", s.ProjectPlaybooks, s.requireAuth, projRO)
-	project.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile, s.requireAuth, projRO)
-	project.GET("/runs", s.ProjectRuns, s.requireAuth, projRO)
-	project.GET("/runs/:run", s.ProjectRun, s.requireAuth, projRO)
-	// The sync hook admits the machine role so machines can trigger a sync
-	// without a user session; the role gate restricts it to machine and above.
-	project.POST("/hook", s.Hook, s.requireAuth, projHook)
-	project.GET("/ssh-keys", s.ListSSHKeys, s.requireAuth, projRO)
-	project.POST("/ssh-keys", s.CreateSSHKey, s.requireAuth, projSecretManager)
-	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, s.requireAuth, projSecretManager)
-	project.GET("/secrets", s.ListSecrets, s.requireAuth, projSecretManager)
-	project.POST("/secrets", s.CreateSecret, s.requireAuth, projSecretManager)
-	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, projSecretManager)
-	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, projSecretManager)
-	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, projSecretManager)
-	// --- host key resources -------------------------------------------------
-	// Stored per project, not per playbook: the list and approve/reject patch live on it.
-	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
-	host.PATCH("", s.PatchHost, s.requireAuth, projRW)
-	project.GET("/hostkeys", s.ListHostKeys, s.requireAuth, projRO)
+	project := projects.Group("/:project")
+	project.GET("", s.GetProject, asViewer)
+	project.GET("/hosts", s.ListHosts, asViewer)
+	project.PATCH("/hosts/:host", s.PatchHost, asUser)
+	project.GET("/hostkeys", s.ListHostKeys, asViewer)
+	project.GET("/playbooks", s.ProjectPlaybooks, asViewer)
+	project.GET("/runs", s.ProjectRuns, asViewer)
+	project.GET("/runs/:run", s.ProjectRun, asViewer)
+	// The sync hook admits machine and above so automation can trigger a sync without a user session.
+	project.POST("/hook", s.Hook, asMachine)
+	project.GET("/ssh-keys", s.ListSSHKeys, asViewer)
+	project.POST("/ssh-keys", s.CreateSSHKey, asSecretManager)
+	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager)
 
-	// --- playbook-scoped run resources -------------------------------------
-	playbook := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook")
-	playbook.GET("/runs", s.PlaybookRuns, s.requireAuth, projRO)
-	playbook.POST("/runs", s.TriggerPlaybookRun, s.requireAuth, projRW)
-	playbook.GET("/runs/:run", s.PlaybookRun, s.requireAuth, projRO)
-	playbook.GET("/runs/:run/tasks", s.PlaybookRunTasks, s.requireAuth, projRO)
+	secrets := project.Group("/secrets", asSecretManager)
+	secrets.GET("", s.ListSecrets)
+	secrets.POST("", s.CreateSecret)
+	secrets.GET("/:name", s.GetSecret)
+	secrets.PUT("/:name", s.UpdateSecret)
+	secrets.DELETE("/:name", s.DeleteSecret)
 
-	// --- playbook-scoped host resources ------------------------------------
-	pbHost := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook/hosts/:host")
-	pbHost.GET("/runs", s.HostRuns, s.requireAuth, projRO)
-	pbHost.POST("/runs", s.TriggerHostRun, s.requireAuth, projRW)
-	pbHost.GET("/runs/:run", s.HostRun, s.requireAuth, projRO)
-	pbHost.GET("/runs/:run/tasks", s.HostRunTasks, s.requireAuth, projRO)
+	// --- playbook-scoped resources -----------------------------------------
+	playbook := project.Group("/playbooks/:playbook")
+	playbook.GET("/files/:kind", s.PlaybookFile, asViewer)
+	playbook.GET("/runs", s.PlaybookRuns, asViewer)
+	playbook.POST("/runs", s.TriggerPlaybookRun, asUser)
+	playbook.GET("/runs/:run", s.PlaybookRun, asViewer)
+	playbook.GET("/runs/:run/tasks", s.PlaybookRunTasks, asViewer)
+
+	pbHost := playbook.Group("/hosts/:host")
+	pbHost.GET("/runs", s.HostRuns, asViewer)
+	pbHost.POST("/runs", s.TriggerHostRun, asUser)
+	pbHost.GET("/runs/:run", s.HostRun, asViewer)
+	pbHost.GET("/runs/:run/tasks", s.HostRunTasks, asViewer)
 }
