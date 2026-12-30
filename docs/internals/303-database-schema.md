@@ -12,18 +12,18 @@ GORM creates and migrates the schema at startup (see `model/db.go`). PostgreSQL 
 
 ```mermaid
 erDiagram
-    projects ||--o{ hosts : "project_id"
-    projects |o--o{ runs : "project_id"
+    projects ||--o{ playbooks : "project_id"
+    playbooks ||--o{ hosts : "playbook_id"
+    projects |o..o{ runs : "project_id"
+    playbooks |o..o{ runs : "playbook_id"
     projects ||--o{ secrets : "project_id"
     projects ||--o{ ssh_keys : "project_id"
     projects ||--o{ host_keys : "project_id"
 
     runs ||--o{ host_runs : "run_id"
     hosts ||--o{ host_runs : "host_id"
-    runs |o--o{ task_run_results : "run_id"
-    hosts |o--o{ task_run_results : "host_id"
-    hosts ||--o{ task_states : "host_id"
-    runs |o--o{ task_states : "last_run_id"
+    runs ||--o{ task_runs : "run_id"
+    hosts ||--o{ task_runs : "host_id"
 
     users ||..o{ api_tokens : "owner username"
     users ||..o{ sessions : "username"
@@ -33,18 +33,26 @@ erDiagram
         varchar name UK
         varchar path
         jsonb options
-        jsonb playbooks
         jsonb settings
         varchar schedule
     }
 
-    hosts {
+    playbooks {
         bigint id PK
         bigint project_id FK
         varchar name
         varchar playbook
         varchar inventory
+        jsonb options
+    }
+
+    hosts {
+        bigint id PK
+        bigint playbook_id FK
+        varchar name
         text ip
+        text ipv4
+        text ipv6
         text user
         varchar groups
         timestamptz first_seen_at
@@ -53,11 +61,14 @@ erDiagram
         text last_status
         timestamptz last_change_at
         jsonb facts
+        timestamptz created_at
+        timestamptz updated_at
     }
 
     runs {
-        bigint id PK
-        bigint project_id FK
+        uuid id PK
+        bigint project_id
+        bigint playbook_id
         varchar project
         varchar playbook
         timestamptz started_at
@@ -72,14 +83,13 @@ erDiagram
         varchar state
         boolean canceled
         boolean check
-        varchar comment
         varchar host_limit
         varchar job_id
-        varchar inventory
+        text error_message
     }
 
     host_runs {
-        bigint run_id PK, FK
+        uuid run_id PK, FK
         bigint host_id PK, FK
         text status
         bigint ok
@@ -91,27 +101,15 @@ erDiagram
         bigint ignored
     }
 
-    task_run_results {
+    task_runs {
         bigint id PK
-        bigint run_id FK
+        uuid run_id FK
         bigint host_id FK
         varchar task
         text status
         text diff
         text error
         timestamptz finished_at
-    }
-
-    task_states {
-        bigint id PK
-        bigint host_id FK
-        varchar task
-        bigint last_run_id FK
-        timestamptz last_run_at
-        text last_status
-        timestamptz last_changed_at
-        text last_diff
-        text last_error
     }
 
     secrets {
@@ -170,33 +168,40 @@ erDiagram
         timestamptz expires_at
         timestamptz last_used_at
     }
+
+    versions {
+        bigint id PK
+        varchar version UK
+        timestamptz applied_at
+    }
 ```
 
-Solid lines are foreign keys; dashed lines are logical references without a foreign key. Foreign keys cascade on delete unless noted. Deleting a project removes its hosts, runs, secrets, SSH keys and host-key decisions. `api_tokens.owner` and `sessions.username` reference a username, not a user ID. `task_states.last_run_id` is nulled when the run it summarizes is deleted.
+Solid lines are foreign keys; dashed lines are logical references without a foreign key. Foreign keys cascade on delete unless noted. Deleting a project removes its playbooks (and their hosts, host runs and task runs), secrets, SSH keys and host-key decisions. `runs.project_id` and `runs.playbook_id` are indexed nullable references without foreign keys. `api_tokens.owner` and `sessions.username` reference a username, not a user ID.
 
 ## Tables
 
-| Table              | Keys and indexes                                                                                                                                         | Notes                                                                                                                                                                                                                                                |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projects`         | PK `id`; unique `idx_projects_name` (`name`)                                                                                                             | Mirrors `project.yml`: rows are created or overwritten at every startup and stale projects are deleted. `options`, `playbooks` and `settings` are `jsonb`.                                                                                           |
-| `hosts`            | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_host_context` (`project_id`, `name`, `playbook`, `inventory`); index `idx_hosts_project_id` | One row per host appearance in a context; pruned once a host stops being seen. `facts` is `jsonb`; `groups` is a comma-separated list.                                                                                                               |
-| `runs`             | PK `id`; FK `project_id` → `projects` (cascade, nullable); indexes on `project_id`, `project`, `playbook`, `state`, `finished_at`, `job_id`              | Run aggregate: exit code, success, host counts, state, `canceled`/`check` flags, comment, host limit, job id and inventory. `project` duplicates the name for listings.                                                                              |
-| `host_runs`        | PK (`run_id`, `host_id`); FKs `run_id` → `runs` and `host_id` → `hosts` (cascade)                                                                        | One recap line per host per run: `ok`, `changed`, `failed`, `unreachable`, `skipped`, `rescued`, `ignored`.                                                                                                                                          |
-| `task_run_results` | PK `id`; FKs `run_id` → `runs` and `host_id` → `hosts` (cascade, nullable); index `idx_task_run_results_run_id`                                          | Append-only history of every task result of every run (status, diff, error).                                                                                                                                                                         |
-| `task_states`      | PK `id`; FK `host_id` → `hosts` (cascade); FK `last_run_id` → `runs` (`ON DELETE SET NULL`); unique `idx_taskstate_host_task` (`host_id`, `task`)        | Latest known state of one task on one host; survives deletion of the run it summarizes.                                                                                                                                                              |
-| `secrets`          | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_secrets_project_name` (`project_id`, `name`); index `idx_secrets_project_id`                | `value` holds the encrypted JSON array of the secret's values (oldest first, last is current); `settings` is free-form `jsonb` the store never interprets.                                                                                           |
-| `ssh_keys`         | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_ssh_keys_project_name` (`project_id`, `name`); index `idx_ssh_keys_project_id`              | Per-project private keys; `private_key` and `passphrase` are encrypted at rest.                                                                                                                                                                      |
-| `host_keys`        | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_host_keys_project_host` (`project_id`, `host`); index `idx_host_keys_project_id`            | One trust decision per host; `status` is `pending`, `approved` or `rejected`. A changed key supersedes the previous row and must be approved again.                                                                                                  |
-| `users`            | PK `id`; unique `idx_users_name` (`name`)                                                                                                                | Local UI accounts; `hash` is an argon2id PHC string; `roles` is a comma-separated role list stored with the account.                                                                                                                                 |
-| `sessions`         | PK `id`; unique `idx_sessions_token_hash` (`token_hash`); indexes `idx_sessions_username` and `idx_sessions_expires_at`                                  | One row per authenticated UI login; `token_hash` is the SHA-256 of the raw session token, which is never stored. `groups` is the JSON-encoded directory group list captured at login, feeding per-project role resolution; empty for local accounts. |
-| `api_tokens`       | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                                         | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                                                                                          |
+| Table        | Keys and indexes                                                                                                                                            | Notes                                                                                                                                                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projects`   | PK `id`; unique `idx_projects_name` (`name`)                                                                                                                | Mirrors `project.yml`: rows are created or overwritten at every startup and stale projects are deleted. `options` and `settings` are `jsonb`.                                                                                                        |
+| `playbooks`  | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_playbook_project_name` (`project_id`, `name`); index `idx_playbooks_project_id`                | One row per playbook configured in a project; synced from `project.yml` at startup and stale playbooks are deleted. `options` is `jsonb`.                                                                                                            |
+| `hosts`      | PK `id`; FK `playbook_id` → `playbooks` (cascade); unique `idx_host_playbook_name` (`playbook_id`, `name`); index `idx_hosts_playbook_id`                   | One row per host within a playbook; pruned once a host stops being seen. `facts` is `jsonb`; `groups` is a comma-separated list.                                                                                                                     |
+| `runs`       | PK `id` (`uuid`); indexes on `project_id`, `playbook_id`, `project`, `playbook`, `finished_at`, `state`, `job_id`                                           | Run aggregate (UUIDv7 primary key): exit code, success, host counts, state, `canceled`/`check` flags, host limit, job id and error message. `project` and `playbook` duplicate the names for listings.                                               |
+| `host_runs`  | PK (`run_id`, `host_id`); FKs `run_id` → `runs` and `host_id` → `hosts` (cascade)                                                                           | One recap line per host per run: `ok`, `changed`, `failed`, `unreachable`, `skipped`, `rescued`, `ignored`.                                                                                                                                          |
+| `task_runs`  | PK `id`; FKs `run_id` → `runs` and `host_id` → `hosts` (cascade); indexes `idx_task_runs_run_id`, `idx_task_runs_host_id`                                   | Append-only history of every task result of every run (status, diff, error). The latest state of a task on a host is derived from the newest row per `(host_id, task)`.                                                                              |
+| `secrets`    | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_secrets_project_name` (`project_id`, `name`); index `idx_secrets_project_id`                   | `value` holds the encrypted JSON array of the secret's values (oldest first, last is current); `settings` is free-form `jsonb` the store never interprets.                                                                                           |
+| `ssh_keys`   | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_ssh_keys_project_name` (`project_id`, `name`); index `idx_ssh_keys_project_id`                 | Per-project private keys; `private_key` and `passphrase` are encrypted at rest.                                                                                                                                                                      |
+| `host_keys`  | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_host_keys_project_host` (`project_id`, `host`); index `idx_host_keys_project_id`               | One trust decision per host; `status` is `pending`, `approved` or `rejected`. A changed key supersedes the previous row and must be approved again.                                                                                                  |
+| `users`      | PK `id`; unique `idx_users_name` (`name`)                                                                                                                   | Local UI accounts; `hash` is an argon2id PHC string; `roles` is a comma-separated role list stored with the account.                                                                                                                                 |
+| `sessions`   | PK `id`; unique `idx_sessions_token_hash` (`token_hash`); indexes `idx_sessions_username` and `idx_sessions_expires_at`                                     | One row per authenticated UI login; `token_hash` is the SHA-256 of the raw session token, which is never stored. `groups` is the JSON-encoded directory group list captured at login, feeding per-project role resolution; empty for local accounts. |
+| `api_tokens` | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                                            | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                                                                                          |
+| `versions`   | PK `id`; unique `idx_versions_version` (`version`)                                                                                                          | Audit trail of distinct application versions whose `AutoMigrate` ran against this database.                                                                                                                                                          |
 
 A secret's value history lives inline in its encrypted `value` array; there are no companion records. See [Manage secrets](../109-howto-secrets.md).
 
 ## Notes
 
 - SQLite stores booleans as numeric columns; GORM models use `bool`.
-- `projects.options`, `projects.playbooks`, `projects.settings` and `hosts.facts` are JSON (`jsonb` on PostgreSQL).
+- `projects.options`, `projects.settings`, `playbooks.options`, `hosts.facts` and `secrets.settings` are JSON (`jsonb` on PostgreSQL).
 - Secret values, SSH private keys and passphrases are encrypted at rest with `encryption.key`.
 - Migrations are additive at startup; dropping columns or tables is manual.
 - Membership and organization layers are retired: `project_members`, `groups`, `group_users` and the `orgs` tables are not created — the live role data lives in `users.roles`, `sessions.groups` and the server configuration.
