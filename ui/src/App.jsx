@@ -315,15 +315,29 @@ function AppInner({ me, onLogout }) {
   }, [projects, dataReloadKey])
 
   const setScope = (project) => {
-    setParams((prev) => {
-      const next = new URLSearchParams(prev)
-      if (project) next.set('project', project)
-      else next.delete('project')
-      for (const key of ['playbook', 'host', 'match', 'group']) {
-        next.delete(key)
-      }
-      return next
-    })
+    const next = new URLSearchParams(location.search)
+    if (project) next.set('project', project)
+    else next.delete('project')
+    const fromHost = Boolean(next.get('host'))
+    for (const key of ['playbook', 'host', 'match', 'group']) {
+      next.delete(key)
+    }
+    // Detail views are scoped to one project's host, playbook, or run; return
+    // to the parent list when switching projects instead of requesting a
+    // resource that does not exist in the newly selected project.
+    let targetPath = location.pathname
+    if (/^\/hosts\/.+/.test(targetPath)) {
+      targetPath = '/hosts'
+    } else if (/^\/playbooks\/.+/.test(targetPath)) {
+      targetPath = '/playbooks'
+    } else if (/^\/runs\/.+/.test(targetPath)) {
+      targetPath = fromHost ? '/hosts' : '/playbooks'
+    }
+    if (targetPath !== location.pathname) {
+      navigate(buildHref(targetPath, next))
+      return
+    }
+    setParams(next)
   }
 
   const setPlaybook = useCallback(

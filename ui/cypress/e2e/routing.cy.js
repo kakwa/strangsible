@@ -28,6 +28,40 @@ describe('Routing', () => {
     cy.contains('h5', 'Tasks').should('be.visible')
   })
 
+  it('returns to the parent list when switching projects from a detail view', () => {
+    // From a playbook detail page -> /playbooks
+    cy.visit('/playbooks/web?project=alpha')
+    cy.get('main').contains('h4', 'web').should('be.visible')
+    cy.get('nav select[aria-label="Project"]').select('beta')
+    cy.location('pathname').should('eq', '/playbooks')
+    cy.location('search').should('contain', 'project=beta')
+    cy.contains('td', 'databases').should('be.visible')
+    cy.contains('Could not load the run history').should('not.exist')
+
+    // From a host detail page -> /hosts
+    cy.visit('/hosts/web-01?project=alpha')
+    cy.get('h4').contains('web-01').should('be.visible')
+    cy.get('nav select[aria-label="Project"]').select('beta')
+    cy.location('pathname').should('eq', '/hosts')
+    cy.location('search').should('contain', 'project=beta')
+    cy.contains('td', 'db-01').should('be.visible')
+    cy.contains('Host not found').should('not.exist')
+
+    // From a playbook run detail page -> /playbooks
+    cy.visit('/runs/42?project=alpha&playbook=web')
+    cy.get('main').contains('h4', 'Run #42').should('be.visible')
+    cy.get('nav select[aria-label="Project"]').select('beta')
+    cy.location('pathname').should('eq', '/playbooks')
+    cy.location('search').should('contain', 'project=beta')
+
+    // From a host-scoped run detail page -> /hosts
+    cy.visit('/runs/3?project=alpha&playbook=web&host=web-01')
+    cy.get('main').contains('h4', 'Run #3').should('be.visible')
+    cy.get('nav select[aria-label="Project"]').select('beta')
+    cy.location('pathname').should('eq', '/hosts')
+    cy.location('search').should('contain', 'project=beta')
+  })
+
   it('does not serve removed or flattened API endpoints', () => {
     for (const path of [
       '/api/runs',
