@@ -35,7 +35,6 @@ export function HostsList({
   loadingMore,
   listError,
   onRefresh,
-  reloading,
 }) {
   const { busy, error: runError, clearError: clearRunError, run } = useAction()
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
@@ -164,13 +163,11 @@ export function HostsList({
         empty={
           loading
             ? 'Loading hosts…'
-            : reloading
-              ? 'Strangsible is reloading…'
-              : options.length === 0
-                ? 'No playbooks configured for this project'
-                : match.trim()
-                  ? `No hosts matching “${match.trim()}”`
-                  : `No hosts have runs in ${activePlaybook || 'this playbook'} yet`
+            : options.length === 0
+              ? 'No playbooks configured for this project'
+              : match.trim()
+                ? `No hosts matching “${match.trim()}”`
+                : `No hosts have runs in ${activePlaybook || 'this playbook'} yet`
         }
         renderRow={(h) => (
           <Table.Tr

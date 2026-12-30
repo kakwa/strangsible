@@ -41,7 +41,6 @@ export function PlaybooksList({
   loadingMore,
   listError,
   onRefresh,
-  reloading,
 }) {
   const [selection, setSelection] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -199,11 +198,9 @@ export function PlaybooksList({
         empty={
           loading
             ? 'Loading playbooks…'
-            : reloading
-              ? 'Strangsible is reloading…'
-              : match.trim()
-                ? `No playbooks matching “${match.trim()}”`
-                : 'No playbooks configured for this project'
+            : match.trim()
+              ? `No playbooks matching “${match.trim()}”`
+              : 'No playbooks configured for this project'
         }
         renderRow={(pb) => {
           const okHosts = pb.hosts - pb.failed_hosts - pb.unreachable_hosts

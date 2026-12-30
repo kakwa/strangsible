@@ -159,20 +159,15 @@ var _ = Describe("New", func() {
 	})
 })
 
-var _ = Describe("InitialSync", func() {
-	It("syncs the good projects even when one fails and reports the failing project", func() {
+var _ = Describe("Sync", func() {
+	It("clones the project, loads its playbooks and reports its status", func() {
 		m, origin, revs := newFixture(GinkgoT())
-		// A second git project whose repository does not exist.
-		extra := []cfg.ProjectConfig{
-			{Name: "bad", Path: filepath.Join(GinkgoT().TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(GinkgoT().TempDir(), "missing.git"), Branch: "main"}, WorkingDir: GinkgoT().TempDir()},
-		}
-		m = New(append(m.Projects(), extra...), zap.NewNop(), nil, nil)
 
-		err := m.InitialSync(context.Background())
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("bad"))
+		rev, changed, err := m.Sync(context.Background(), "one", "")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["main"]))
+		Expect(changed).To(BeTrue())
 
-		// The good project was loaded despite the other failing.
 		tgt, ok := m.Project("one")
 		Expect(ok).To(BeTrue())
 		Expect(tgt.Playbooks).To(HaveLen(1))
@@ -185,9 +180,7 @@ var _ = Describe("InitialSync", func() {
 		Expect(st.Cloned).To(BeTrue())
 		Expect(st.URL).To(Equal(origin))
 	})
-})
 
-var _ = Describe("Sync", func() {
 	It("returns ErrUnknownTarget for an unknown project", func() {
 		m, _, _ := newFixture(GinkgoT())
 		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil, nil)
@@ -206,7 +199,7 @@ var _ = Describe("Sync", func() {
 
 	It("switches to a new branch, reloads with templating and keeps the ref on re-sync", func() {
 		m, _, revs := newFixture(GinkgoT())
-		err := m.InitialSync(context.Background())
+		_, _, err := m.Sync(context.Background(), "one", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		ctx := context.Background()
@@ -236,7 +229,7 @@ var _ = Describe("Sync", func() {
 
 	It("keeps the old playbooks when the .strangsible.yml reload fails after a sync", func() {
 		m, origin, _ := newFixture(GinkgoT())
-		err := m.InitialSync(context.Background())
+		_, _, err := m.Sync(context.Background(), "one", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		// Add a "broken" branch upstream: a .strangsible.yml without playbooks.
@@ -268,7 +261,7 @@ var _ = Describe("Sync", func() {
 
 	It("fails when the requested ref does not exist upstream", func() {
 		m, _, _ := newFixture(GinkgoT())
-		err := m.InitialSync(context.Background())
+		_, _, err := m.Sync(context.Background(), "one", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		// A ref that does not exist upstream fails the sync.
@@ -280,7 +273,7 @@ var _ = Describe("Sync", func() {
 var _ = Describe("Reload", func() {
 	It("re-reads the .strangsible.yml from the checkout", func() {
 		m, _, _ := newFixture(GinkgoT())
-		err := m.InitialSync(context.Background())
+		_, _, err := m.Sync(context.Background(), "one", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		// Simulate the master having updated the checkout: the worker re-reads
@@ -305,7 +298,7 @@ playbooks:
 
 	It("keeps the old playbooks when the .strangsible.yml fails to load", func() {
 		m, _, _ := newFixture(GinkgoT())
-		err := m.InitialSync(context.Background())
+		_, _, err := m.Sync(context.Background(), "one", "")
 		Expect(err).ToNot(HaveOccurred())
 
 		tgt, _ := m.Project("one")
@@ -365,7 +358,8 @@ var _ = Describe("Secret templating", func() {
 			{Name: "empty"},
 		}}
 		m := newSecretFixture(GinkgoT(), st)
-		Expect(m.InitialSync(context.Background())).To(Succeed())
+		_, _, err := m.Sync(context.Background(), "one", "")
+		Expect(err).ToNot(HaveOccurred())
 
 		writeTemplatedConfig(GinkgoT(), m, `
 playbooks:
@@ -390,7 +384,8 @@ playbooks:
 	It("renders without secrets while the project row does not exist yet", func() {
 		st := &fakeSecretsStore{notFound: true}
 		m := newSecretFixture(GinkgoT(), st)
-		Expect(m.InitialSync(context.Background())).To(Succeed())
+		_, _, err := m.Sync(context.Background(), "one", "")
+		Expect(err).ToNot(HaveOccurred())
 
 		writeTemplatedConfig(GinkgoT(), m, `
 playbooks:
@@ -413,7 +408,8 @@ playbooks:
 
 	It("renders without secrets when the manager has no store", func() {
 		m := newSecretFixture(GinkgoT(), nil)
-		Expect(m.InitialSync(context.Background())).To(Succeed())
+		_, _, err := m.Sync(context.Background(), "one", "")
+		Expect(err).ToNot(HaveOccurred())
 
 		// A config without secret references loads fine.
 		writeTemplatedConfig(GinkgoT(), m, `

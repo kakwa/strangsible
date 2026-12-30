@@ -37,6 +37,49 @@ type OAuth2Config struct {
 	CAFile        string   `yaml:"ca_file,omitempty"`
 }
 
+// OAuthStateStore persists short-lived OAuth2 authorization states so any
+// server sharing the database can validate a login started on another.
+type OAuthStateStore interface {
+	// Save records state until expiresAt.
+	Save(ctx context.Context, state string, expiresAt time.Time) error
+	// Consume atomically removes state and reports whether it existed and had
+	// not yet expired.
+	Consume(ctx context.Context, state string) (bool, error)
+}
+
+type memoryOAuthStateStore struct {
+	mu     sync.Mutex
+	states map[string]time.Time
+}
+
+func newMemoryOAuthStateStore() *memoryOAuthStateStore {
+	return &memoryOAuthStateStore{states: make(map[string]time.Time)}
+}
+
+func (m *memoryOAuthStateStore) Save(_ context.Context, state string, expiresAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	for k, exp := range m.states {
+		if now.After(exp) {
+			delete(m.states, k)
+		}
+	}
+	m.states[state] = expiresAt
+	return nil
+}
+
+func (m *memoryOAuthStateStore) Consume(_ context.Context, state string) (bool, error) {
+	if state == "" {
+		return false, nil
+	}
+	m.mu.Lock()
+	exp, ok := m.states[state]
+	delete(m.states, state)
+	m.mu.Unlock()
+	return ok && !time.Now().After(exp), nil
+}
+
 // OAuth2Client drives the OAuth2 authorization-code flow and maps provider
 // userinfo claims to an Identity.
 type OAuth2Client struct {
@@ -44,9 +87,7 @@ type OAuth2Client struct {
 	oauth    *oauth2.Config
 	http     *http.Client
 	stateTTL time.Duration
-
-	mu     sync.Mutex
-	states map[string]time.Time
+	store    OAuthStateStore
 }
 
 // NewOAuth2Client returns a validated OAuth2Client from cfg.
@@ -87,34 +128,36 @@ func NewOAuth2Client(cfg OAuth2Config) (*OAuth2Client, error) {
 		},
 		http:     &http.Client{Transport: transport, Timeout: 30 * time.Second},
 		stateTTL: 5 * time.Minute,
-		states:   make(map[string]time.Time),
+		store:    newMemoryOAuthStateStore(),
 	}, nil
+}
+
+// SetStateStore replaces the default in-memory state store with a shared
+// persistent store (e.g. PostgreSQL) for multi-server deployments.
+func (c *OAuth2Client) SetStateStore(store OAuthStateStore) {
+	if store != nil {
+		c.store = store
+	}
 }
 
 // Begin starts a new login and returns the state value to send to the
 // provider and the authorization URL to redirect the browser to.
-func (c *OAuth2Client) Begin() (state, url string) {
+func (c *OAuth2Client) Begin(ctx context.Context) (state, url string, err error) {
 	state = randomState()
-	c.mu.Lock()
-	now := time.Now()
-	for k, exp := range c.states {
-		if now.After(exp) {
-			delete(c.states, k)
-		}
+	if err := c.store.Save(ctx, state, time.Now().Add(c.stateTTL)); err != nil {
+		return "", "", fmt.Errorf("auth: oauth2 save state: %w", err)
 	}
-	c.states[state] = now.Add(c.stateTTL)
-	c.mu.Unlock()
-	return state, c.oauth.AuthCodeURL(state)
+	return state, c.oauth.AuthCodeURL(state), nil
 }
 
 // Complete exchanges code for userinfo and returns the identity. state must
 // have been issued by Begin.
 func (c *OAuth2Client) Complete(ctx context.Context, state, code string) (*Identity, error) {
-	c.mu.Lock()
-	exp, ok := c.states[state]
-	delete(c.states, state)
-	c.mu.Unlock()
-	if !ok || time.Now().After(exp) {
+	ok, err := c.store.Consume(ctx, state)
+	if err != nil {
+		return nil, fmt.Errorf("auth: oauth2 consume state: %w", err)
+	}
+	if !ok {
 		return nil, ErrOAuthState
 	}
 	token, err := c.oauth.Exchange(ctx, code)

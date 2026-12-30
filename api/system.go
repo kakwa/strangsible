@@ -67,14 +67,10 @@ func (s *Server) startSession(c *echo.Context, name string, role auth.Role, grou
 // @Summary Liveness probe
 // @Tags    system
 // @Produce json
-// @Success 200 {object} statusResponse "Server is up; status is \"reloading\" while the initial project sync is in flight"
+// @Success 200 {object} statusResponse "Server is up"
 // @Router  /api/v1/health [get]
 func (s *Server) Health(c *echo.Context) error {
-	status := "ok"
-	if s.syncing != nil && s.syncing() {
-		status = "reloading"
-	}
-	return c.JSON(http.StatusOK, statusResponse{Status: status})
+	return c.JSON(http.StatusOK, statusResponse{Status: "ok"})
 }
 
 func (s *Server) passwordLogin(c *echo.Context, via string, authFn func(loginRequest) (string, auth.Role, []string, error)) error {
@@ -177,9 +173,12 @@ func (s *Server) LoginOAuth2(c *echo.Context) error {
 	if s.authn.OAuth2 == nil {
 		return probOAuth2NotConfigured.new()
 	}
-	// Begin embeds a random state in the provider URL; the callback matches
-	// the echoed state against the in-memory state store.
-	_, providerURL := s.authn.OAuth2.Begin()
+	// Begin persists a random state and embeds it in the provider URL; the
+	// callback consumes the echoed state from the shared state store.
+	_, providerURL, err := s.authn.OAuth2.Begin(c.Request().Context())
+	if err != nil {
+		return probInternal.new(err)
+	}
 	return c.Redirect(http.StatusFound, providerURL)
 }
 

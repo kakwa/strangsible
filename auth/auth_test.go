@@ -380,7 +380,8 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: "http://provider/auth", TokenURL: "http://provider/token",
 			UserInfoURL: "http://provider/userinfo", RedirectURL: "http://app/cb",
 		})
-		state, redirect := c.Begin()
+		state, redirect, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 		Expect(state).ToNot(BeEmpty())
 		u, err := url.Parse(redirect)
 		Expect(err).ToNot(HaveOccurred())
@@ -404,7 +405,8 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: authURL, TokenURL: tokenURL, UserInfoURL: userInfoURL,
 			RedirectURL: "http://app/cb", GroupsClaim: "groups",
 		})
-		state, _ := c.Begin()
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 
 		id, err := c.Complete(context.Background(), state, "auth-code")
 		Expect(err).ToNot(HaveOccurred())
@@ -429,7 +431,8 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: authURL, TokenURL: tokenURL, UserInfoURL: userInfoURL,
 			RedirectURL: "http://app/cb",
 		})
-		state, _ := c.Begin()
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 		id, err := c.Complete(context.Background(), state, "code")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(id.Name).To(Equal("12345"))
@@ -445,7 +448,8 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: authURL, TokenURL: tokenURL, UserInfoURL: userInfoURL,
 			RedirectURL: "http://app/cb", GroupsClaim: "groups",
 		})
-		state, _ := c.Begin()
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 		id, err := c.Complete(context.Background(), state, "code")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(id.Groups).To(Equal([]string{"ops", "admins"}))
@@ -460,17 +464,19 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: authURL, TokenURL: tokenURL, UserInfoURL: userInfoURL,
 			RedirectURL: "http://app/cb",
 		})
-		state, _ := c.Begin()
-		_, err := c.Complete(context.Background(), state, "code")
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		_, err = c.Complete(context.Background(), state, "code")
 		Expect(err).To(Equal(ErrOAuthIdentity))
 	})
 
 	It("rejects a state once its TTL has elapsed", func() {
 		c := newOAuthTestClient(GinkgoT(), base)
 		c.stateTTL = time.Millisecond
-		state, _ := c.Begin()
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 		time.Sleep(5 * time.Millisecond)
-		_, err := c.Complete(context.Background(), state, "code")
+		_, err = c.Complete(context.Background(), state, "code")
 		Expect(err).To(Equal(ErrOAuthState))
 	})
 
@@ -488,10 +494,37 @@ var _ = Describe("OAuth2Client", func() {
 			AuthURL: srv.URL + "/auth", TokenURL: srv.URL + "/token",
 			UserInfoURL: srv.URL + "/userinfo", RedirectURL: "http://app/cb",
 		})
-		state, _ := c.Begin()
-		_, err := c.Complete(context.Background(), state, "code")
+		state, _, err := c.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		_, err = c.Complete(context.Background(), state, "code")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("exchange"))
+	})
+
+	It("shares login state across clients when configured with a common OAuthStateStore", func() {
+		authURL, tokenURL, userInfoURL, _ := newOAuthTestProvider(GinkgoT(), map[string]interface{}{
+			"preferred_username": "alice",
+		})
+		cfg := OAuth2Config{
+			ClientID: "id", ClientSecret: "secret",
+			AuthURL: authURL, TokenURL: tokenURL, UserInfoURL: userInfoURL,
+			RedirectURL: "http://app/cb",
+		}
+		shared := newMemoryOAuthStateStore()
+		serverA := newOAuthTestClient(GinkgoT(), cfg)
+		serverB := newOAuthTestClient(GinkgoT(), cfg)
+		serverA.SetStateStore(shared)
+		serverB.SetStateStore(shared)
+
+		state, _, err := serverA.Begin(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		id, err := serverB.Complete(context.Background(), state, "code")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(id.Name).To(Equal("alice"))
+
+		// Replay on either server is rejected once consumed.
+		_, err = serverA.Complete(context.Background(), state, "code")
+		Expect(err).To(Equal(ErrOAuthState))
 	})
 })
 
@@ -646,7 +679,8 @@ var _ = Describe("OAuth2Client live", func() {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		state, providerURL := client.Begin()
+		state, providerURL, err := client.Begin(ctx)
+		Expect(err).ToNot(HaveOccurred())
 		Expect(state).ToNot(BeEmpty())
 		u, err := url.Parse(providerURL)
 		Expect(err).ToNot(HaveOccurred())

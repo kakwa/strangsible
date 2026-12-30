@@ -4,7 +4,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react'
 import { IconLayoutSidebar } from '@tabler/icons-react'
@@ -40,7 +39,6 @@ import {
   normalizeHosts,
   normalizePlaybooks,
   projectPath,
-  readJSON,
 } from './api'
 import { usePagedList } from './usePagedList'
 import { ColorSchemeToggle } from './ColorSchemeToggle'
@@ -361,34 +359,6 @@ function AppInner({ me, onLogout }) {
     setDataReloadKey((n) => n + 1)
   }, [refreshProjects])
 
-  // /health reports "reloading" while the initial project sync is in flight:
-  // poll only while it does, and re-fetch once it flips back to "ok".
-  const [reloading, setReloading] = useState(false)
-  const wasReloading = useRef(false)
-  useEffect(() => {
-    let active = true
-    let timer = null
-    const check = async () => {
-      try {
-        const res = await fetch(`${V1}/health`)
-        const body = res.ok ? await readJSON(res) : null
-        if (!active) return
-        const syncing = body?.status === 'reloading'
-        setReloading(syncing)
-        if (!syncing && wasReloading.current) refreshData()
-        wasReloading.current = syncing
-        if (syncing) timer = setTimeout(check, 2000)
-      } catch {
-        if (active && wasReloading.current) timer = setTimeout(check, 2000)
-      }
-    }
-    check()
-    return () => {
-      active = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [refreshData])
-
   const goSection = (label) => {
     closeMobile()
     // Name and group filters belong to one list page; do not carry them to
@@ -468,12 +438,6 @@ function AppInner({ me, onLogout }) {
               {error}
             </Alert>
           )}
-          {reloading && (
-            <Alert color="blue" title="Strangsible is reloading">
-              The server is syncing its project data; the lists fill in
-              automatically once the sync finishes.
-            </Alert>
-          )}
           {noAccess ? (
             <Alert color="yellow" title="No access">
               You are signed in as <strong>{me?.username || 'unknown'}</strong>,
@@ -499,7 +463,6 @@ function AppInner({ me, onLogout }) {
                     playbooks={playbooks}
                     playbook={params.get('playbook') || ''}
                     project={selectedProject}
-                    reloading={reloading}
                     onPlaybookChange={setPlaybook}
                     onHost={openHost}
                     group={group}
@@ -529,7 +492,6 @@ function AppInner({ me, onLogout }) {
                     loading={
                       hostsPage.loading || playbooksPage.loading || !scopeLoaded
                     }
-                    reloading={reloading}
                     onBack={() => navigate(withScope('/hosts'))}
                   />
                 }
@@ -542,7 +504,6 @@ function AppInner({ me, onLogout }) {
                     playbooks={playbooks}
                     runHref={runHref}
                     onNavigate={closeMobile}
-                    reloading={reloading}
                     match={match}
                     onMatchChange={setMatch}
                     loadMore={playbooksPage.loadMore}

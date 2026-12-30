@@ -1,10 +1,10 @@
 // Package queue runs playbook jobs on their schedules through a postgres-backed River queue: explicit schedules
-// (robfig/cron v3) or server.yml's fallback, spread across a jitter window; the project list is reconciled periodically.
+// (robfig/cron v3) or server.yml's fallback, spread across a jitter window; the project list is reconciled periodically
+// into River's leader-elected PeriodicJobBundle.
 package queue
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"strings"
@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/kakwa/strangsible/utils/logging"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )
@@ -29,14 +31,13 @@ type Job struct {
 // tick so git-backed projects can change their schedules at runtime.
 type JobProvider func() []Job
 
-// RunFunc starts one playbook run by enqueueing a River job.
-type RunFunc func(ctx context.Context, project, playbook string) error
-
-// Scheduler owns one timer per job.
+// Scheduler reconciles the live list of scheduled playbooks into a River
+// client's periodic job bundle. Only the River leader fires periodic jobs;
+// every server runs Scheduler so leadership failover preserves all schedules.
 type Scheduler struct {
+	client            *Client
 	fallback          string
 	provider          JobProvider
-	run               RunFunc
 	logger            *zap.SugaredLogger
 	reconcileInterval time.Duration
 
@@ -47,30 +48,28 @@ type Scheduler struct {
 type entry struct {
 	spec   string
 	jitter time.Duration
-	cancel context.CancelFunc
+	handle rivertype.PeriodicJobHandle
 }
 
-// New returns a Scheduler. fallback is server.yml's robfig/cron schedule for
-// jobs that do not define their own.
-func New(fallback string, provider JobProvider, run RunFunc, logger *zap.Logger) *Scheduler {
+// New returns a Scheduler that registers periodic playbook jobs on client.
+// fallback is server.yml's robfig/cron schedule for jobs that do not define
+// their own.
+func New(client *Client, fallback string, provider JobProvider, logger *zap.Logger) *Scheduler {
 	if provider == nil {
 		provider = func() []Job { return nil }
 	}
-	if run == nil {
-		run = func(context.Context, string, string) error { return errors.New("no scheduled run function configured") }
-	}
 	return &Scheduler{
+		client:            client,
 		fallback:          fallback,
 		provider:          provider,
-		run:               run,
 		logger:            logging.WithComponent(logger, logging.ComponentRiverQueue),
 		reconcileInterval: 10 * time.Second,
 		entries:           map[string]*entry{},
 	}
 }
 
-// Run starts the initial set of jobs and keeps it in sync until ctx is
-// canceled.
+// Run registers the initial set of periodic jobs and keeps them in sync until
+// ctx is canceled.
 func (s *Scheduler) Run(ctx context.Context) {
 	s.reconcile(ctx)
 	interval := s.reconcileInterval
@@ -90,10 +89,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-// reconcile starts new jobs, stops removed ones, and restarts jobs whose
-// schedule changed. It is safe to call repeatedly.
+// reconcile registers new periodic jobs, unregisters removed ones, and
+// re-registers jobs whose schedule or jitter changed. It is safe to call repeatedly.
 func (s *Scheduler) reconcile(ctx context.Context) {
-	if err := ctx.Err(); err != nil {
+	if s.client == nil || ctx.Err() != nil {
 		return
 	}
 	desired := make(map[string]Job)
@@ -112,7 +111,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 	for key, e := range s.entries {
 		job, stillWanted := desired[key]
 		if !stillWanted || job.Schedule != e.spec || job.Jitter != e.jitter {
-			e.cancel()
+			s.client.RemovePeriodicJob(e.handle)
 			delete(s.entries, key)
 		}
 	}
@@ -133,9 +132,39 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 			continue // no schedule and no fallback: manual runs only
 		}
 		sch = withJitter(sch, key, job.Jitter)
-		jobCtx, cancel := context.WithCancel(ctx)
-		s.entries[key] = &entry{spec: job.Schedule, jitter: job.Jitter, cancel: cancel}
-		go s.runJob(jobCtx, job, sch)
+		pj := river.NewPeriodicJob(sch, s.constructor(job), nil)
+		handle, err := s.client.AddPeriodicJob(pj)
+		if err != nil {
+			s.logger.Warnw("failed to register periodic job",
+				"project", job.Project,
+				"playbook", job.Playbook,
+				"error", err)
+			continue
+		}
+		s.entries[key] = &entry{spec: job.Schedule, jitter: job.Jitter, handle: handle}
+	}
+}
+
+// constructor returns the River PeriodicJobConstructor for job. Returning
+// (nil, nil) skips the tick when the pair is in SSH backoff; active-run
+// deduplication is enforced by River's UniqueOpts on insert.
+func (s *Scheduler) constructor(job Job) river.PeriodicJobConstructor {
+	return func() (river.JobArgs, *river.InsertOpts) {
+		ctx, cancel := context.WithTimeout(context.Background(), backoffTimeout)
+		defer cancel()
+		if !s.client.ScheduledRunAllowed(ctx, job.Project, job.Playbook) {
+			s.logger.Debugw("skipping scheduled run during ssh backoff",
+				"project", job.Project, "playbook", job.Playbook)
+			return nil, nil
+		}
+		s.logger.Infow("scheduled run enqueued",
+			"project", job.Project,
+			"playbook", job.Playbook,
+			"schedule", scheduleLabel(job.Schedule))
+		return PlaybookRunArgs{
+			Project:  job.Project,
+			Playbook: job.Playbook,
+		}, playbookInsertOpts()
 	}
 }
 
@@ -222,63 +251,16 @@ func (j *jitterSchedule) Next(t time.Time) time.Time {
 	return j.inner.Next(t.Add(-j.offset)).Add(j.offset)
 }
 
-func (s *Scheduler) runJob(ctx context.Context, job Job, sch cron.Schedule) {
-	next := sch.Next(time.Now())
-	if next.IsZero() {
-		return
-	}
-	for {
-		wait := time.Until(next)
-		if wait < 0 {
-			wait = 0
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		s.execute(ctx, job)
-		next = sch.Next(time.Now())
-		if next.IsZero() {
-			return
-		}
-	}
-}
-
-func (s *Scheduler) execute(ctx context.Context, job Job) {
-	if err := ctx.Err(); err != nil {
-		return
-	}
-	started := time.Now()
-	s.logger.Infow("scheduled run started",
-		"project", job.Project,
-		"playbook", job.Playbook,
-		"schedule", scheduleLabel(job.Schedule))
-	err := s.run(ctx, job.Project, job.Playbook)
-	if err != nil && errors.Is(err, context.Canceled) {
-		return
-	}
-	if err != nil {
-		s.logger.Errorw("scheduled run failed",
-			"project", job.Project,
-			"playbook", job.Playbook,
-			"error", err)
-	}
-	s.logger.Infow("scheduled run finished",
-		"project", job.Project,
-		"playbook", job.Playbook,
-		"duration", time.Since(started).Round(time.Millisecond))
-}
-
 func (s *Scheduler) stopAll() {
 	s.mu.Lock()
 	entries := s.entries
 	s.entries = map[string]*entry{}
 	s.mu.Unlock()
+	if s.client == nil {
+		return
+	}
 	for _, e := range entries {
-		e.cancel()
+		s.client.RemovePeriodicJob(e.handle)
 	}
 }
 

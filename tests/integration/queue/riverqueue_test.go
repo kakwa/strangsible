@@ -200,6 +200,48 @@ var _ = Describe("Client", func() {
 
 		Expect(c.Stop(ctx)).To(Succeed())
 	})
+
+	It("deduplicates and releases runs across two clients sharing one PostgreSQL database", func() {
+		ctx := context.Background()
+		dsn := testutil.TestDSN(GinkgoT(), "river")
+
+		// Client A enqueues jobs without working them; Client B works them.
+		clientA, err := queue.Open(ctx, dsn, 1, nil, zap.NewNop())
+		Expect(err).ToNot(HaveOccurred())
+		defer clientA.Close()
+
+		started := make(chan struct{}, 8)
+		release := make(chan struct{})
+		clientB, err := queue.Open(ctx, dsn, 1, func(ctx context.Context, _, _ string, _ uuid.UUID, _ bool) error {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		}, zap.NewNop())
+		Expect(err).ToNot(HaveOccurred())
+		defer clientB.Close()
+		Expect(clientB.Start(ctx)).To(Succeed())
+
+		_, err = clientA.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
+		Expect(err).ToNot(HaveOccurred())
+		Eventually(started, "30s", "50ms").Should(Receive(), "client B should work the run")
+
+		_, err = clientA.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
+		Expect(errors.Is(err, queue.ErrRunInFlight)).To(BeTrue(), "client A must see active run on client B")
+		_, err = clientB.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
+		Expect(errors.Is(err, queue.ErrRunInFlight)).To(BeTrue(), "client B must see active run")
+
+		close(release)
+		Eventually(func() error {
+			_, err := clientA.EnqueueRun(ctx, "t1", "pb1", uuid.New(), false)
+			return err
+		}, "30s", "100ms").Should(Succeed(), "client A should re-enqueue once client B completes")
+
+		Expect(clientB.Stop(ctx)).To(Succeed())
+	})
 })
 
 // TestOpenUnreachable covers Open's failure path: the pool is created lazily,

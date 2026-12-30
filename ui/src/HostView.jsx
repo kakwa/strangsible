@@ -322,13 +322,12 @@ export function HostViewRoute({
   playbooks,
   runHref,
   loading,
-  reloading,
   onBack,
 }) {
   const { host } = useParams()
   const [params] = useSearchParams()
   const initialPlaybook = params.get('playbook') || ''
-  if (loading || reloading) {
+  if (loading) {
     return (
       <Center py="xl">
         <Loader />

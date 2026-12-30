@@ -158,6 +158,20 @@ erDiagram
         timestamptz expires_at
     }
 
+    oauth_states {
+        varchar state PK
+        timestamptz expires_at
+    }
+
+    ssh_backoffs {
+        bigint id PK
+        varchar project UK
+        varchar playbook UK
+        bigint failures
+        timestamptz backoff_until
+        timestamptz updated_at
+    }
+
     api_tokens {
         bigint id PK
         varchar owner
@@ -193,6 +207,8 @@ Solid lines are foreign keys; dashed lines are logical references without a fore
 | `host_keys`     | PK `id`; FK `project_id` → `projects` (cascade); unique `idx_host_keys_project_host` (`project_id`, `host`); index `idx_host_keys_project_id` | One trust decision per host; `status` is `pending`, `approved` or `rejected`. A changed key supersedes the previous row and must be approved again.                                                                                                  |
 | `users`         | PK `id`; unique `idx_users_name` (`name`)                                                                                                     | Local UI accounts; `hash` is an argon2id PHC string; `roles` is a comma-separated role list stored with the account.                                                                                                                                 |
 | `sessions`      | PK `id`; unique `idx_sessions_token_hash` (`token_hash`); indexes `idx_sessions_username` and `idx_sessions_expires_at`                       | One row per authenticated UI login; `token_hash` is the SHA-256 of the raw session token, which is never stored. `groups` is the JSON-encoded directory group list captured at login, feeding per-project role resolution; empty for local accounts. |
+| `oauth_states`  | PK `state`; index `idx_oauth_states_expires_at`                                                                                               | Short-lived OAuth2/OIDC CSRF state tokens persisted across servers so `/login/oauth2` and `/login/oauth2/callback` can be served by different instances without sticky sessions.                                                                     |
+| `ssh_backoffs`  | PK `id`; unique `idx_ssh_backoff_pair` (`project`, `playbook`)                                                                                | Per-`(project, playbook)` consecutive SSH connection failure count and pause-until timestamp, shared across servers so scheduled runs back off consistently.                                                                                         |
 | `api_tokens`    | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                              | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                                                                                          |
 | `versions`      | PK `id`; unique `idx_versions_version` (`version`)                                                                                            | Audit trail of distinct application versions whose `AutoMigrate` ran against this database.                                                                                                                                                          |
 

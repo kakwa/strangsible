@@ -20,6 +20,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/google/uuid"
+	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/auth"
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/controller/playbook"
@@ -331,13 +332,8 @@ var _ = Describe("server CLI helpers", func() {
 
 			projectMgr := projects.New(projs, zap.NewNop(), st, st)
 
-			// Queue 1 (not started): first enqueue marks home/site in flight;
-			// second scheduled trigger sees ErrRunInFlight and skips cleanly.
-			q1, err := queue.Open(ctx, filepath.Join(dir, "q1.db"), 1, nil, zap.NewNop())
-			Expect(err).ToNot(HaveOccurred())
-			defer q1.Close()
-
-			provider, runScheduled := scheduleCallbacks(projectMgr, st, q1, &srvJitter, zap.NewNop())
+			// scheduleJobProvider resolves jitter inheritance: playbook > project > server.
+			provider := scheduleJobProvider(projectMgr, &srvJitter)
 			jobs := provider()
 			Expect(jobs).To(ConsistOf(
 				queue.Job{Project: "home", Playbook: "site", Schedule: "@every 5m", Jitter: 15 * time.Second},
@@ -345,46 +341,105 @@ var _ = Describe("server CLI helpers", func() {
 				queue.Job{Project: "edge", Playbook: "apply", Schedule: "@every 10m", Jitter: 5 * time.Minute},
 			))
 
-			Expect(runScheduled(ctx, "home", "site")).To(Succeed())
-			runs, err := st.ListRuns(ctx, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(runs).To(HaveLen(1))
-
-			// While home/site is already in flight, a second scheduled tick is skipped with nil error.
-			Expect(runScheduled(ctx, "home", "site")).To(Succeed())
-			runs, err = st.ListRuns(ctx, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(runs).To(HaveLen(1))
-
-			// Unknown project/playbook returns an error.
-			Expect(runScheduled(ctx, "missing", "site")).To(HaveOccurred())
-
-			// Queue 2 (started with a handler returning ErrSSHConnection): triggers
-			// SSH backoff so runScheduled skips without creating another run.
-			q2, err := queue.Open(ctx, filepath.Join(dir, "q2.db"), 1,
+			// Queue 1 and Queue 2 share the DB-backed SSHBackoffs store: an SSH failure
+			// recorded by Queue 1 immediately pauses scheduled runs on Queue 2 too.
+			q1, err := queue.Open(ctx, filepath.Join(dir, "q1.db"), 1,
 				func(context.Context, string, string, uuid.UUID, bool) error {
 					return fmt.Errorf("dial: %w", playbook.ErrSSHConnection)
-				}, zap.NewNop())
+				}, zap.NewNop(), queue.WithBackoffStore(st.SSHBackoffs()))
+			Expect(err).ToNot(HaveOccurred())
+			defer q1.Close()
+			Expect(q1.Start(ctx)).To(Succeed())
+
+			q2, err := queue.Open(ctx, filepath.Join(dir, "q2.db"), 1, nil, zap.NewNop(), queue.WithBackoffStore(st.SSHBackoffs()))
 			Expect(err).ToNot(HaveOccurred())
 			defer q2.Close()
-			Expect(q2.Start(ctx)).To(Succeed())
 
-			_, runScheduled2 := scheduleCallbacks(projectMgr, st, q2, &srvJitter, zap.NewNop())
-			Expect(runScheduled2(ctx, "edge", "apply")).To(Succeed())
+			_, err = q1.EnqueueRun(ctx, "edge", "apply", uuid.Nil, false)
+			Expect(err).ToNot(HaveOccurred())
 			Eventually(func() bool {
-				return q2.ScheduledRunAllowed("edge", "apply")
+				return q2.ScheduledRunAllowed(ctx, "edge", "apply")
 			}, "10s", "50ms").Should(BeFalse())
-
-			beforeRuns, err := st.ListRuns(ctx, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(runScheduled2(ctx, "edge", "apply")).To(Succeed())
-			afterRuns, err := st.ListRuns(ctx, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(afterRuns).To(HaveLen(len(beforeRuns)))
 
 			stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			Expect(q2.Stop(stopCtx)).To(Succeed())
+			Expect(q1.Stop(stopCtx)).To(Succeed())
+		})
+	})
+
+	Describe("shutdown", func() {
+		It("keeps the HTTP API serving while in-flight jobs drain and stops it afterwards", func() {
+			ctx := context.Background()
+			dir := shortTempDir(GinkgoT(), "st-drain-")
+
+			st, err := store.Open(ctx, filepath.Join(dir, "drain.db"))
+			Expect(err).ToNot(HaveOccurred())
+
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			q, err := queue.Open(ctx, filepath.Join(dir, "q.db"), 1,
+				func(ctx context.Context, _, _ string, _ uuid.UUID, _ bool) error {
+					started <- struct{}{}
+					select {
+					case <-release:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}, zap.NewNop())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(q.Start(ctx)).To(Succeed())
+
+			_, err = q.EnqueueRun(ctx, "demo", "site", uuid.New(), false)
+			Expect(err).ToNot(HaveOccurred())
+			Eventually(started, "10s", "20ms").Should(Receive())
+
+			addr := reserveLocalAddr(GinkgoT())
+			srv := api.New(&cfg.ServerConfig{ListenAddr: addr, AuthDisable: true}, nil, nil, zap.NewNop())
+			httpCtx, cancelHTTP := context.WithCancel(context.Background())
+			httpErrCh := make(chan error, 1)
+			go func() { httpErrCh <- srv.ListenAndServe(httpCtx) }()
+
+			httpClient := &http.Client{Timeout: time.Second}
+			healthURL := "http://" + addr + "/api/v1/health"
+			Eventually(func() int {
+				resp, err := httpClient.Get(healthURL)
+				if err != nil {
+					return 0
+				}
+				_ = resp.Body.Close()
+				return resp.StatusCode
+			}, "5s", "20ms").Should(Equal(http.StatusOK))
+
+			closedCh := make(chan struct{})
+			close(closedCh)
+			shutdownDone := make(chan struct{})
+			go func() {
+				shutdown(func() {}, cancelHTTP, httpErrCh, false,
+					closedCh, closedCh, closedCh, closedCh,
+					nil, st, q, zap.NewNop())
+				close(shutdownDone)
+			}()
+
+			// While the job is still running, shutdown must wait and HTTP must stay up.
+			Consistently(func() int {
+				select {
+				case <-shutdownDone:
+					return -1
+				default:
+				}
+				resp, err := httpClient.Get(healthURL)
+				if err != nil {
+					return 0
+				}
+				_ = resp.Body.Close()
+				return resp.StatusCode
+			}, "300ms", "50ms").Should(Equal(http.StatusOK))
+
+			// Letting the job finish allows shutdown to stop HTTP and return cleanly.
+			close(release)
+			Eventually(shutdownDone, "10s", "20ms").Should(BeClosed())
+			Expect(httpCtx.Err()).To(MatchError(context.Canceled))
 		})
 	})
 

@@ -446,3 +446,86 @@ var _ = Describe("recordSchemaVersion", func() {
 		Expect(rows).To(BeEmpty())
 	})
 })
+
+var _ = Describe("OAuthStateStore", func() {
+	It("saves and atomically consumes states once, rejecting expired or unknown states", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "oauth.db"))
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = db.Close() }()
+
+		states := db.OAuthStates()
+		Expect(states.Save(ctx, "live-state", time.Now().Add(time.Minute))).To(Succeed())
+		Expect(states.Save(ctx, "expired-state", time.Now().Add(-time.Minute))).To(Succeed())
+
+		ok, err := states.Consume(ctx, "live-state")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+
+		// Single-use: second consume fails.
+		ok, err = states.Consume(ctx, "live-state")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+
+		// Expired, unknown, and empty states fail.
+		ok, err = states.Consume(ctx, "expired-state")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		ok, err = states.Consume(ctx, "unknown")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+		ok, err = states.Consume(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+	})
+})
+
+var _ = Describe("SSHBackoffStore", func() {
+	It("tracks consecutive failures per pair, enforces the backoff window and clears on recovery", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "backoff.db"))
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = db.Close() }()
+
+		backoffs := db.SSHBackoffs()
+		base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		delayFn := func(n int) time.Duration { return time.Duration(n) * time.Minute }
+
+		allowed, err := backoffs.Allowed(ctx, "demo", "site", base)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeTrue())
+
+		count, delay, err := backoffs.RecordFailure(ctx, "demo", "site", base, delayFn)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count).To(Equal(1))
+		Expect(delay).To(Equal(time.Minute))
+
+		// Blocked before expiry, allowed for another pair, allowed once window elapses.
+		allowed, err = backoffs.Allowed(ctx, "demo", "site", base.Add(30*time.Second))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeFalse())
+		allowed, err = backoffs.Allowed(ctx, "other", "site", base.Add(30*time.Second))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeTrue())
+		allowed, err = backoffs.Allowed(ctx, "demo", "site", base.Add(time.Minute))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeTrue())
+
+		// Second consecutive failure increments count.
+		count, delay, err = backoffs.RecordFailure(ctx, "demo", "site", base.Add(time.Minute), delayFn)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count).To(Equal(2))
+		Expect(delay).To(Equal(2 * time.Minute))
+
+		cleared, err := backoffs.Clear(ctx, "demo", "site")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cleared).To(BeTrue())
+		cleared, err = backoffs.Clear(ctx, "demo", "site")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cleared).To(BeFalse())
+
+		allowed, err = backoffs.Allowed(ctx, "demo", "site", base.Add(90*time.Second))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(BeTrue())
+	})
+})

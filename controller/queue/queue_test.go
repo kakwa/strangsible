@@ -179,49 +179,90 @@ func startScheduler(t GinkgoTInterface, s *Scheduler) {
 	})
 }
 
+func newTestSQLiteClient(t GinkgoTInterface, run func(ctx context.Context, project, pb string, runID uuid.UUID, check bool) error, opts ...OpenOption) *Client {
+	t.Helper()
+	dsn := "sqlite://" + filepath.Join(t.TempDir(), "river.db")
+	allOpts := append([]OpenOption{withTestOnly()}, opts...)
+	client, err := Open(context.Background(), dsn, 2, run, zap.NewNop(), allOpts...)
+	Expect(err).NotTo(HaveOccurred(), "open sqlite queue")
+	ctx := context.Background()
+	Expect(client.Start(ctx)).NotTo(HaveOccurred(), "start sqlite queue")
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = client.Stop(stopCtx)
+		client.Close()
+	})
+	return client
+}
+
 var _ = Describe("Scheduler.reconcile", func() {
 	It("ignores duplicate jobs", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		counter := newCallCounter()
+		b := &stubBackend{}
+		c := newClient(b, nil, zap.NewNop().Sugar())
 		job := Job{Project: "dup", Playbook: "pb", Schedule: "@every 1h"}
-		s := New("", func() []Job { return []Job{job, job} }, counter.run, zap.NewNop())
+		s := New(c, "", func() []Job { return []Job{job, job} }, zap.NewNop())
 
 		s.reconcile(ctx)
 		s.mu.Lock()
 		entries := len(s.entries)
 		s.mu.Unlock()
 		Expect(entries).To(Equal(1), "duplicate job should be ignored")
+		Expect(b.activePeriodic()).To(Equal(1))
 		s.stopAll()
+		Expect(b.activePeriodic()).To(Equal(0))
 	})
 
 	It("skips a job with an invalid schedule", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		counter := newCallCounter()
-		s := New("", func() []Job {
+		b := &stubBackend{}
+		c := newClient(b, nil, zap.NewNop().Sugar())
+		s := New(c, "", func() []Job {
 			return []Job{{Project: "bad", Playbook: "pb", Schedule: "not-a-schedule"}}
-		}, counter.run, zap.NewNop())
+		}, zap.NewNop())
 
 		s.reconcile(ctx)
 		s.mu.Lock()
 		entries := len(s.entries)
 		s.mu.Unlock()
 		Expect(entries).To(Equal(0), "invalid schedule should be skipped")
-		Expect(counter.count("bad/pb")).To(Equal(0), "invalid job must not run")
+		Expect(b.activePeriodic()).To(Equal(0))
+	})
+
+	It("skips enqueueing in the periodic constructor while SSH backoff is active", func() {
+		c := newClient(&stubBackend{}, nil, zap.NewNop().Sugar())
+		s := New(c, "", nil, zap.NewNop())
+		ctor := s.constructor(Job{Project: "demo", Playbook: "pb", Schedule: "@every 1m"})
+
+		args, opts := ctor()
+		Expect(args).To(Equal(PlaybookRunArgs{Project: "demo", Playbook: "pb"}))
+		Expect(opts).NotTo(BeNil())
+		Expect(opts.UniqueOpts).To(Equal(inFlightUniqueOpts))
+
+		c.recordSSHFailure(context.Background(), "demo", "pb")
+		args, opts = ctor()
+		Expect(args).To(BeNil())
+		Expect(opts).To(BeNil())
 	})
 
 	It("restarts a job when its schedule changes", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		counter := newCallCounter()
+		client := newTestSQLiteClient(GinkgoT(), func(ctx context.Context, project, pb string, _ uuid.UUID, _ bool) error {
+			return counter.run(ctx, project, pb)
+		})
 		var mu sync.Mutex
 		schedule := "@every 1h"
-		s := New("", func() []Job {
+		s := New(client, "", func() []Job {
 			mu.Lock()
 			defer mu.Unlock()
 			return []Job{{Project: "changing", Playbook: "pb", Schedule: schedule}}
-		}, counter.run, zap.NewNop())
+		}, zap.NewNop())
+		defer s.stopAll()
 
 		setSchedule := func(next string) {
 			mu.Lock()
@@ -253,13 +294,17 @@ var _ = Describe("Scheduler.reconcile", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		counter := newCallCounter()
+		client := newTestSQLiteClient(GinkgoT(), func(ctx context.Context, project, pb string, _ uuid.UUID, _ bool) error {
+			return counter.run(ctx, project, pb)
+		})
 		var mu sync.Mutex
 		jitter := 5 * time.Minute
-		s := New("", func() []Job {
+		s := New(client, "", func() []Job {
 			mu.Lock()
 			defer mu.Unlock()
 			return []Job{{Project: "jittering", Playbook: "pb", Schedule: "@every 1s", Jitter: jitter}}
-		}, counter.run, zap.NewNop())
+		}, zap.NewNop())
+		defer s.stopAll()
 
 		setJitter := func(next time.Duration) {
 			mu.Lock()
@@ -292,13 +337,16 @@ var _ = Describe("Scheduler.reconcile", func() {
 var _ = Describe("Scheduler", func() {
 	It("runs each explicit schedule independently", func() {
 		counter := newCallCounter()
-		s := New("@every 1h", func() []Job {
+		client := newTestSQLiteClient(GinkgoT(), func(ctx context.Context, project, pb string, _ uuid.UUID, _ bool) error {
+			return counter.run(ctx, project, pb)
+		})
+		s := New(client, "@every 1h", func() []Job {
 			return []Job{
 				{Project: "fast", Playbook: "pb", Schedule: "@every 1s"},
 				{Project: "slow", Playbook: "pb", Schedule: "@every 1h"},
 				{Project: "fallback", Playbook: "pb"}, // inherits the 1h fallback
 			}
-		}, counter.run, zap.NewNop())
+		}, zap.NewNop())
 		// Tests can inspect the unexported reconcile interval because they live
 		// in the same package; production uses the 10-second default.
 		s.reconcileInterval = 10 * time.Millisecond
@@ -311,9 +359,12 @@ var _ = Describe("Scheduler", func() {
 
 	It("uses the fallback schedule for jobs without one", func() {
 		counter := newCallCounter()
-		s := New("@every 1s", func() []Job {
+		client := newTestSQLiteClient(GinkgoT(), func(ctx context.Context, project, pb string, _ uuid.UUID, _ bool) error {
+			return counter.run(ctx, project, pb)
+		})
+		s := New(client, "@every 1s", func() []Job {
 			return []Job{{Project: "inherits", Playbook: "pb"}} // no explicit schedule
-		}, counter.run, zap.NewNop())
+		}, zap.NewNop())
 		s.reconcileInterval = 10 * time.Millisecond
 		startScheduler(GinkgoT(), s)
 
@@ -322,6 +373,9 @@ var _ = Describe("Scheduler", func() {
 
 	It("reconciles the live job list", func() {
 		counter := newCallCounter()
+		client := newTestSQLiteClient(GinkgoT(), func(ctx context.Context, project, pb string, _ uuid.UUID, _ bool) error {
+			return counter.run(ctx, project, pb)
+		})
 		var mu sync.Mutex
 		jobs := []Job{{Project: "old", Playbook: "pb", Schedule: "@every 1s"}}
 		provider := func() []Job {
@@ -335,7 +389,7 @@ var _ = Describe("Scheduler", func() {
 			mu.Unlock()
 		}
 
-		s := New("", provider, counter.run, zap.NewNop())
+		s := New(client, "", provider, zap.NewNop())
 		s.reconcileInterval = 10 * time.Millisecond
 		startScheduler(GinkgoT(), s)
 		waitFor(GinkgoT(), "the old job to run", func() bool { return counter.count("old/pb") >= 1 })
@@ -432,6 +486,56 @@ var _ = Describe("EnqueueRun in-flight guard", func() {
 			return err
 		}, "15s", "100ms").Should(Succeed(), "the pair should be free after the run finishes")
 	})
+
+	It("enforces uniqueness and releases the pair across two clients sharing one database", func() {
+		GinkgoT().Parallel()
+
+		dsn := "sqlite://" + filepath.Join(GinkgoT().TempDir(), "shared.db")
+		ctx := context.Background()
+
+		// Client A enqueues jobs (never starts workers); Client B works them.
+		clientA, err := Open(ctx, dsn, 1, nil, zap.NewNop())
+		Expect(err).NotTo(HaveOccurred(), "open client A")
+		defer clientA.Close()
+
+		started := make(chan struct{}, 8)
+		release := make(chan struct{})
+		clientB, err := Open(ctx, dsn, 1, func(ctx context.Context, _, _ string, _ uuid.UUID, _ bool) error {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		}, zap.NewNop())
+		Expect(err).NotTo(HaveOccurred(), "open client B")
+		defer clientB.Close()
+		Expect(clientB.Start(ctx)).To(Succeed())
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = clientB.Stop(stopCtx)
+		}()
+
+		_, err = clientA.EnqueueRun(ctx, "demo", "site", uuid.New(), false)
+		Expect(err).NotTo(HaveOccurred(), "client A first enqueue")
+		Eventually(started, "15s", "50ms").Should(Receive(), "client B should work the run")
+
+		// While client B is working the job, both clients reject duplicates.
+		_, err = clientA.EnqueueRun(ctx, "demo", "site", uuid.New(), false)
+		Expect(err).To(MatchError(ErrRunInFlight), "client A must see in-flight run from DB")
+		_, err = clientB.EnqueueRun(ctx, "demo", "site", uuid.New(), false)
+		Expect(err).To(MatchError(ErrRunInFlight), "client B must see in-flight run from DB")
+
+		// Once client B finishes, client A can enqueue the pair again without
+		// ever having received a local completion callback.
+		close(release)
+		Eventually(func() error {
+			_, err := clientA.EnqueueRun(ctx, "demo", "site", uuid.New(), false)
+			return err
+		}, "15s", "100ms").Should(Succeed(), "client A should be able to re-enqueue after client B finishes")
+	})
 })
 
 var _ = Describe("Client.CancelStaleRuns", func() {
@@ -485,7 +589,7 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 
 	It("delegates to the backend with the given max age", func() {
 		b := &stubBackend{}
-		c := newClient(b, zap.NewNop().Sugar())
+		c := newClient(b, nil, zap.NewNop().Sugar())
 
 		_, err := c.CancelStaleRuns(context.Background(), 3*time.Minute)
 		Expect(err).NotTo(HaveOccurred(), "CancelStaleRuns")
@@ -498,8 +602,8 @@ var _ = Describe("Client.CancelStaleRuns", func() {
 
 // jobRowFor builds a job row whose encoded args name the given pair, the way
 // River hands job state to the error handler.
-func jobRowFor(project, playbook string) *rivertype.JobRow {
-	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: playbook, RunID: uuid.MustParse("01940000-0000-7000-8000-000000000042")})
+func jobRowFor(project, pb string) *rivertype.JobRow {
+	args, err := json.Marshal(PlaybookRunArgs{Project: project, Playbook: pb, RunID: uuid.MustParse("01940000-0000-7000-8000-000000000042")})
 	if err != nil {
 		panic(err)
 	}
@@ -507,13 +611,16 @@ func jobRowFor(project, playbook string) *rivertype.JobRow {
 }
 
 type stubBackend struct {
-	enqueued  []string
-	staleMax  time.Duration
-	staleCall int
+	mu         sync.Mutex
+	enqueued   []string
+	staleMax   time.Duration
+	staleCall  int
+	nextHandle rivertype.PeriodicJobHandle
+	periodic   map[rivertype.PeriodicJobHandle]*river.PeriodicJob
 }
 
-func (b *stubBackend) EnqueueRun(_ context.Context, project, playbook string, _ uuid.UUID, _ bool) (string, error) {
-	b.enqueued = append(b.enqueued, project+"/"+playbook)
+func (b *stubBackend) EnqueueRun(_ context.Context, project, pb string, _ uuid.UUID, _ bool) (string, error) {
+	b.enqueued = append(b.enqueued, project+"/"+pb)
 	return "1", nil
 }
 
@@ -523,21 +630,58 @@ func (b *stubBackend) CancelStale(_ context.Context, maxAge time.Duration) (int6
 	return 0, nil
 }
 
+func (b *stubBackend) AddPeriodicJob(job *river.PeriodicJob) (rivertype.PeriodicJobHandle, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.periodic == nil {
+		b.periodic = make(map[rivertype.PeriodicJobHandle]*river.PeriodicJob)
+	}
+	b.nextHandle++
+	b.periodic[b.nextHandle] = job
+	return b.nextHandle, nil
+}
+
+func (b *stubBackend) RemovePeriodicJob(handle rivertype.PeriodicJobHandle) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.periodic, handle)
+}
+
+func (b *stubBackend) activePeriodic() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.periodic)
+}
+
 func (b *stubBackend) Start(context.Context) error { return nil }
 func (b *stubBackend) Stop(context.Context) error  { return nil }
 func (b *stubBackend) Close()                      {}
 
 var _ = Describe("Client.ScheduledRunAllowed", func() {
 	It("pauses a pair after an SSH failure and resumes after recovery", func() {
-		c := newClient(&stubBackend{}, zap.NewNop().Sugar())
+		ctx := context.Background()
+		c := newClient(&stubBackend{}, nil, zap.NewNop().Sugar())
 
-		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeTrue(), "fresh run should be allowed")
-		c.recordSSHFailure("demo", "bootstrap")
-		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeFalse(), "scheduled run should be paused after an SSH failure")
-		Expect(c.ScheduledRunAllowed("other", "bootstrap")).To(BeTrue(), "backoff must be scoped to one project/playbook pair")
+		Expect(c.ScheduledRunAllowed(ctx, "demo", "bootstrap")).To(BeTrue(), "fresh run should be allowed")
+		c.recordSSHFailure(ctx, "demo", "bootstrap")
+		Expect(c.ScheduledRunAllowed(ctx, "demo", "bootstrap")).To(BeFalse(), "scheduled run should be paused after an SSH failure")
+		Expect(c.ScheduledRunAllowed(ctx, "other", "bootstrap")).To(BeTrue(), "backoff must be scoped to one project/playbook pair")
 
-		c.clearSSHBackoff("demo", "bootstrap")
-		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeTrue(), "scheduled run should resume after SSH recovery")
+		c.clearSSHBackoff(ctx, "demo", "bootstrap")
+		Expect(c.ScheduledRunAllowed(ctx, "demo", "bootstrap")).To(BeTrue(), "scheduled run should resume after SSH recovery")
+	})
+
+	It("shares backoff state across clients using a common BackoffStore", func() {
+		ctx := context.Background()
+		shared := newMemoryBackoffStore()
+		serverA := newClient(&stubBackend{}, shared, zap.NewNop().Sugar())
+		serverB := newClient(&stubBackend{}, shared, zap.NewNop().Sugar())
+
+		serverB.recordSSHFailure(ctx, "demo", "bootstrap")
+		Expect(serverA.ScheduledRunAllowed(ctx, "demo", "bootstrap")).To(BeFalse(), "server A must observe backoff recorded by server B")
+
+		serverA.clearSSHBackoff(ctx, "demo", "bootstrap")
+		Expect(serverB.ScheduledRunAllowed(ctx, "demo", "bootstrap")).To(BeTrue(), "server B must observe recovery cleared by server A")
 	})
 })
 
@@ -570,36 +714,9 @@ var _ = Describe("sshConnectionErrorHandler", func() {
 		Expect(h.HandleError(ctx, jobRowFor("demo", "bootstrap"), errors.New("ordinary playbook failure"))).To(BeNil(), "ordinary failure should use River's retry policy")
 		Expect(h.HandlePanic(ctx, jobRowFor("demo", "bootstrap"), "boom", "")).To(BeNil(), "panic should use River's retry policy")
 	})
-
-	It("releases the in-flight mark only when the job will not run again", func() {
-		c := newClient(&stubBackend{}, zap.NewNop().Sugar())
-		h := &sshConnectionErrorHandler{client: c}
-		ctx := context.Background()
-
-		// Canceled SSH failure: terminal, released immediately.
-		c.inFlight[runKey("demo", "bootstrap")] = struct{}{}
-		Expect(h.HandleError(ctx, jobRowFor("demo", "bootstrap"),
-			fmt.Errorf("run failed: %w", playbook.ErrSSHConnection))).NotTo(BeNil())
-		Expect(c.inFlight).NotTo(HaveKey(runKey("demo", "bootstrap")), "canceled run must release its mark")
-
-		// Ordinary error on the last attempt: River discards the job, so the
-		// mark must be released or the pair stays blocked forever.
-		c.inFlight[runKey("demo", "site")] = struct{}{}
-		last := jobRowFor("demo", "site")
-		last.Attempt = last.MaxAttempts
-		Expect(h.HandleError(ctx, last, errors.New("ordinary playbook failure"))).To(BeNil())
-		Expect(c.inFlight).NotTo(HaveKey(runKey("demo", "site")), "discarded run must release its mark")
-
-		// Ordinary error with attempts left: the retry runs with the same
-		// mark, so it must be kept.
-		c.inFlight[runKey("demo", "other")] = struct{}{}
-		Expect(h.HandleError(ctx, jobRowFor("demo", "other"), errors.New("ordinary playbook failure"))).To(BeNil())
-		Expect(c.inFlight).To(HaveKey(runKey("demo", "other")), "a retryable run keeps its mark")
-	})
 })
 
-// Keep the handler interface assertion here so signature changes are caught:
-// the handler is wired as a pointer because it references the queue client.
+// Keep the handler interface assertion here so signature changes are caught.
 var _ river.ErrorHandler = &sshConnectionErrorHandler{}
 
 // --- zap slog handler ------------------------------------------------------

@@ -48,6 +48,19 @@ func runIDFrom(ctx context.Context) uuid.UUID {
 	return id
 }
 
+type jobIDKey struct{}
+
+// WithJobID attaches the queue job ID to a run's context so the applier can
+// link a scheduled run record to its River job.
+func WithJobID(ctx context.Context, jobID string) context.Context {
+	return context.WithValue(ctx, jobIDKey{}, jobID)
+}
+
+func jobIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(jobIDKey{}).(string)
+	return id
+}
+
 type checkKey struct{}
 
 // WithCheck marks one run as a check (dry) run. Scheduled runs never set it;
@@ -173,8 +186,8 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 
 	id := runIDFrom(ctx)
 	started := time.Now().UTC()
-	limit := a.prepareRun(ctx, id, started)
 	check := checkFrom(ctx)
+	id, limit := a.prepareRun(ctx, pb.ProjectName, pb.Name, id, started, check)
 	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ExternalFacts, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
@@ -401,23 +414,43 @@ func (a *Applier) logTaskEvents(pb cfg.PlaybookConfig, runID uuid.UUID, tasks []
 	}
 }
 
-// prepareRun marks the enqueued run as running and returns its host pattern;
-// a missing record or store error is only logged, the run still proceeds.
-func (a *Applier) prepareRun(ctx context.Context, id uuid.UUID, started time.Time) string {
-	if id == uuid.Nil || a.store == nil {
-		return ""
+// prepareRun marks an enqueued run as running (or creates a running record for
+// a scheduled run that had none pre-created) and returns the effective run ID
+// and host limit. Store errors are only logged; the run still proceeds.
+func (a *Applier) prepareRun(ctx context.Context, project, pb string, id uuid.UUID, started time.Time, check bool) (uuid.UUID, string) {
+	if a.store == nil {
+		return id, ""
+	}
+	if id == uuid.Nil {
+		record := store.RunRecord{
+			Project:   project,
+			Playbook:  pb,
+			StartedAt: started,
+			State:     store.RunStateRunning,
+			Check:     check,
+			JobID:     jobIDFrom(ctx),
+		}
+		if err := a.store.CreateRun(ctx, &record); err != nil {
+			a.dbLogger.Warnw("failed to create running record for scheduled run",
+				"project", project, "playbook", pb, "error", err)
+			return uuid.Nil, ""
+		}
+		return record.ID, ""
 	}
 	record, err := a.store.Run(ctx, id)
 	if err != nil {
 		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
-		return ""
+		return id, ""
 	}
 	record.State = store.RunStateRunning
 	record.StartedAt = started
+	if record.JobID == "" {
+		record.JobID = jobIDFrom(ctx)
+	}
 	if err := a.store.UpdateRun(ctx, record); err != nil {
 		a.dbLogger.Warnw("failed to mark run as running", "run", id, "error", err)
 	}
-	return record.Limit
+	return id, record.Limit
 }
 
 // hostStatus reduces a host's per-status counters to a single outcome.

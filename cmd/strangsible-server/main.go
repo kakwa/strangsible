@@ -159,23 +159,14 @@ func run(cmd *cobra.Command, args []string) error {
 	ctx, stop := signal.NotifyContext(commandContext(cmd), os.Interrupt, syscall.SIGTERM)
 
 	var (
-		d               *store.DB
-		mgr             *pool.Manager
-		jobQueue        *queue.Client
-		initialSyncDone chan struct{}
-		syncCtx         context.Context
-		cancelSync      context.CancelFunc
+		d        *store.DB
+		mgr      *pool.Manager
+		jobQueue *queue.Client
 	)
 	// fail stops everything started so far, in reverse order, before
 	// returning err.
 	fail := func(format string, err error) error {
 		stop()
-		if cancelSync != nil {
-			cancelSync()
-		}
-		if initialSyncDone != nil {
-			<-initialSyncDone
-		}
 		if jobQueue != nil {
 			jobQueue.Close()
 		}
@@ -188,19 +179,24 @@ func run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf(format, err)
 	}
 
-	// The database opens before the project sync: SSH git remotes read their client keys and
-	// host key decisions from the stored pool, and project rows must exist before a sync resolves them.
+	// The database opens before loading projects: git checkouts may render
+	// {{ .Secrets.<name> }} from the stored secret pool.
 	d, err = openEncryptedStore(ctx, conf.Server.Database.DSN, conf.Server.Encryption.Key, lg, dbQueryLG)
 	if err != nil {
 		return fail("failed to open database: %w", err)
 	}
 
-	// Git-backed projects are cloned into their configured path and pinned to their tracked ref. A
-	// failure is reported, not fatal: the project can be synced later via the project hook endpoint.
+	// Load any git-backed checkouts already present on disk without forcing a
+	// network pull at startup; periodic git sync (and webhook syncs) keep them current.
 	projectMgr := projects.New(conf.Projects, apiLG.Desugar(), d, d)
+	if projectMgr.HasGit() {
+		if rerr := projectMgr.Reload(); rerr != nil {
+			apiLG.Warnw("failed to load existing git project checkouts at startup; periodic sync will populate them", "error", rerr)
+		}
+	}
 
-	// project.yml is the source of truth: replace database rows first so IDs, options and the
-	// stored key pool match the live configuration before the initial sync reads them.
+	// project.yml is the source of truth: sync database rows so IDs, options and
+	// stored keys match the live configuration.
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	err = d.SyncProjects(dctx, projectMgr.Projects())
 	cancel()
@@ -262,36 +258,16 @@ func run(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	initialSyncDone = make(chan struct{})
-	syncCtx, cancelSync = context.WithCancel(ctx)
-	defer cancelSync()
-	if projectMgr.HasGit() {
-		go func() {
-			defer close(initialSyncDone)
-			if err := projectMgr.InitialSync(syncCtx); err != nil {
-				apiLG.Errorw("project sync failed at startup", "error", err)
-			}
-			if syncCtx.Err() != nil {
-				return
-			}
-			if err := refreshProjects(syncCtx); err != nil {
-				apiLG.Errorw("failed to refresh projects in database", "error", err)
-			}
-		}()
-	} else {
-		close(initialSyncDone)
-	}
-
 	// Playbook runs flow through a River queue; PlaybookWorker already attaches
-	// runID and check to ctx before invoking this callback.
+	// runID, jobID and check to ctx before invoking this callback.
 	jobQueue, err = queue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
 		return apr.Trigger(ctx, project, playbook)
-	}, riverLG)
+	}, riverLG, queue.WithBackoffStore(d.SSHBackoffs()))
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}
-	jobProvider, runScheduled := scheduleCallbacks(projectMgr, st, jobQueue, conf.Server.ScheduleJitter, lg)
-	sched := queue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
+	jobProvider := scheduleJobProvider(projectMgr, conf.Server.ScheduleJitter)
+	sched := queue.New(jobQueue, conf.Server.Schedule, jobProvider, lg)
 	var syncer projects.Syncer
 	if projectMgr.HasGit() {
 		syncer = projectMgr
@@ -338,17 +314,10 @@ func run(cmd *cobra.Command, args []string) error {
 		if oerr != nil {
 			return fail("failed to initialize OAuth2 client: %w", oerr)
 		}
+		o.SetStateStore(d.OAuthStates())
 		authn.OAuth2 = o
 	}
 	srv := api.New(&conf.Server, ctl, authn, lg)
-	srv.SetSyncState(func() bool {
-		select {
-		case <-initialSyncDone:
-			return false
-		default:
-			return true
-		}
-	})
 
 	done := make(chan struct{})
 	go func() {
@@ -378,10 +347,26 @@ func run(cmd *cobra.Command, args []string) error {
 		"queue", "river",
 		"projects", apr.ProjectNames(),
 	)
-	if err := srv.ListenAndServe(ctx); err != nil {
-		apiLG.Errorw("server failed", "error", err)
+
+	// Run the HTTP server on its own context so it stays up during graceful
+	// shutdown while in-flight playbook runs finish draining.
+	httpCtx, cancelHTTP := context.WithCancel(context.Background())
+	httpErrCh := make(chan error, 1)
+	go func() {
+		httpErrCh <- srv.ListenAndServe(httpCtx)
+	}()
+
+	httpStopped := false
+	select {
+	case <-ctx.Done():
+		apiLG.Infow("shutdown requested, draining running jobs while web interface stays up")
+	case serr := <-httpErrCh:
+		httpStopped = true
+		if serr != nil {
+			apiLG.Errorw("server failed", "error", serr)
+		}
 	}
-	shutdown(stop, done, pruneRunsDone, pruneHostsDone, syncProjectsDone, initialSyncDone, mgr, st, jobQueue, lg)
+	shutdown(stop, cancelHTTP, httpErrCh, httpStopped, done, pruneRunsDone, pruneHostsDone, syncProjectsDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangsible stopped")
 	return err
 }
@@ -419,10 +404,11 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 	return append(opts, pool.WithSandbox(manifests)), nil
 }
 
-// scheduleCallbacks returns the job provider (reads the live project list per reconcile, so git-
-// backed projects gain playbooks only after a sync), the callback, and serverJitter (server.yml's schedule_jitter, last level of jitter inheritance).
-func scheduleCallbacks(projectMgr *projects.Manager, st *store.DB, jobQueue *queue.Client, serverJitter *time.Duration, lg *zap.Logger) (func() []queue.Job, func(context.Context, string, string) error) {
-	provider := func() []queue.Job {
+// scheduleJobProvider returns the live list of scheduled playbooks on every
+// reconcile tick (so git-backed projects gain playbooks after a sync);
+// serverJitter is server.yml's schedule_jitter, the last level of inheritance.
+func scheduleJobProvider(projectMgr *projects.Manager, serverJitter *time.Duration) queue.JobProvider {
+	return func() []queue.Job {
 		var jobs []queue.Job
 		for _, t := range projectMgr.Projects() {
 			for _, pb := range t.Playbooks {
@@ -436,29 +422,6 @@ func scheduleCallbacks(projectMgr *projects.Manager, st *store.DB, jobQueue *que
 		}
 		return jobs
 	}
-	runScheduled := func(ctx context.Context, project, playbook string) error {
-		// A failed SSH connection cannot be fixed by another scheduled run a
-		// minute later. Manual triggers bypass this check.
-		if !jobQueue.ScheduledRunAllowed(project, playbook) {
-			logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
-				"skipping scheduled run during ssh backoff",
-				"project", project, "playbook", playbook)
-			return nil
-		}
-		_, err := controller.TriggerRun(ctx, st, jobQueue,
-			controller.RunRequest{Project: project, Playbook: playbook},
-			logging.WithComponent(lg, logging.ComponentRiverQueue))
-		if errors.Is(err, queue.ErrRunInFlight) {
-			// A manual run (or an earlier tick's run) is still in flight
-			// for this pair; skip this one.
-			logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
-				"skipping scheduled run, one is already in flight",
-				"project", project, "playbook", playbook)
-			return nil
-		}
-		return err
-	}
-	return provider, runScheduled
 }
 
 // jobJitter resolves one job's effective jitter window: the playbook's own window, else the
@@ -648,20 +611,26 @@ func localServerURL(srv cfg.ServerConfig) string {
 	return fmt.Sprintf("%s://%s:%s", scheme, host, port)
 }
 
-// shutdown stops the scheduler, drains the job queue (waiting for in-flight runs to finish and be
-// recorded), then terminates workers and closes the store: in-progress runs still write to it.
-func shutdown(stop context.CancelFunc, done, pruneRunsDone, pruneHostsDone, syncProjectsDone, initialSyncDone <-chan struct{}, mgr *pool.Manager, st *store.DB, jobQueue *queue.Client, lg *zap.Logger) {
+// shutdown stops the scheduler and housekeeping loops, drains the job queue
+// while keeping the HTTP API/UI up for operators and worker secret lookups,
+// then shuts down HTTP, terminates workers, and closes the store.
+func shutdown(stop, cancelHTTP context.CancelFunc, httpErrCh <-chan error, httpStopped bool, done, pruneRunsDone, pruneHostsDone, syncProjectsDone <-chan struct{}, mgr *pool.Manager, st *store.DB, jobQueue *queue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-pruneRunsDone
 	<-pruneHostsDone
 	<-syncProjectsDone
-	<-initialSyncDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))
 	cancel()
+	cancelHTTP()
+	if !httpStopped {
+		warnOn(logging.WithComponent(lg, logging.ComponentAPI), "server failed during shutdown", <-httpErrCh)
+	}
 	jobQueue.Close()
-	warnOn(logging.WithComponent(lg, logging.ComponentWorkerManager), "failed to stop workers", mgr.Stop())
+	if mgr != nil {
+		warnOn(logging.WithComponent(lg, logging.ComponentWorkerManager), "failed to stop workers", mgr.Stop())
+	}
 	warnOn(logging.WithComponent(lg, logging.ComponentDB), "failed to close store", st.Close())
 }
 

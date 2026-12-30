@@ -1,11 +1,11 @@
 // The playbook job queue uses River: PostgreSQL in production, SQLite (experimental) for local runs and demos. The
-// scheduler enqueues one job per (project, playbook) pair; the master's client dispatches runs to the worker pool.
+// scheduler registers River periodic jobs per (project, playbook) pair; the leader enqueues ticks and any server's
+// workers execute them.
 package queue
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +51,9 @@ const (
 	sshBackoffBase = time.Minute
 	sshBackoffMax  = 15 * time.Minute
 
+	// backoffTimeout bounds DB reads/writes for SSH backoff state.
+	backoffTimeout = 5 * time.Second
+
 	// staleJobAge bounds how long a queued or retryable job may wait before a server restart discards it: periodic runs
 	// piled up while no server consumed the queue would otherwise all run in one burst.
 	staleJobAge = 10 * time.Minute
@@ -60,13 +63,38 @@ const (
 // or executing: only one run of a pair may be in flight at a time.
 var ErrRunInFlight = errors.New("riverqueue: run already in flight")
 
-// PlaybookRunArgs is the payload of one playbook run job.
+// inFlightUniqueOpts enforces at most one active (non-terminal) job per (project, playbook) pair in the database across
+// all servers. Completed, cancelled and discarded states are omitted so the pair becomes enqueueable again as soon as a
+// run finishes or River gives up.
+var inFlightUniqueOpts = river.UniqueOpts{
+	ByArgs:  true,
+	ByQueue: true,
+	ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable,
+		rivertype.JobStatePending,
+		rivertype.JobStateRunning,
+		rivertype.JobStateRetryable,
+		rivertype.JobStateScheduled,
+	},
+}
+
+func playbookInsertOpts() *river.InsertOpts {
+	return &river.InsertOpts{
+		Queue:      QueueName,
+		UniqueOpts: inFlightUniqueOpts,
+	}
+}
+
+// PlaybookRunArgs is the payload of one playbook run job. Project and Playbook
+// carry river:"unique" so River deduplicates active jobs per pair regardless of
+// RunID or Check.
 type PlaybookRunArgs struct {
-	// Project is the project project name.
-	Project string `json:"project"`
+	// Project is the project name.
+	Project string `json:"project" river:"unique"`
 	// Playbook is the job name within the project (.strangsible.yml name).
-	Playbook string `json:"playbook"`
-	// RunID is the store run this job executes. Empty for legacy callers.
+	Playbook string `json:"playbook" river:"unique"`
+	// RunID is the store run this job executes. Empty for scheduled runs,
+	// where the applier creates the run record as it starts.
 	RunID uuid.UUID `json:"run_id,omitempty"`
 	// Check requests Ansible's --check (dry-run) mode for this job.
 	Check bool `json:"check,omitempty"`
@@ -88,39 +116,117 @@ func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArg
 	if w.RunWithID == nil {
 		return fmt.Errorf("riverqueue: worker has no run function")
 	}
+	if job.ID > 0 {
+		ctx = playbook.WithJobID(ctx, strconv.FormatInt(job.ID, 10))
+	}
 	return w.RunWithID(ctx, job.Args.Project, job.Args.Playbook, job.Args.RunID, job.Args.Check)
+}
+
+// BackoffStore persists per-(project, playbook) SSH failure backoff state so
+// all servers sharing a database observe the same scheduled-run pause.
+type BackoffStore interface {
+	// Allowed reports whether scheduled runs for (project, playbook) may proceed at now.
+	Allowed(ctx context.Context, project, playbook string, now time.Time) (bool, error)
+	// RecordFailure increments the failure count and schedules the next allowed
+	// time using delay(failures). Returns the updated failure count and delay.
+	RecordFailure(ctx context.Context, project, playbook string, now time.Time, delay func(failures int) time.Duration) (int, time.Duration, error)
+	// Clear removes any active backoff for (project, playbook), reporting whether one existed.
+	Clear(ctx context.Context, project, playbook string) (bool, error)
+}
+
+// OpenOption customizes Open.
+type OpenOption func(*openConfig)
+
+type openConfig struct {
+	backoff  BackoffStore
+	testOnly bool
+}
+
+// WithBackoffStore persists SSH failure backoff state in store instead of
+// process memory so multiple servers share backoff decisions.
+func WithBackoffStore(store BackoffStore) OpenOption {
+	return func(c *openConfig) { c.backoff = store }
+}
+
+// withTestOnly configures River's TestOnly mode so unit tests do not wait for
+// maintenance startup stagger.
+func withTestOnly() OpenOption {
+	return func(c *openConfig) { c.testOnly = true }
 }
 
 // backend is the common surface of the PostgreSQL and SQLite River clients.
 type backend interface {
 	EnqueueRun(context.Context, string, string, uuid.UUID, bool) (string, error)
 	CancelStale(context.Context, time.Duration) (int64, error)
+	AddPeriodicJob(*river.PeriodicJob) (rivertype.PeriodicJobHandle, error)
+	RemovePeriodicJob(rivertype.PeriodicJobHandle)
 	Start(context.Context) error
 	Stop(context.Context) error
 	Close()
 }
 
-// sshFailureState is the backoff attached to one project/playbook pair.
+// sshFailureState is the in-memory backoff attached to one project/playbook pair
+// when no persistent BackoffStore is configured.
 type sshFailureState struct {
 	count int
 	until time.Time
 }
 
+type memoryBackoffStore struct {
+	mu     sync.Mutex
+	states map[string]sshFailureState
+}
+
+func newMemoryBackoffStore() *memoryBackoffStore {
+	return &memoryBackoffStore{states: make(map[string]sshFailureState)}
+}
+
+func (m *memoryBackoffStore) Allowed(_ context.Context, project, pb string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state, ok := m.states[runKey(project, pb)]
+	if !ok || state.until.IsZero() {
+		return true, nil
+	}
+	return !now.Before(state.until), nil
+}
+
+func (m *memoryBackoffStore) RecordFailure(_ context.Context, project, pb string, now time.Time, delayFn func(int) time.Duration) (int, time.Duration, error) {
+	key := runKey(project, pb)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state := m.states[key]
+	state.count++
+	delay := delayFn(state.count)
+	state.until = now.Add(delay)
+	m.states[key] = state
+	return state.count, delay, nil
+}
+
+func (m *memoryBackoffStore) Clear(_ context.Context, project, pb string) (bool, error) {
+	key := runKey(project, pb)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.states[key]
+	delete(m.states, key)
+	return ok, nil
+}
+
 // Client is a handle on the River queue for playbook runs.
 type Client struct {
 	backend backend
-
-	mu          sync.Mutex
-	sshFailures map[string]sshFailureState
-	// inFlight holds pairs with a run queued, retrying or executing: marked when the job is inserted, released when the
-	// run finishes, is canceled, or River gives up, so only one run of a pair may be in flight at a time.
-	inFlight map[string]struct{}
-	logger   *zap.SugaredLogger
+	backoff BackoffStore
+	logger  *zap.SugaredLogger
 }
 
 // Open connects at dsn (postgres:// selects PostgreSQL, anything else SQLite), applies River's migrations and builds a
 // client running at most workers concurrent runs; logger is dedicated to River's own logs.
-func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error, riverLogger *zap.Logger) (*Client, error) {
+func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) error, riverLogger *zap.Logger, opts ...OpenOption) (*Client, error) {
+	var ocfg openConfig
+	for _, opt := range opts {
+		opt(&ocfg)
+	}
+
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
 	sugared := logging.WithComponent(riverLogger, logging.ComponentRiverQueue)
@@ -140,21 +246,16 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 			// after Open returns, so queue is always set by then.
 			return err
 		}
+		bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backoffTimeout)
+		defer cancel()
 		switch {
 		case err == nil:
-			queue.clearSSHBackoff(project, pb)
-			// The run finished; the pair may run again. A failed run keeps its mark: River retries it with the
-			// same RunID, and the error handler releases the mark when River gives up.
-			queue.releaseRun(project, pb)
+			queue.clearSSHBackoff(bctx, project, pb)
 		case errors.Is(err, playbook.ErrSSHConnection):
-			queue.recordSSHFailure(project, pb)
+			queue.recordSSHFailure(bctx, project, pb)
 		}
 		return err
 	}
-
-	// The error handler releases the in-flight mark when River gives up on a job; it needs the client, which only
-	// exists after the River client is built, so it is attached right below.
-	handler := &sshConnectionErrorHandler{}
 
 	riverWorkers := river.NewWorkers()
 	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, project, pb string, runID uuid.UUID, check bool) error {
@@ -167,7 +268,8 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		Queues:       map[string]river.QueueConfig{QueueName: {MaxWorkers: workers}},
 		Workers:      riverWorkers,
 		Logger:       slogLogger,
-		ErrorHandler: handler,
+		ErrorHandler: &sshConnectionErrorHandler{},
+		TestOnly:     ocfg.testOnly,
 	}
 
 	var b backend
@@ -193,8 +295,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 			return nil, err
 		}
 	}
-	queue = newClient(b, sugared)
-	handler.client = queue
+	queue = newClient(b, ocfg.backoff, sugared)
 
 	// Scheduled runs enqueued while no server consumed the queue would all execute in one burst on startup; cancel them
 	// so only the next scheduled run starts a fresh attempt.
@@ -210,56 +311,29 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 	return queue, nil
 }
 
-// sshConnectionErrorHandler stops River from retrying a playbook that failed at the SSH connection (the scheduler
-// retries after its backoff) and releases the pair's in-flight mark whenever River gives up on a job.
-type sshConnectionErrorHandler struct {
-	// client releases the in-flight marks, set by Open once the client exists; jobs only reach the error handler after
-	// the client started, which happens after Open returns.
-	client *Client
-}
+// sshConnectionErrorHandler stops River from retrying a playbook that failed at
+// the SSH connection (the scheduler retries after its backoff).
+type sshConnectionErrorHandler struct{}
 
-func (h *sshConnectionErrorHandler) HandleError(_ context.Context, jobRow *rivertype.JobRow, err error) *river.ErrorHandlerResult {
+func (*sshConnectionErrorHandler) HandleError(_ context.Context, _ *rivertype.JobRow, err error) *river.ErrorHandlerResult {
 	if errors.Is(err, playbook.ErrSSHConnection) {
-		// Canceled is terminal: no further attempt runs, so release now.
-		h.release(jobRow)
 		return &river.ErrorHandlerResult{SetCancelled: true}
 	}
-	if jobRow.Attempt >= jobRow.MaxAttempts {
-		// River discards the job after this attempt; no retry will release
-		// the mark.
-		h.release(jobRow)
-	}
 	return nil
 }
 
-func (h *sshConnectionErrorHandler) HandlePanic(_ context.Context, jobRow *rivertype.JobRow, _ any, _ string) *river.ErrorHandlerResult {
-	if jobRow.Attempt >= jobRow.MaxAttempts {
-		h.release(jobRow)
-	}
+func (*sshConnectionErrorHandler) HandlePanic(_ context.Context, _ *rivertype.JobRow, _ any, _ string) *river.ErrorHandlerResult {
 	return nil
 }
 
-// release drops the in-flight mark of the job's pair. It is called only when
-// the job will not run again; a job that will be retried keeps its mark.
-func (h *sshConnectionErrorHandler) release(jobRow *rivertype.JobRow) {
-	if h.client == nil {
-		return
+func newClient(b backend, backoff BackoffStore, logger *zap.SugaredLogger) *Client {
+	if backoff == nil {
+		backoff = newMemoryBackoffStore()
 	}
-	var args PlaybookRunArgs
-	if err := json.Unmarshal(jobRow.EncodedArgs, &args); err != nil {
-		h.client.logger.Errorw("cannot decode job args to release an in-flight run",
-			"job_id", jobRow.ID, "error", err)
-		return
-	}
-	h.client.releaseRun(args.Project, args.Playbook)
-}
-
-func newClient(b backend, logger *zap.SugaredLogger) *Client {
 	return &Client{
-		backend:     b,
-		sshFailures: make(map[string]sshFailureState),
-		inFlight:    make(map[string]struct{}),
-		logger:      logger,
+		backend: b,
+		backoff: backoff,
+		logger:  logger,
 	}
 }
 
@@ -274,43 +348,43 @@ func (c *Client) CancelStaleRuns(ctx context.Context, maxAge time.Duration) (int
 
 // ScheduledRunAllowed reports whether the scheduler may enqueue a run now.
 // Manual runs bypass this check; only periodic runs observe the SSH backoff.
-func (c *Client) ScheduledRunAllowed(project, playbook string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	state, ok := c.sshFailures[runKey(project, playbook)]
-	if !ok || state.until.IsZero() {
+func (c *Client) ScheduledRunAllowed(ctx context.Context, project, pb string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	allowed, err := c.backoff.Allowed(ctx, project, pb, time.Now())
+	if err != nil {
+		c.logger.Warnw("failed to check ssh backoff, allowing scheduled run",
+			"project", project, "playbook", pb, "error", err)
 		return true
 	}
-	return !time.Now().Before(state.until)
+	return allowed
 }
 
 // recordSSHFailure grows the pause before the next scheduled attempt.
-func (c *Client) recordSSHFailure(project, playbook string) {
-	key := runKey(project, playbook)
-	c.mu.Lock()
-	state := c.sshFailures[key]
-	state.count++
-	delay := sshBackoffDuration(state.count)
-	state.until = time.Now().Add(delay)
-	c.sshFailures[key] = state
-	c.mu.Unlock()
-
+func (c *Client) recordSSHFailure(ctx context.Context, project, pb string) {
+	count, delay, err := c.backoff.RecordFailure(ctx, project, pb, time.Now(), sshBackoffDuration)
+	if err != nil {
+		c.logger.Warnw("failed to record ssh backoff",
+			"project", project, "playbook", pb, "error", err)
+		return
+	}
 	c.logger.Warnw("ssh connection failed, pausing scheduled runs",
-		"project", project, "playbook", playbook,
-		"consecutive_failures", state.count, "backoff", delay.String())
+		"project", project, "playbook", pb,
+		"consecutive_failures", count, "backoff", delay.String())
 }
 
 // clearSSHBackoff resumes the normal schedule after a successful run.
-func (c *Client) clearSSHBackoff(project, playbook string) {
-	key := runKey(project, playbook)
-	c.mu.Lock()
-	_, ok := c.sshFailures[key]
-	delete(c.sshFailures, key)
-	c.mu.Unlock()
-
-	if ok {
+func (c *Client) clearSSHBackoff(ctx context.Context, project, pb string) {
+	cleared, err := c.backoff.Clear(ctx, project, pb)
+	if err != nil {
+		c.logger.Warnw("failed to clear ssh backoff",
+			"project", project, "playbook", pb, "error", err)
+		return
+	}
+	if cleared {
 		c.logger.Infow("ssh connection recovered, resuming scheduled runs",
-			"project", project, "playbook", playbook)
+			"project", project, "playbook", pb)
 	}
 }
 
@@ -330,8 +404,8 @@ func sshBackoffDuration(failures int) time.Duration {
 
 // runKey length-prefixes the project so a project name containing '/' cannot
 // collide with a different project/playbook pair.
-func runKey(project, playbook string) string {
-	return strconv.Itoa(len(project)) + ":" + project + "/" + playbook
+func runKey(project, pb string) string {
+	return strconv.Itoa(len(project)) + ":" + project + "/" + pb
 }
 
 // openBackend applies River's migrations and wraps the driver client in a backend.
@@ -364,12 +438,15 @@ type riverBackend[TTx any] struct {
 	close  func()
 }
 
-func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
+func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, pb string, runID uuid.UUID, check bool) (string, error) {
 	res, err := b.client.Insert(ctx, PlaybookRunArgs{
-		Project: project, Playbook: playbook, RunID: runID, Check: check,
-	}, &river.InsertOpts{Queue: QueueName})
+		Project: project, Playbook: pb, RunID: runID, Check: check,
+	}, playbookInsertOpts())
 	if err != nil {
 		return "", err
+	}
+	if res.UniqueSkippedAsDuplicate {
+		return "", fmt.Errorf("%w: %s/%s", ErrRunInFlight, project, pb)
 	}
 	return strconv.FormatInt(res.Job.ID, 10), nil
 }
@@ -406,47 +483,32 @@ func (b *riverBackend[TTx]) CancelStale(ctx context.Context, maxAge time.Duratio
 	}
 }
 
+func (b *riverBackend[TTx]) AddPeriodicJob(job *river.PeriodicJob) (rivertype.PeriodicJobHandle, error) {
+	return b.client.PeriodicJobs().AddSafely(job)
+}
+
+func (b *riverBackend[TTx]) RemovePeriodicJob(handle rivertype.PeriodicJobHandle) {
+	b.client.PeriodicJobs().Remove(handle)
+}
+
 func (b *riverBackend[TTx]) Start(ctx context.Context) error { return b.client.Start(ctx) }
 func (b *riverBackend[TTx]) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
 func (b *riverBackend[TTx]) Close()                          { b.close() }
 
-// EnqueueRun adds a job running the named playbook, carrying runID so the worker can mark the run record. Only one run
-// of a pair may be in flight: marked before insert, released when the run finishes, is canceled, or River gives up.
-func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
-	key := runKey(project, playbook)
-	c.mu.Lock()
-	if _, ok := c.inFlight[key]; ok {
-		c.mu.Unlock()
-		return "", fmt.Errorf("%w: %s/%s", ErrRunInFlight, project, playbook)
-	}
-	c.inFlight[key] = struct{}{}
-	c.mu.Unlock()
-
-	jobID, err := c.backend.EnqueueRun(ctx, project, playbook, runID, check)
-	if err != nil {
-		// The job never reached the queue, so the pair is not in flight; while the mark was held no
-		// other enqueue could have taken it.
-		c.mu.Lock()
-		delete(c.inFlight, key)
-		c.mu.Unlock()
-		return "", err
-	}
-	return jobID, nil
+// EnqueueRun adds a job running the named playbook, carrying runID so the worker can mark the run record. River's
+// database unique constraint guarantees at most one active job per (project, playbook) pair across all servers.
+func (c *Client) EnqueueRun(ctx context.Context, project, pb string, runID uuid.UUID, check bool) (string, error) {
+	return c.backend.EnqueueRun(ctx, project, pb, runID, check)
 }
 
-// releaseRun removes a pair's in-flight mark so the pair can run again; it logs when the pair was not marked, which
-// would mean a release without a matching enqueue.
-func (c *Client) releaseRun(project, playbook string) {
-	key := runKey(project, playbook)
-	c.mu.Lock()
-	_, ok := c.inFlight[key]
-	delete(c.inFlight, key)
-	c.mu.Unlock()
+// AddPeriodicJob registers a periodic job on River's leader-elected scheduler.
+func (c *Client) AddPeriodicJob(job *river.PeriodicJob) (rivertype.PeriodicJobHandle, error) {
+	return c.backend.AddPeriodicJob(job)
+}
 
-	if !ok {
-		c.logger.Errorw("releasing an unmarked in-flight run",
-			"project", project, "playbook", playbook)
-	}
+// RemovePeriodicJob unregisters a previously added periodic job.
+func (c *Client) RemovePeriodicJob(handle rivertype.PeriodicJobHandle) {
+	c.backend.RemovePeriodicJob(handle)
 }
 
 // Start begins fetching and working queued playbook runs. Canceling ctx later

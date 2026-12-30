@@ -14,7 +14,7 @@ import (
 // its loop forever.
 const pullTimeout = 5 * time.Minute
 
-// SyncProjectsJob keeps git-backed projects' checkouts current between the startup sync and hook requests: every
+// SyncProjectsJob keeps git-backed projects' checkouts current between hook requests: every
 // project with a positive git.sync_interval is pulled to its tracked ref on that interval, and refresh reloads derived state.
 type SyncProjectsJob struct {
 	syncer  projects.Syncer
@@ -29,7 +29,7 @@ func NewSyncProjectsJob(syncer projects.Syncer, refresh func(context.Context) er
 }
 
 // Start runs the pull loops in the background, returning a channel closed when they all exit; a nil SyncProjectsJob
-// yields an already-closed channel. The startup sync ran earlier, so the first periodic pull happens one interval in.
+// yields an already-closed channel.
 func (j *SyncProjectsJob) Start(ctx context.Context) <-chan struct{} {
 	if j == nil {
 		done := make(chan struct{})

@@ -104,24 +104,6 @@ func (m *Manager) Project(name string) (cfg.ProjectConfig, bool) {
 	return t, ok
 }
 
-// InitialSync syncs every git-backed project to its tracked ref; a failure on
-// one does not stop the others and the first error is returned.
-func (m *Manager) InitialSync(ctx context.Context) error {
-	var firstErr error
-	for _, name := range m.gitNames() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, _, err := m.Sync(ctx, name, ""); err != nil {
-			m.logger.Errorw("initial project sync failed", "project", name, "error", err)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("project %q: %w", name, err)
-			}
-		}
-	}
-	return firstErr
-}
-
 // gitNames returns the names of the git-backed projects, sorted.
 func (m *Manager) gitNames() []string {
 	names := make([]string, 0, len(m.repos))
