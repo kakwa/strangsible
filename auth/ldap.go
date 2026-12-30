@@ -24,37 +24,21 @@ type Identity struct {
 
 // LDAPConfig configures LDAP-backed login.
 type LDAPConfig struct {
-	// URL of the LDAP server, e.g. ldap://127.0.0.1:389 or
-	// ldaps://127.0.0.1:636.
-	URL string
-	// BaseDN is the search base for user lookups.
-	BaseDN string
-	// UserFilter is the search filter for the user entry; %s is replaced
-	// with the escaped username. Defaults to "(uid=%s)".
-	UserFilter string
-	// BindDN and BindPassword are an optional service account used for the
-	// search; leave empty for an anonymous search.
-	BindDN       string
-	BindPassword string
-	// GroupBaseDN is the search base for group entries. Empty disables
-	// group (and therefore group-based role) resolution.
-	GroupBaseDN string
-	// GroupUserAttr is the group attribute that holds member DNs.
-	// Defaults to "member".
-	GroupUserAttr string
-	// SkipTLSVerify disables TLS certificate verification.
-	SkipTLSVerify bool
-	// CAFile is the path to a PEM file of CA certificate(s) to trust for ldaps://
-	// connections; empty uses system root CAs. Loaded at construction, not per dial.
-	CAFile string
+	URL           string `yaml:"url,omitempty"`
+	BaseDN        string `yaml:"base_dn,omitempty"`
+	UserFilter    string `yaml:"user_filter,omitempty"`
+	BindDN        string `yaml:"bind_dn,omitempty"`
+	BindPassword  string `yaml:"bind_password,omitempty"`
+	GroupBaseDN   string `yaml:"group_base_dn,omitempty"`
+	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
+	SkipTLSVerify bool   `yaml:"skip_tls_verify,omitempty"`
+	CAFile        string `yaml:"ca_file,omitempty"`
 }
 
 // LDAPClient authenticates users against an LDAP directory and resolves their
 // group memberships. It is safe for concurrent use.
 type LDAPClient struct {
-	cfg LDAPConfig
-	// tlsConfig is built from cfg.CAFile / cfg.SkipTLSVerify; nil means
-	// "use the system root CAs".
+	cfg       LDAPConfig
 	tlsConfig *tls.Config
 }
 

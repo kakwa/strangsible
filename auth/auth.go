@@ -17,6 +17,40 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
+// ErrNotFound is returned by user stores when a user does not exist.
+var ErrNotFound = errors.New("auth: user not found")
+
+// User is a local UI account. Hash is the argon2id PHC string and is never
+// serialized, so returning a User in an API response is safe.
+type User struct {
+	Name  string   `json:"name"`
+	Roles []string `json:"roles,omitempty"`
+	Hash  string   `json:"-"`
+}
+
+// UserStore stores local UI users. Implementations must be safe for
+// concurrent use. The production implementation is db.UserStore on PostgreSQL.
+type UserStore interface {
+	CreateUser(ctx context.Context, name, passwordHash string, roles ...string) error
+	GetUser(ctx context.Context, name string) (*User, error)
+	ListUsers(ctx context.Context) ([]*User, error)
+	CountUsers(ctx context.Context) (int, error)
+	UpdateUser(ctx context.Context, name, passwordHash string, roles []string) error
+	// RemoveUser deletes the user with the given name, or ErrNotFound.
+	RemoveUser(ctx context.Context, name string) error
+	Close() error
+}
+
+// argon2id parameters for new hashes. They are embedded in the PHC string,
+// so VerifyPassword works with hashes made under other parameters.
+const (
+	argonTime    uint32 = 1
+	argonMemory  uint32 = 64 * 1024
+	argonThreads uint8  = 4
+	argonKeyLen  uint32 = 32
+	argonSaltLen int    = 16
+)
+
 // buildTLSConfig reads the operator's CA file into the trust pool and applies the
 // skip-verify opt-in; returns nil when neither is requested (use transport defaults).
 func buildTLSConfig(caFile string, skipVerify bool, label string) (*tls.Config, error) {
@@ -40,47 +74,6 @@ func buildTLSConfig(caFile string, skipVerify bool, label string) (*tls.Config, 
 	}
 	return tc, nil
 }
-
-// ErrNotFound is returned by user stores when a user does not exist.
-var ErrNotFound = errors.New("auth: user not found")
-
-// User is a local UI account. Hash is the argon2id PHC string and is never
-// serialized, so returning a User in an API response is safe.
-type User struct {
-	Name  string   `json:"name"`
-	Roles []string `json:"roles,omitempty"`
-	Hash  string   `json:"-"`
-}
-
-// UserStore stores local UI users. Implementations must be safe for
-// concurrent use. The production implementation is db.UserStore on PostgreSQL.
-type UserStore interface {
-	// CreateUser stores a new user with the given argon2id hash and roles.
-	// It fails if the name already exists or a role name is unknown.
-	CreateUser(ctx context.Context, name, hash string, roles ...string) error
-	// GetUser returns the user with the given name, or ErrNotFound.
-	GetUser(ctx context.Context, name string) (*User, error)
-	// ListUsers returns all users, sorted by name.
-	ListUsers(ctx context.Context) ([]*User, error)
-	// Count returns the number of users.
-	Count(ctx context.Context) (int, error)
-	// UpdateUser replaces the user's roles when roles is non-nil (an empty
-	// slice clears them) and its password hash when hash is non-empty.
-	UpdateUser(ctx context.Context, name, hash string, roles []string) error
-	// RemoveUser deletes the user with the given name, or ErrNotFound.
-	RemoveUser(ctx context.Context, name string) error
-	Close() error
-}
-
-// argon2id parameters for new hashes. They are embedded in the PHC string,
-// so VerifyPassword works with hashes made under other parameters.
-const (
-	argonTime    uint32 = 1
-	argonMemory  uint32 = 64 * 1024
-	argonThreads uint8  = 4
-	argonKeyLen  uint32 = 32
-	argonSaltLen int    = 16
-)
 
 // HashPassword produces an argon2id PHC string ($argon2id$v=19$m=...,t=...,
 // p=...$salt$key) for pw.

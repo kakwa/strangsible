@@ -14,33 +14,27 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// ErrOAuthState is returned when the authorization state is unknown or
+// expired.
+var ErrOAuthState = errors.New("auth: invalid or expired oauth2 state")
+
+// ErrOAuthIdentity is returned when the provider response does not carry a
+// usable username.
+var ErrOAuthIdentity = errors.New("auth: oauth2 response has no username")
+
 // OAuth2Config configures OAuth2/OIDC-backed login (e.g. Keycloak).
 type OAuth2Config struct {
-	// ClientID and ClientSecret are the registered OAuth2 client
-	// credentials.
-	ClientID     string
-	ClientSecret string
-	// AuthURL, TokenURL and UserInfoURL are the provider endpoints.
-	AuthURL     string
-	TokenURL    string
-	UserInfoURL string
-	// Scopes requested at authorization; defaults to ["openid",
-	// "profile", "email"].
-	Scopes []string
-	// RedirectURL is where the provider sends the user back with the
-	// authorization code.
-	RedirectURL string
-	// UsernameClaim is the userinfo claim that carries the username.
-	// Defaults to "preferred_username".
-	UsernameClaim string
-	// GroupsClaim is the userinfo claim carrying group names: a list of strings
-	// or a single string. Empty disables group-based role resolution.
-	GroupsClaim string
-	// SkipTLSVerify disables TLS certificate verification.
-	SkipTLSVerify bool
-	// CAFile is the optional PEM path of CA certificate(s) to trust for the provider's TLS
-	// connection; empty uses system roots. Loaded at construction, not per request.
-	CAFile string
+	ClientID      string   `yaml:"client_id,omitempty"`
+	ClientSecret  string   `yaml:"client_secret,omitempty"`
+	AuthURL       string   `yaml:"auth_url,omitempty"`
+	TokenURL      string   `yaml:"token_url,omitempty"`
+	UserInfoURL   string   `yaml:"user_info_url,omitempty"`
+	Scopes        []string `yaml:"scopes,omitempty"`
+	RedirectURL   string   `yaml:"redirect_url,omitempty"`
+	UsernameClaim string   `yaml:"username_claim,omitempty"`
+	GroupsClaim   string   `yaml:"groups_claim,omitempty"`
+	SkipTLSVerify bool     `yaml:"skip_tls_verify,omitempty"`
+	CAFile        string   `yaml:"ca_file,omitempty"`
 }
 
 // OAuth2Client drives the OAuth2 authorization-code flow and maps provider
@@ -96,14 +90,6 @@ func NewOAuth2Client(cfg OAuth2Config) (*OAuth2Client, error) {
 		states:   make(map[string]time.Time),
 	}, nil
 }
-
-// ErrOAuthState is returned when the authorization state is unknown or
-// expired.
-var ErrOAuthState = errors.New("auth: invalid or expired oauth2 state")
-
-// ErrOAuthIdentity is returned when the provider response does not carry a
-// usable username.
-var ErrOAuthIdentity = errors.New("auth: oauth2 response has no username")
 
 // Begin starts a new login and returns the state value to send to the
 // provider and the authorization URL to redirect the browser to.
