@@ -109,7 +109,7 @@ CREATE DATABASE strangsible OWNER strangsible;
 
 ## 3. Tune the server configuration
 
-Create `server.yml` with the main settings:
+Create `/etc/strangsible/server.yml` with the main settings:
 
 ```yaml
 listen_addr: ':8080' # API and UI address
@@ -201,7 +201,7 @@ playbooks:
 With local auth enabled, you need to create at least one account in the Strangsible DB:
 
 ```sh
-./bin/strangsible-server user add admin --role admin -s server.yml
+strangsible-server user add admin --role admin -s /etc/strangsible/server.yml
 ```
 
 > [!TIP]
@@ -213,7 +213,7 @@ With local auth enabled, you need to create at least one account in the Strangsi
 ## 6. Start the server
 
 ```sh
-./bin/strangsible-server serve -s server.yml -p project.yml
+strangsible-server serve -s /etc/strangsible/server.yml -p project.yml
 ```
 
 The DB schema is created/migrated automatically at startup.

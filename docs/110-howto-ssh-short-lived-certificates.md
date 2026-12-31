@@ -63,6 +63,7 @@ TrustedUserCAKeys /etc/ssh-ca/user_ca.pub
 ```
 
 At provisioning, this would be typically bootstrapped by cloud-init:
+
 ```yaml
 #cloud-config
 write_files:

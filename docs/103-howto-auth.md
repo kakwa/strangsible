@@ -5,90 +5,64 @@ title: 'Authentication overview'
 
 # Authentication overview
 
-Strangsible authenticates API and UI requests against one or more login backends,
-then authorizes the resulting identity with a role. Authentication establishes
-who the user is; the role decides what they may do.
+Strangsible supports [local](./104-howto-local-auth.md),
+[LDAP](./106-howto-ldap-auth.md), and [OAuth2/OIDC](./105-howto-oidc-auth.md)
+authentication, and these backends can be combined.
 
-At least one backend must be enabled unless `auth_disable: true` is set
-(development only). Local, LDAP and OAuth2/OIDC can be combined; keeping local
-login enabled is a useful break-glass path.
+For Strangsible to start, either at least one backend must be enable, or auth must be explicitly disabled via `auth_disable: true`.
 
-## Login backends
+## Supported backends
 
-| Backend                                 | Identity source                | Roles                                           |
+| Backend                                 | Identity source                | Role source                                     |
 | --------------------------------------- | ------------------------------ | ----------------------------------------------- |
 | [Local](./104-howto-local-auth.md)      | Accounts stored by Strangsible | Roles stored on the account                     |
 | [LDAP](./106-howto-ldap-auth.md)        | Directory entries              | Directory groups, mapped by `auth.roles.groups` |
 | [OAuth2/OIDC](./105-howto-oidc-auth.md) | OIDC provider                  | Groups claim, mapped by `auth.roles.groups`     |
 
-Each backend has its own connection settings: directory URLs and filters for
-LDAP, provider endpoints and claims for OAuth2/OIDC, and CLI-managed accounts
-for local. See the setup guides above and the
-[server.yml reference](./202-reference-server-yml.md#authentication).
-
 ## Roles
 
-Roles, in increasing order of privilege:
+Strangsible has several level of permissions or roles.
 
-| Role             | Grants                                                                                                |
-| ---------------- | ----------------------------------------------------------------------------------------------------- |
-| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.     |
-| `viewer`         | Read projects, runs and hosts.                                                                        |
-| `machine`        | Viewer reads plus the project sync hook; it cannot trigger runs or manage resources.                  |
-| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                          |
-| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory. |
-| `admin`          | Manage projects, users and API tokens, on top of `secret-manager`.                                    |
+These roles, in increasing order of privilege are:
+
+| Role             | Grants                                                                          |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `none`           | No access. Only valid as `auth.roles.default` to deny unmatched identities.     |
+| `viewer`         | Read projects, runs, and hosts.                                                 |
+| `machine`        | `viewer` plus the project sync hook (cannot trigger runs or manage resources).  |
+| `user`           | `viewer` plus triggering runs, accepting host keys, and managing run artifacts. |
+| `secret-manager` | `user` plus managing secrets and SSH keys.                                      |
+| `admin`          | `secret-manager` plus managing projects, users, and API tokens.                 |
 
 ## Role resolution
 
-An identity gets the highest of:
+An identity receives the highest role from:
 
-- `auth.roles.default` — the fallback for identities with no more specific
-  role; it defaults to `viewer`.
-- the roles mapped for each of its groups in `auth.roles.groups`.
-- for a local account, the roles stored on the account itself.
+- `auth.roles.default` (defaults to `viewer`).
+- Any matching group in `auth.roles.groups` (shared by LDAP and OAuth2/OIDC).
+- For local accounts, the roles set via `--role` on `strangsible-server user add` / `user update` (applied at next login).
 
-A lower mapping never downgrades a higher one. Local account roles are set with
-`--role` on `strangsible-server user add` or `user update`, and a role change
-applies at the account's next login. Each project can additionally raise roles
-for its own directory groups — see [Per-project roles](#per-project-roles)
-below.
-
-If the `auth.roles` block is absent entirely, every authenticated identity is
-an `admin`. Set it explicitly to restrict access.
+If `auth.roles` is omitted entirely, every authenticated identity is `admin`.
 
 ## Per-project roles
 
-A project can grant higher roles to specific directory groups, scoped to that
-project alone, with a `roles` block in its
-[project.yml](./203-reference-project-yml.md) entry:
+A project can grant higher roles to specific LDAP/OAuth2 groups using a `roles`
+block in [project.yml](./203-reference-project-yml.md):
 
 ```yaml
 projects:
   - name: site
-    path: /opt/strangsible/site
+    path: /var/lib/strangsible/site
     roles:
       strangsible-ops: secret-manager # manage this project's secrets and SSH keys
       strangsible-users: user # trigger this project's runs
 ```
 
-When a request touches the project, the identity's role for it is the highest
-of its globally resolved role (above) and the roles mapped for its groups
-here. The consequences:
+- Scoped to that project and only **raises** the global role (never lowers it).
+- Applies only to identities with directory groups (not local accounts or API tokens).
+- Group changes take effect at next login; `project.yml` edits take effect on server restart.
 
-- Project mappings only **raise** — they never lower the global role.
-- They are scoped: `strangsible-ops` gains `secret-manager` for `site` only;
-  everywhere else the identity keeps its global role.
-- Only identities with directory groups (LDAP/OAuth2) are affected; local
-  accounts and API tokens carry no groups and keep their global role.
-- The groups themselves are captured at login, so a directory group change
-  applies at the identity's next login; edits to a project's `roles` block
-  apply at the next server start.
-
-## Configuration
-
-A typical configuration keeps local login as a fallback and maps directory
-groups to roles:
+## Example configuration
 
 ```yaml
 auth:
@@ -101,9 +75,6 @@ auth:
       strangsible-ops: secret-manager
       strangsible-users: user
 ```
-
-The group mapping is shared by LDAP and OAuth2/OIDC; local accounts ignore it
-and use their stored roles instead.
 
 ## Next steps
 

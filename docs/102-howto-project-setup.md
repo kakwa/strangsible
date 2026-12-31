@@ -6,6 +6,7 @@ title: 'Set up an Ansible project'
 # Set up an Ansible project
 
 This guide presents how to declare an Ansible project in Strangsible:
+
 - register the project in `project.yml`
 - describe how its playbooks are run in `.strangsible.yml` (inside the project).
 
@@ -118,7 +119,6 @@ The ssh host key from the git server needs to be trusted.
 The trust policy can be set with `git.host_key_policy` (see [Set up SSH host keys](./108-howto-ssh-host-keys.md#acceptance-policies) and the [project.yml reference](./203-reference-project-yml.md) for details).
 
 It's also possible to pre-declare known ssh host keys in the `project.yml` configuration:
-
 
 | Host           | SHA256 fingerprint                            | Public key                                                                         |
 | -------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
