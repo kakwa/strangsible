@@ -1929,7 +1929,9 @@ function handleApi(req, res, url) {
         const name = (body.name || '').trim()
         if (!name) return json(res, 400, { error: 'key name is required' })
         if (list.some((k) => k.name === name)) {
-          return json(res, 409, { error: `webhook key "${name}" already exists` })
+          return json(res, 409, {
+            error: `webhook key "${name}" already exists`,
+          })
         }
         const raw = `whk_${randomBytes(16).toString('hex')}`
         const key = {
@@ -1956,7 +1958,8 @@ function handleApi(req, res, url) {
     }
     const list = (webhookKeys[project] ||= [])
     const idx = list.findIndex((k) => k.name === name)
-    if (idx === -1) return json(res, 404, { error: `unknown webhook key ${name}` })
+    if (idx === -1)
+      return json(res, 404, { error: `unknown webhook key ${name}` })
     list.splice(idx, 1)
     return json(res, 200, { status: 'deleted' })
   }
