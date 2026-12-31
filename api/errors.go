@@ -58,6 +58,7 @@ var (
 	probUnknownPlaybook            = problemSpec{http.StatusNotFound, "unknown-playbook", "Unknown playbook", "unknown playbook %q for project %q"}
 	probUnknownSecret              = problemSpec{http.StatusNotFound, "unknown-secret", "Unknown secret", "unknown secret %q"}
 	probUnknownToken               = problemSpec{http.StatusNotFound, "unknown-token", "Unknown token", "unknown token %q"}
+	probUnknownWebhookKey          = problemSpec{http.StatusNotFound, "unknown-webhook-key", "Unknown webhook key", "unknown webhook key %q"}
 	probUnknownRun                 = problemSpec{http.StatusNotFound, "unknown-run", "Unknown run", "%v"}
 	probUnknownSSHKey              = problemSpec{http.StatusNotFound, "unknown-ssh-key", "Unknown SSH key", "unknown SSH key %q"}
 	probNoFileConfigured           = problemSpec{http.StatusNotFound, "no-file-configured", "No file configured", "%v"}

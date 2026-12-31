@@ -116,7 +116,7 @@ func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArg
 	if w.RunWithID == nil {
 		return fmt.Errorf("riverqueue: worker has no run function")
 	}
-	if job.ID > 0 {
+	if job.JobRow != nil && job.ID > 0 {
 		ctx = playbook.WithJobID(ctx, strconv.FormatInt(job.ID, 10))
 	}
 	return w.RunWithID(ctx, job.Args.Project, job.Args.Playbook, job.Args.RunID, job.Args.Check)

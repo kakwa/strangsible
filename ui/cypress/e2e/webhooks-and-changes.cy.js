@@ -1,5 +1,6 @@
 describe('Webhooks page and Last Task Changes tabs', () => {
   beforeEach(() => {
+    cy.login()
     cy.visit('/')
   })
 

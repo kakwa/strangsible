@@ -31,6 +31,7 @@ const (
 	TokenRandomSize   = 32
 	UserTokenPrefix   = "ust_"
 	WorkerTokenPrefix = "wst_"
+	WebhookKeyPrefix  = "whk_"
 	WorkerTokenOwner  = "worker" // synthetic owner label; authority comes from project scope
 )
 
@@ -47,6 +48,9 @@ func newTokenValue(prefix string) (string, error) {
 
 // NewUserTokenValue returns a fresh raw user token.
 func NewUserTokenValue() (string, error) { return newTokenValue(UserTokenPrefix) }
+
+// NewWebhookKeyValue returns a fresh raw webhook key.
+func NewWebhookKeyValue() (string, error) { return newTokenValue(WebhookKeyPrefix) }
 
 // WorkerToken is an in-memory, project-scoped token issued to a worker process.
 type WorkerToken struct {

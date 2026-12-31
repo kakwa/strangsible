@@ -259,8 +259,11 @@ export function RunView({ project, playbooks, loading, onBack }) {
     setCancelError(null)
     try {
       const updated = await apiJSON(
-        `${runApiPath(project, scope, host, runID)}/cancel`,
-        { method: 'POST' },
+        runApiPath(project, scope, host, runID),
+        {
+          method: 'PATCH',
+          body: [{ op: 'replace', path: '/state', value: 'cancelled' }],
+        },
       )
       if (updated && typeof updated === 'object') {
         setRun((prev) =>

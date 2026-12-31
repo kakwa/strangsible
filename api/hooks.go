@@ -19,6 +19,15 @@ type syncResponse struct {
 	Changed bool   `json:"changed"`
 }
 
+type webhookKeyCreateRequest struct {
+	Name string `json:"name"`
+}
+
+type webhookKeyCreateResponse struct {
+	Raw string                 `json:"raw"`
+	Key store.WebhookKeyRecord `json:"key"`
+}
+
 // Hook godoc
 //
 // @ID      post_projects_project_hook
@@ -109,4 +118,99 @@ func (s *Server) ListWebhookEvents(c *echo.Context) error {
 		return probInternal.new(err)
 	}
 	return writePage(c, events, defaultListLimit, func(ev store.WebhookEventRecord) uint64 { return ev.ID })
+}
+
+// ListWebhookKeys godoc
+//
+// @ID      get_projects_project_hook_keys
+// @Summary List webhook keys configured for a project
+// @Tags    projects
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} listPage[store.WebhookKeyRecord] "Webhook keys"
+// @Failure 400 {object} apiError "invalid limit or cursor"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 404 {object} apiError "unknown project"
+// @Router  /api/v1/projects/{project}/hook/keys [get]
+func (s *Server) ListWebhookKeys(c *echo.Context) error {
+	r := c.Request()
+	id, err := s.requireProjectID(c)
+	if err != nil {
+		return err
+	}
+	keys, err := s.ctl.Store.ListWebhookKeys(r.Context(), id)
+	if err != nil {
+		return probInternal.new(err)
+	}
+	return writePage(c, keys, defaultListLimit, func(k store.WebhookKeyRecord) string { return k.Name })
+}
+
+// CreateWebhookKey godoc
+//
+// @ID      post_projects_project_hook_keys
+// @Summary Create a project-scoped webhook key
+// @Tags    projects
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   request body webhookKeyCreateRequest true "webhook key details"
+// @Success 201 {object} webhookKeyCreateResponse "Created; raw value is shown once"
+// @Failure 400 {object} apiError "invalid request"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "insufficient role"
+// @Failure 404 {object} apiError "unknown project"
+// @Failure 409 {object} apiError "webhook key already exists"
+// @Router  /api/v1/projects/{project}/hook/keys [post]
+func (s *Server) CreateWebhookKey(c *echo.Context) error {
+	r := c.Request()
+	id, err := s.requireProjectID(c)
+	if err != nil {
+		return err
+	}
+	var req webhookKeyCreateRequest
+	if err := c.Bind(&req); err != nil {
+		return probInvalidRequest.new(err)
+	}
+	raw, key, err := s.ctl.Store.CreateWebhookKey(r.Context(), id, req.Name)
+	if err != nil {
+		if errors.Is(err, store.ErrWebhookKeyExists) {
+			return probConflict.new(err)
+		}
+		return probInvalidRequest.new(err)
+	}
+	s.authLogger.Infow("webhook key created",
+		"project", c.Param("project"), "key", key.Name, "user", FromRequest(r).User)
+	return c.JSON(http.StatusCreated, webhookKeyCreateResponse{Raw: raw, Key: key})
+}
+
+// DeleteWebhookKey godoc
+//
+// @ID      delete_projects_project_hook_keys_name
+// @Summary Revoke a project-scoped webhook key
+// @Tags    projects
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   name path string true "Webhook key name"
+// @Success 204 {string} string "Revoked"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "insufficient role"
+// @Failure 404 {object} apiError "unknown project or webhook key"
+// @Router  /api/v1/projects/{project}/hook/keys/{name} [delete]
+func (s *Server) DeleteWebhookKey(c *echo.Context) error {
+	r := c.Request()
+	id, err := s.requireProjectID(c)
+	if err != nil {
+		return err
+	}
+	if err := s.ctl.Store.DeleteWebhookKey(r.Context(), id, c.Param("name")); err != nil {
+		return mapErr(err, store.ErrNotFound, probUnknownWebhookKey.new(c.Param("name")))
+	}
+	return c.NoContent(http.StatusNoContent)
 }

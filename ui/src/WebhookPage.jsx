@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { IconKey, IconWebhook } from '@tabler/icons-react'
+import { IconKey, IconTrash, IconWebhook } from '@tabler/icons-react'
 import {
+  ActionIcon,
   Alert,
   Badge,
   Button,
@@ -12,6 +13,7 @@ import {
   Text,
   TextInput,
   Title,
+  Tooltip,
 } from '@mantine/core'
 import { apiJSON, asArray, projectPath } from './api'
 import { fmtTime } from './format'
@@ -21,17 +23,28 @@ import { useAction } from './useAction'
 import { useResource } from './useResource'
 
 // WebhookPage provides git sync webhook setup instructions for the active
-// project, a quick form to create a machine-role API token for the webhook,
-// and a table of recent webhook events.
+// project, dedicated project-scoped webhook key management, and a table of
+// recent webhook events.
 export function WebhookPage({ project }) {
-  const [tokenName, setTokenName] = useState('')
-  const [createdToken, setCreatedToken] = useState(null)
-  const { busy, error: tokenError, run } = useAction()
+  const [keyName, setKeyName] = useState('')
+  const [createdKey, setCreatedKey] = useState(null)
+  const { busy, error: keyError, run } = useAction()
 
   const detailUrl = project ? projectPath(project) : null
   const { data: projectDetail } = useResource(
     detailUrl ? (signal) => apiJSON(detailUrl, { signal }) : null,
     [detailUrl],
+  )
+
+  const keysUrl = project ? projectPath(project, 'hook/keys') : null
+  const {
+    data: keys,
+    loading: keysLoading,
+    error: keysLoadError,
+    reload: reloadKeys,
+  } = useResource(
+    keysUrl ? (signal) => apiJSON(keysUrl, { signal }).then(asArray) : null,
+    [keysUrl],
   )
 
   const eventsUrl = project ? projectPath(project, 'hook/events') : null
@@ -60,21 +73,34 @@ export function WebhookPage({ project }) {
   const hookUrl =
     projectDetail?.webhook_url ||
     `${origin}/api/v1/projects/${encodeURIComponent(project)}/hook`
-  const tokenPlaceholder = createdToken?.token || '<YOUR_API_TOKEN>'
-  const curlExample = `curl -X POST "${hookUrl}" \\\n  -H "Authorization: Bearer ${tokenPlaceholder}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"branch": "main"}'`
+  const keyPlaceholder = createdKey?.raw || '<YOUR_WEBHOOK_KEY>'
+  const curlExample = `curl -X POST "${hookUrl}" \\\n  -H "Authorization: Bearer ${keyPlaceholder}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"branch": "main"}'`
 
-  const createToken = (event) => {
+  const createKey = (event) => {
     event.preventDefault()
-    run('create-token', async () => {
-      const name = tokenName.trim() || `${project}-webhook`
-      const res = await apiJSON('/api/v1/tokens', {
+    run('create-key', async () => {
+      const name = keyName.trim() || `${project}-webhook`
+      const res = await apiJSON(keysUrl, {
         method: 'POST',
-        body: { name, role: 'machine' },
+        body: { name },
       })
-      setCreatedToken(res)
-      setTokenName('')
+      setCreatedKey(res)
+      setKeyName('')
+      reloadKeys()
     })
   }
+
+  const deleteKey = (name) =>
+    run(`delete-key:${name}`, async () => {
+      await apiJSON(
+        projectPath(project, `hook/keys/${encodeURIComponent(name)}`),
+        { method: 'DELETE' },
+      )
+      if (createdKey?.key?.name === name) {
+        setCreatedKey(null)
+      }
+      reloadKeys()
+    })
 
   return (
     <Stack gap="md">
@@ -90,8 +116,9 @@ export function WebhookPage({ project }) {
           <Text size="sm" c="dimmed">
             Configure your Git provider (GitHub, GitLab, Gitea, or CI pipeline)
             to send an HTTP <Code>POST</Code> request to the endpoint below
-            whenever commits are pushed. Authenticate with a{' '}
-            <Code>machine</Code>-role Bearer token.
+            whenever commits are pushed. Authenticate with a project-scoped
+            webhook key in the <Code>Authorization: Bearer</Code> or{' '}
+            <Code>X-Strangsible-Token</Code> header.
           </Text>
           <div>
             <Text size="xs" fw={600} mb={4}>
@@ -109,48 +136,98 @@ export function WebhookPage({ project }) {
       </Card>
 
       <Card withBorder>
-        <Group gap="xs" mb="sm">
-          <IconKey size={18} />
-          <Title order={5}>Create Webhook API Token</Title>
+        <Group justify="space-between" mb="sm">
+          <Group gap="xs">
+            <IconKey size={18} />
+            <Title order={5}>Webhook Keys</Title>
+            <RefreshButton label="Refresh webhook keys" onClick={reloadKeys} />
+          </Group>
         </Group>
         <Text size="sm" c="dimmed" mb="sm">
-          Creates a <Code>machine</Code>-role API token that can trigger git
-          sync hooks without interactive login.
+          Webhook keys are scoped strictly to this project and can only trigger
+          its git sync hook.
         </Text>
-        <form onSubmit={createToken}>
-          <Stack gap="sm">
-            {tokenError && (
-              <Alert color="red" title="Could not create token">
-                {tokenError}
+        <form onSubmit={createKey}>
+          <Stack gap="sm" mb="md">
+            {keyError && (
+              <Alert color="red" title="Webhook key error">
+                {keyError}
               </Alert>
             )}
             <Group align="flex-end" gap="md" wrap="wrap">
               <TextInput
-                aria-label="Webhook token name"
-                label="Token name"
+                aria-label="Webhook key name"
+                label="Key name"
                 placeholder={`${project}-webhook`}
-                value={tokenName}
-                onChange={(e) => setTokenName(e.currentTarget.value)}
+                value={keyName}
+                onChange={(e) => setKeyName(e.currentTarget.value)}
                 style={{ minWidth: 260 }}
               />
-              <Button type="submit" loading={busy === 'create-token'}>
-                Create API token
+              <Button type="submit" loading={busy === 'create-key'}>
+                Create webhook key
               </Button>
             </Group>
           </Stack>
         </form>
-        {createdToken && (
+        {createdKey && (
           <Alert
-            mt="md"
+            mb="md"
             color="teal"
-            title={`Token "${createdToken.name}" created`}
+            title={`Webhook key "${createdKey.key?.name}" created`}
           >
             <Text size="sm" mb="xs">
-              Copy this token now — it will not be shown again:
+              Copy this key now — it will not be shown again:
             </Text>
-            <Code block>{createdToken.token}</Code>
+            <Code block>{createdKey.raw}</Code>
           </Alert>
         )}
+        {keysLoadError && (
+          <Alert color="red" mb="sm" title="Could not load webhook keys">
+            {keysLoadError}
+          </Alert>
+        )}
+        <ResourceTable
+          columns={['Name', 'Prefix', 'Created', 'Last used', '']}
+          items={keys}
+          loading={keysLoading}
+          hideEmpty={Boolean(keysLoadError)}
+          empty="No webhook keys configured for this project yet."
+          renderRow={(k) => (
+            <Table.Tr key={k.name}>
+              <Table.Td>
+                <Text size="sm" fw={500}>
+                  {k.name}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Code>{k.prefix}…</Code>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {fmtTime(k.created_at)}
+                </Text>
+              </Table.Td>
+              <Table.Td>
+                <Text size="sm" c="dimmed">
+                  {k.last_used_at ? fmtTime(k.last_used_at) : 'Never'}
+                </Text>
+              </Table.Td>
+              <Table.Td style={{ width: 1 }}>
+                <Tooltip label="Revoke webhook key">
+                  <ActionIcon
+                    color="red"
+                    variant="subtle"
+                    aria-label={`Revoke webhook key ${k.name}`}
+                    loading={busy === `delete-key:${k.name}`}
+                    onClick={() => deleteKey(k.name)}
+                  >
+                    <IconTrash size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              </Table.Td>
+            </Table.Tr>
+          )}
+        />
       </Card>
 
       <Card withBorder>

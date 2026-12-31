@@ -30,10 +30,12 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	// Role gates follow the role hierarchy (viewer < machine < user < secret-manager < admin);
 	// project-scoped routes re-resolve against project.yml mappings automatically.
 	asViewer := s.requireRole(auth.RoleViewer)
-	asMachine := s.requireRole(auth.RoleMachine)
 	asUser := s.requireRole(auth.RoleUser)
 	asSecretManager := s.requireRole(auth.RoleSecretManager)
 	asAdmin := s.requireRole(auth.RoleAdmin)
+
+	// The sync hook accepts a project-scoped webhook key (or machine-role credentials).
+	e.POST(apiPrefix+"/projects/:project/hook", s.Hook, s.requireWebhookAuth)
 
 	// --- API tokens (owner-global credentials) -----------------------------
 	tokens := e.Group(apiPrefix+"/tokens", s.requireAuth)
@@ -53,10 +55,11 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	project.GET("/playbooks", s.ProjectPlaybooks, asViewer)
 	project.GET("/runs", s.ProjectRuns, asViewer)
 	project.GET("/runs/:run", s.ProjectRun, asViewer)
-	project.POST("/runs/:run/cancel", s.CancelProjectRun, asUser)
-	// The sync hook admits machine and above so automation can trigger a sync without a user session.
-	project.POST("/hook", s.Hook, asMachine)
+	project.PATCH("/runs/:run", s.PatchProjectRun, asUser)
 	project.GET("/hook/events", s.ListWebhookEvents, asViewer)
+	project.GET("/hook/keys", s.ListWebhookKeys, asViewer)
+	project.POST("/hook/keys", s.CreateWebhookKey, asSecretManager)
+	project.DELETE("/hook/keys/:name", s.DeleteWebhookKey, asSecretManager)
 	project.GET("/ssh-keys", s.ListSSHKeys, asViewer)
 	project.POST("/ssh-keys", s.CreateSSHKey, asSecretManager)
 	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager)
@@ -74,7 +77,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	playbook.GET("/runs", s.PlaybookRuns, asViewer)
 	playbook.POST("/runs", s.TriggerPlaybookRun, asUser)
 	playbook.GET("/runs/:run", s.PlaybookRun, asViewer)
-	playbook.POST("/runs/:run/cancel", s.CancelPlaybookRun, asUser)
+	playbook.PATCH("/runs/:run", s.PatchPlaybookRun, asUser)
 	playbook.GET("/runs/:run/tasks", s.PlaybookRunTasks, asViewer)
 	playbook.GET("/changes", s.PlaybookChanges, asViewer)
 
@@ -82,7 +85,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	pbHost.GET("/runs", s.HostRuns, asViewer)
 	pbHost.POST("/runs", s.TriggerHostRun, asUser)
 	pbHost.GET("/runs/:run", s.HostRun, asViewer)
-	pbHost.POST("/runs/:run/cancel", s.CancelHostRun, asUser)
+	pbHost.PATCH("/runs/:run", s.PatchHostRun, asUser)
 	pbHost.GET("/runs/:run/tasks", s.HostRunTasks, asViewer)
 	pbHost.GET("/changes", s.HostChanges, asViewer)
 }

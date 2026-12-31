@@ -437,8 +437,14 @@ var _ = Describe("Run Cancel", func() {
 			State    string `json:"state"`
 			Canceled bool   `json:"canceled"`
 		}
-		cancelPath := siteRunsPath + "/" + triggered.RunID.String() + "/cancel"
-		cancelRec := postJSON(GinkgoT(), s, cancelPath, `{}`, nil)
+		runPath := siteRunsPath + "/" + triggered.RunID.String()
+		cancelPatch := `[{"op":"replace","path":"/state","value":"cancelled"}]`
+
+		// Reject unsupported patch payloads.
+		Expect(patchJSON(GinkgoT(), s, runPath, `[{"op":"replace","path":"/state","value":"completed"}]`, nil).Code).To(Equal(http.StatusBadRequest))
+		Expect(patchJSON(GinkgoT(), s, runPath, `[{"op":"add","path":"/other","value":"x"}]`, nil).Code).To(Equal(http.StatusBadRequest))
+
+		cancelRec := patchJSON(GinkgoT(), s, runPath, cancelPatch, nil)
 		Expect(cancelRec.Code).To(Equal(http.StatusOK))
 		Expect(json.NewDecoder(cancelRec.Body).Decode(&canceled)).To(Succeed())
 		Expect(canceled.State).To(Equal(store.RunStateCancelled))
@@ -446,6 +452,6 @@ var _ = Describe("Run Cancel", func() {
 		Expect(enq.canceled).To(Equal([]string{"job-1"}))
 
 		// Cancelling an already-cancelled run returns 409 Conflict.
-		Expect(postJSON(GinkgoT(), s, cancelPath, `{}`, nil).Code).To(Equal(http.StatusConflict))
+		Expect(patchJSON(GinkgoT(), s, runPath, cancelPatch, nil).Code).To(Equal(http.StatusConflict))
 	})
 })

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller"
 	"github.com/kakwa/strangsible/controller/queue"
@@ -91,9 +93,40 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 	})
 }
 
-// cancelRun cancels a queued or running run, asking the queue to cancel its
-// River job (if any) and marking the run cancelled in the store.
-func (s *Server) cancelRun(c *echo.Context, host string) error {
+// patchRun applies an RFC 6902 JSON Patch to a run. Only transitioning /state
+// to "cancelled" is supported; it asks the queue to cancel its River job (if
+// any) and marks the run cancelled in the store.
+func (s *Server) patchRun(c *echo.Context, host string) error {
+	body, err := io.ReadAll(c.Request().Body)
+	if err != nil {
+		return probInvalidJSONPatch.new("cannot read request body")
+	}
+	var ops []patchOperation
+	if err := json.Unmarshal(body, &ops); err != nil {
+		return probInvalidJSONPatch.new(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	patch, err := jsonpatch.DecodePatch(body)
+	if err != nil {
+		return probInvalidJSONPatch.new(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	updated, err := patch.Apply([]byte(`{"state":""}`))
+	if err != nil {
+		return probInvalidJSONPatch.new(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(updated, &fields); err != nil {
+		return probInvalidJSONPatch.new(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	for key := range fields {
+		if key != "state" {
+			return probInvalidJSONPatch.new(fmt.Sprintf("unsupported JSON Patch path %q", "/"+key))
+		}
+	}
+	state, _ := fields["state"].(string)
+	if state != store.RunStateCancelled {
+		return probInvalidJSONPatch.new(fmt.Sprintf("state must be %q", store.RunStateCancelled))
+	}
+
 	run, err := s.scopedRunDetail(c, host)
 	if err != nil {
 		return err
@@ -123,29 +156,30 @@ func (s *Server) cancelRun(c *echo.Context, host string) error {
 	return c.JSON(http.StatusOK, newRunMeta(run))
 }
 
-// CancelProjectRun godoc
+// PatchProjectRun godoc
 //
-// @ID      post_projects_project_runs_run_cancel
-// @Summary Cancel an in-flight run of a project
+// @ID      patch_projects_project_runs_run
+// @Summary Update a project run with JSON Patch (cancel an in-flight run)
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project name"
 // @Param   run path string true "Run ID"
-// @Success 200 {object} runMeta "Cancelled run metadata"
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   request body []patchOperation true "JSON Patch operations on /state"
+// @Success 200 {object} runMeta "Updated run metadata"
+// @Failure 400 {object} apiError "invalid patch or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "insufficient role"
 // @Failure 404 {object} apiError "unknown project or run"
 // @Failure 409 {object} apiError "run is already finished"
-// @Router  /api/v1/projects/{project}/runs/{run}/cancel [post]
-func (s *Server) CancelProjectRun(c *echo.Context) error { return s.cancelRun(c, "") }
+// @Router  /api/v1/projects/{project}/runs/{run} [patch]
+func (s *Server) PatchProjectRun(c *echo.Context) error { return s.patchRun(c, "") }
 
-// CancelPlaybookRun godoc
+// PatchPlaybookRun godoc
 //
-// @ID      post_projects_project_playbooks_playbook_runs_run_cancel
-// @Summary Cancel an in-flight run of a playbook
+// @ID      patch_projects_project_playbooks_playbook_runs_run
+// @Summary Update a playbook run with JSON Patch (cancel an in-flight run)
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
@@ -153,19 +187,20 @@ func (s *Server) CancelProjectRun(c *echo.Context) error { return s.cancelRun(c,
 // @Param   project path string true "Project name"
 // @Param   playbook path string true "Playbook name"
 // @Param   run path string true "Run ID"
-// @Success 200 {object} runMeta "Cancelled run metadata"
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   request body []patchOperation true "JSON Patch operations on /state"
+// @Success 200 {object} runMeta "Updated run metadata"
+// @Failure 400 {object} apiError "invalid patch or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "insufficient role"
 // @Failure 404 {object} apiError "unknown project, playbook or run"
 // @Failure 409 {object} apiError "run is already finished"
-// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/cancel [post]
-func (s *Server) CancelPlaybookRun(c *echo.Context) error { return s.cancelRun(c, "") }
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run} [patch]
+func (s *Server) PatchPlaybookRun(c *echo.Context) error { return s.patchRun(c, "") }
 
-// CancelHostRun godoc
+// PatchHostRun godoc
 //
-// @ID      post_projects_project_playbooks_playbook_hosts_host_runs_run_cancel
-// @Summary Cancel an in-flight run of a host
+// @ID      patch_projects_project_playbooks_playbook_hosts_host_runs_run
+// @Summary Update a host run with JSON Patch (cancel an in-flight run)
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
@@ -174,14 +209,15 @@ func (s *Server) CancelPlaybookRun(c *echo.Context) error { return s.cancelRun(c
 // @Param   playbook path string true "Playbook name"
 // @Param   host path string true "Host name"
 // @Param   run path string true "Run ID"
-// @Success 200 {object} runMeta "Cancelled run metadata"
-// @Failure 400 {object} apiError "invalid run ID"
+// @Param   request body []patchOperation true "JSON Patch operations on /state"
+// @Success 200 {object} runMeta "Updated run metadata"
+// @Failure 400 {object} apiError "invalid patch or run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "insufficient role"
 // @Failure 404 {object} apiError "unknown project, playbook, host or run"
 // @Failure 409 {object} apiError "run is already finished"
-// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/cancel [post]
-func (s *Server) CancelHostRun(c *echo.Context) error { return s.cancelRun(c, c.Param("host")) }
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run} [patch]
+func (s *Server) PatchHostRun(c *echo.Context) error { return s.patchRun(c, c.Param("host")) }
 
 // scopedRunDetail loads one run, checks it belongs to the current project (and playbook
 // when :playbook is present), and — when host is set — requires a per-host result for host.

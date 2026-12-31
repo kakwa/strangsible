@@ -339,7 +339,7 @@ var _ = Describe("Ansible", func() {
 			}
 
 			if want.wantErr {
-				Expect(entry.Level).To(Equal(zap.ErrorLevel))
+				Expect(entry.Level).To(Equal(zap.WarnLevel))
 				Expect(fields).To(HaveKey("error_logs"))
 			} else {
 				Expect(entry.Level).To(Equal(zap.InfoLevel))

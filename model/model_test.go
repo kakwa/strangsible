@@ -730,4 +730,50 @@ var _ = Describe("RecordTaskRun and incremental streaming", func() {
 		Expect(events[1].Status).To(Equal("ok"))
 		Expect(events[1].Rev).To(Equal("abc123"))
 	})
+
+	It("creates, lists, verifies, and deletes project-scoped webhook keys", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "webhook-keys.db"))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+
+		Expect(db.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "p1"}, {Name: "p2"}})).To(Succeed())
+		p1, err := db.ProjectID(ctx, "p1")
+		Expect(err).NotTo(HaveOccurred())
+		p2, err := db.ProjectID(ctx, "p2")
+		Expect(err).NotTo(HaveOccurred())
+
+		raw, key, err := db.CreateWebhookKey(ctx, p1, "github")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(raw).To(HavePrefix("whk_"))
+		Expect(key.Name).To(Equal("github"))
+		Expect(key.Prefix).To(HavePrefix("whk_"))
+
+		// Duplicate name on same project fails with ErrWebhookKeyExists.
+		_, _, err = db.CreateWebhookKey(ctx, p1, "github")
+		Expect(err).To(MatchError(ErrWebhookKeyExists))
+
+		// Same name on a different project is allowed.
+		_, _, err = db.CreateWebhookKey(ctx, p2, "github")
+		Expect(err).NotTo(HaveOccurred())
+
+		// Lookup succeeds on p1 and updates LastUsedAt, fails on p2.
+		found, err := db.LookupWebhookKey(ctx, p1, raw)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found.Name).To(Equal("github"))
+		Expect(found.LastUsedAt).NotTo(BeNil())
+
+		_, err = db.LookupWebhookKey(ctx, p2, raw)
+		Expect(err).To(MatchError(ErrNotFound))
+
+		keys, err := db.ListWebhookKeys(ctx, p1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(keys).To(HaveLen(1))
+		Expect(keys[0].Name).To(Equal("github"))
+
+		Expect(db.DeleteWebhookKey(ctx, p1, "github")).To(Succeed())
+		Expect(db.DeleteWebhookKey(ctx, p1, "github")).To(MatchError(ErrNotFound))
+		_, err = db.LookupWebhookKey(ctx, p1, raw)
+		Expect(err).To(MatchError(ErrNotFound))
+	})
 })

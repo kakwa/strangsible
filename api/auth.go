@@ -211,6 +211,37 @@ func (s *Server) requireRole(min auth.Role) echo.MiddlewareFunc {
 	}
 }
 
+// requireWebhookAuth authenticates a git sync webhook call. It accepts either:
+//   - a project-scoped webhook key (whk_...) in Authorization: Bearer or X-Strangsible-Token, or
+//   - an authenticated user/session/token with at least RoleMachine on the project.
+func (s *Server) requireWebhookAuth(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if !s.authOn {
+			return next(c)
+		}
+		r := c.Request()
+		project := c.Param("project")
+		if raw, ok := bearerTokenValue(r); ok && s.ctl.Store != nil {
+			if projectID, err := s.ctl.Store.ProjectID(r.Context(), project); err == nil {
+				if _, err := s.ctl.Store.LookupWebhookKey(r.Context(), projectID, raw); err == nil {
+					return next(c)
+				}
+			}
+		}
+		id := FromRequest(r)
+		if id.User == "" {
+			return probNotAuthenticated.new()
+		}
+		if id.WorkerToken != "" && project != id.WorkerToken {
+			return probForbidden.new("worker token is scoped to project " + id.WorkerToken)
+		}
+		if !s.roleForProject(project, id).AtLeast(auth.RoleMachine) {
+			return probInsufficientRole.new(auth.RoleMachine)
+		}
+		return next(c)
+	}
+}
+
 // roleForProject resolves id's role in the project: the global role raised by the project's
 // group mappings. It never falls below the session role, so changes apply at next login.
 func (s *Server) roleForProject(project string, id Auth) auth.Role {
