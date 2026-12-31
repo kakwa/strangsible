@@ -12,7 +12,7 @@ The `strangsible-server` command line is documented in [Command line](./201-refe
 
 ## Introduction
 
-Strangsible configuration uses yaml. It's composed of three types of configurations files:
+Strangsible configuration uses YAML. It's composed of three types of configurations files:
 
 - `server.yml`: general Strangsible configuration, this page.
 - `project.yml`: listing of projects (directory, git checkout, etc) containing Ansible playbooks.

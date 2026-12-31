@@ -110,7 +110,7 @@ projects:
 
 Notes:
 
-- User CAs can be declared once for the whole inventory: `ssh.user_cas` in
+- User CAs can be declared once for all projects: `ssh.user_cas` in
   `project.yml` is merged into every project's `ssh.user_cas` by default (a
   project declaring the same name keeps its own entry). Set
   `projects[].ssh.modes.user_cas: override` to use only that project's CAs.
