@@ -94,23 +94,23 @@ describe('Run detail', () => {
       .should('contain.text', 'ssh connection failure')
       .and('not.contain.text', 'PLAY RECAP')
 
+    cy.window().then((win) => {
+      cy.spy(win.URL, 'createObjectURL').as('createObjectURL')
+      cy.spy(win.URL, 'revokeObjectURL').as('revokeObjectURL')
+    })
+    cy.get('main')
+      .contains('button', 'Download raw logs')
+      .should('be.visible')
+      .click()
+    cy.get('@createObjectURL').should('have.been.calledOnce')
+    cy.get('@revokeObjectURL').should('have.been.calledOnce')
+
     cy.get('main').contains('.mantine-Alert-root', 'Run error').click()
     cy.get('[role="dialog"]')
       .should('be.visible')
       .and('contain.text', 'Run error — raw logs')
       .and('contain.text', 'PLAY RECAP')
       .and('contain.text', 'ssh: handshake failed')
-
-    cy.window().then((win) => {
-      cy.spy(win.URL, 'createObjectURL').as('createObjectURL')
-      cy.spy(win.URL, 'revokeObjectURL').as('revokeObjectURL')
-    })
-    cy.get('[role="dialog"]')
-      .contains('button', 'Download raw logs')
-      .should('be.visible')
-      .click()
-    cy.get('@createObjectURL').should('have.been.calledOnce')
-    cy.get('@revokeObjectURL').should('have.been.calledOnce')
 
     cy.get('[role="dialog"]')
       .find('button[aria-label="Close raw logs"]')

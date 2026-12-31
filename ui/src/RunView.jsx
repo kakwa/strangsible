@@ -311,6 +311,16 @@ export function RunView({ project, playbooks, loading, onBack }) {
             )}
           </Group>
           <Group gap="sm">
+            {run.error && (
+              <Button
+                size="xs"
+                variant="light"
+                leftSection={<IconDownload size={14} />}
+                onClick={downloadRawLogs}
+              >
+                Download raw logs
+              </Button>
+            )}
             {isActiveRunState(state) && (
               <Button
                 size="xs"
@@ -383,23 +393,11 @@ export function RunView({ project, playbooks, loading, onBack }) {
             transitionProps={{ duration: 0 }}
             closeButtonProps={{ 'aria-label': 'Close raw logs' }}
           >
-            <Stack gap="sm">
-              <Group justify="flex-end">
-                <Button
-                  size="xs"
-                  variant="light"
-                  leftSection={<IconDownload size={14} />}
-                  onClick={downloadRawLogs}
-                >
-                  Download raw logs
-                </Button>
-              </Group>
-              <CodeView
-                code={run.error}
-                language="text"
-                style={{ maxHeight: '70vh' }}
-              />
-            </Stack>
+            <CodeView
+              code={run.error}
+              language="text"
+              style={{ maxHeight: '70vh' }}
+            />
           </Modal>
         </>
       )}
