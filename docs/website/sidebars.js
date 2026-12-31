@@ -54,7 +54,7 @@ const sidebars = {
         'reference-cli',
         {
           type: 'category',
-          label: 'Configuration',
+          label: 'Configuration Files',
           items: [
             'reference-server-yml',
             'reference-project-yml',
