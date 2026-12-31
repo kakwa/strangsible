@@ -167,31 +167,21 @@ func (c *apiClient) GetSecret(ctx context.Context, project, name string) (*secre
 	return &item, nil
 }
 
-func (c *apiClient) CreateSecret(ctx context.Context, project, name string, values []string, settings json.RawMessage) (*secretItem, error) {
+func (c *apiClient) CreateSecret(ctx context.Context, project, name string, values []string, settings json.RawMessage) error {
 	path := fmt.Sprintf("/api/v1/projects/%s/secrets", url.PathEscape(project))
-	var item secretItem
-	err := c.doJSON(ctx, http.MethodPost, path, secretRequest{
+	return c.doJSON(ctx, http.MethodPost, path, secretRequest{
 		Name:     name,
 		Values:   values,
 		Settings: settings,
-	}, &item)
-	if err != nil {
-		return nil, err
-	}
-	return &item, nil
+	}, nil)
 }
 
-func (c *apiClient) UpdateSecret(ctx context.Context, project, name string, values []string, settings json.RawMessage) (*secretItem, error) {
+func (c *apiClient) UpdateSecret(ctx context.Context, project, name string, values []string, settings json.RawMessage) error {
 	path := fmt.Sprintf("/api/v1/projects/%s/secrets/%s", url.PathEscape(project), url.PathEscape(name))
-	var item secretItem
-	err := c.doJSON(ctx, http.MethodPut, path, secretRequest{
+	return c.doJSON(ctx, http.MethodPut, path, secretRequest{
 		Values:   values,
 		Settings: settings,
-	}, &item)
-	if err != nil {
-		return nil, err
-	}
-	return &item, nil
+	}, nil)
 }
 
 func (c *apiClient) DeleteSecret(ctx context.Context, project, name string) error {

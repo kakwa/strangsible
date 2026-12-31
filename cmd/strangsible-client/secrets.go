@@ -145,7 +145,7 @@ func newSecretsCreateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := client.CreateSecret(commandContext(cmd), project, args[0], vals, rawSettings); err != nil {
+			if err := client.CreateSecret(commandContext(cmd), project, args[0], vals, rawSettings); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Created secret %q in project %q.\n", args[0], project)
@@ -183,7 +183,7 @@ func newSecretsUpdateCmd(opts *cliOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := client.UpdateSecret(commandContext(cmd), project, args[0], vals, rawSettings); err != nil {
+			if err := client.UpdateSecret(commandContext(cmd), project, args[0], vals, rawSettings); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Updated secret %q in project %q.\n", args[0], project)
@@ -222,11 +222,11 @@ func newSecretsSetCmd(opts *cliOptions) *cobra.Command {
 				return err
 			}
 			ctx := commandContext(cmd)
-			if _, err := client.CreateSecret(ctx, project, args[0], vals, rawSettings); err != nil {
+			if err := client.CreateSecret(ctx, project, args[0], vals, rawSettings); err != nil {
 				if !isStatus(err, http.StatusConflict) {
 					return err
 				}
-				if _, err := client.UpdateSecret(ctx, project, args[0], vals, rawSettings); err != nil {
+				if err := client.UpdateSecret(ctx, project, args[0], vals, rawSettings); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Updated secret %q in project %q.\n", args[0], project)
@@ -310,14 +310,14 @@ func newSecretsImportCmd(opts *cliOptions) *cobra.Command {
 					fmt.Fprintf(out, "[dry-run] would upload %s (%d value(s))\n", name, len(vals))
 					continue
 				}
-				if _, err := client.CreateSecret(ctx, project, name, vals, nil); err != nil {
+				if err := client.CreateSecret(ctx, project, name, vals, nil); err != nil {
 					if isStatus(err, http.StatusConflict) {
 						if !update {
 							skipped++
 							fmt.Fprintf(out, "skipped %s (already exists; pass --update to rotate)\n", name)
 							continue
 						}
-						if _, err := client.UpdateSecret(ctx, project, name, vals, nil); err != nil {
+						if err := client.UpdateSecret(ctx, project, name, vals, nil); err != nil {
 							return fmt.Errorf("update %q: %w", name, err)
 						}
 						updated++
@@ -401,7 +401,7 @@ func resolveLocalSecretFile(args []string) string {
 // a top-level mapping where each value is either a scalar string or a list of
 // strings.
 func readLocalSecretsYAML(path string) (map[string][]string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // user-specified local secrets file path
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}

@@ -88,7 +88,7 @@ func runBrowserLogin(
 	if err != nil {
 		return fmt.Errorf("listen on loopback callback: %w", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	callbackURL := fmt.Sprintf("http://%s/callback", ln.Addr().String())
 	loginURL := buildCLILoginURL(baseURL, callbackURL, state, ttlHours, tokenName)
@@ -209,11 +209,11 @@ func openBrowser(targetURL string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", targetURL)
+		cmd = exec.Command("open", targetURL) //nolint:gosec // targetURL is a local login URL
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL) //nolint:gosec // targetURL is a local login URL
 	default:
-		cmd = exec.Command("xdg-open", targetURL)
+		cmd = exec.Command("xdg-open", targetURL) //nolint:gosec // targetURL is a local login URL
 	}
 	return cmd.Start()
 }

@@ -15,7 +15,7 @@ import (
 
 const (
 	envURL       = "STRANGSIBLE_URL"
-	envToken     = "STRANGSIBLE_TOKEN"
+	envToken     = "STRANGSIBLE_TOKEN" //nolint:gosec // environment variable name, not a credential
 	envProject   = "STRANGSIBLE_PROJECT"
 	envLocalFile = "STRANGSIBLE_LOCAL_FILE"
 	envInsecure  = "STRANGSIBLE_INSECURE"

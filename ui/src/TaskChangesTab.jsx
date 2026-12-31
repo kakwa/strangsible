@@ -15,6 +15,7 @@ import {
   Title,
 } from '@mantine/core'
 import { apiJSON, asArray, playbookHostPath, playbookPath } from './api'
+import { CodeView } from './CodeView'
 import { fmtTime } from './format'
 import { RefreshButton } from './RefreshButton'
 import { TextLink } from './TextLink'
@@ -44,6 +45,10 @@ export function TaskChangesTab({ project, playbook, host = '', runHref }) {
   const [taskInput, setTaskInput] = useState('')
   const [taskFilter, setTaskFilter] = useState('')
   const [expanded, setExpanded] = useState({})
+  const [expandedRowID, setExpandedRowID] = useState(null)
+
+  const toggleRow = (id) =>
+    setExpandedRowID((current) => (current === id ? null : id))
 
   const path = useMemo(() => {
     if (!project || !playbook) return null
@@ -132,15 +137,32 @@ export function TaskChangesTab({ project, playbook, host = '', runHref }) {
             : 'No task changes recorded yet'}
         </Text>
       ) : (
-        <Table.ScrollContainer minWidth={640}>
-          <Table striped highlightOnHover verticalSpacing="xs">
-            <Table.Thead>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            maxHeight: '65vh',
+            overflow: 'auto',
+            border:
+              '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+            borderRadius: 'var(--mantine-radius-sm)',
+          }}
+        >
+          <Table highlightOnHover>
+            <Table.Thead
+              style={{
+                position: 'sticky',
+                top: 0,
+                zIndex: 1,
+                backgroundColor: 'var(--mantine-color-body)',
+              }}
+            >
               <Table.Tr>
                 <Table.Th>Run</Table.Th>
                 {!host && <Table.Th>Host</Table.Th>}
                 <Table.Th>Task</Table.Th>
                 <Table.Th>Changed at</Table.Th>
-                <Table.Th>Diff</Table.Th>
+                <Table.Th>Details</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -152,52 +174,88 @@ export function TaskChangesTab({ project, playbook, host = '', runHref }) {
                 const hiddenCount = group.items.length - visible.length
                 return (
                   <Fragment key={group.key}>
-                    {visible.map((item) => (
-                      <Table.Tr key={item.id}>
-                        <Table.Td>
-                          <TextLink
-                            to={runHref(item.run_id, {
-                              playbook,
-                              host: item.host || host,
-                            })}
+                    {visible.map((item) => {
+                      const hasDiff = Boolean(item.diff)
+                      const rowExpanded = expandedRowID === item.id
+                      return (
+                        <Fragment key={item.id}>
+                          <Table.Tr
+                            onClick={
+                              hasDiff ? () => toggleRow(item.id) : undefined
+                            }
+                            style={hasDiff ? { cursor: 'pointer' } : undefined}
                           >
-                            #{item.run_id}
-                          </TextLink>
-                        </Table.Td>
-                        {!host && (
-                          <Table.Td>
-                            <Code>{item.host}</Code>
-                          </Table.Td>
-                        )}
-                        <Table.Td>
-                          <Text size="sm">{item.task}</Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Text size="sm" c="dimmed">
-                            {fmtTime(item.finished_at)}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          {item.diff ? (
-                            <Code
-                              block
-                              style={{
-                                maxHeight: 120,
-                                overflow: 'auto',
-                                fontSize: 11,
-                                margin: 0,
-                              }}
+                            <Table.Td
+                              onClick={(event) => event.stopPropagation()}
                             >
-                              {item.diff}
-                            </Code>
-                          ) : (
-                            <Text size="xs" c="dimmed">
-                              —
-                            </Text>
+                              <TextLink
+                                to={runHref(item.run_id, {
+                                  playbook,
+                                  host: item.host || host,
+                                })}
+                              >
+                                #{item.run_id}
+                              </TextLink>
+                            </Table.Td>
+                            {!host && (
+                              <Table.Td>
+                                <Code>{item.host}</Code>
+                              </Table.Td>
+                            )}
+                            <Table.Td>
+                              <Text size="sm">{item.task}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text size="sm" c="dimmed">
+                                {fmtTime(item.finished_at)}
+                              </Text>
+                            </Table.Td>
+                            <Table.Td>
+                              {hasDiff ? (
+                                <Button
+                                  size="compact-xs"
+                                  variant="subtle"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    toggleRow(item.id)
+                                  }}
+                                >
+                                  {rowExpanded ? 'Hide' : 'Show'}
+                                </Button>
+                              ) : (
+                                <Text size="xs" c="dimmed">
+                                  —
+                                </Text>
+                              )}
+                            </Table.Td>
+                          </Table.Tr>
+                          {rowExpanded && hasDiff && (
+                            <Table.Tr>
+                              <Table.Td colSpan={colCount} p={0}>
+                                <Stack
+                                  gap="xs"
+                                  p="sm"
+                                  style={{
+                                    background: 'var(--mantine-color-default)',
+                                  }}
+                                >
+                                  <div>
+                                    <Text size="xs" fw={600} mb={4}>
+                                      Diff
+                                    </Text>
+                                    <CodeView
+                                      code={item.diff}
+                                      language="diff"
+                                      style={{ maxHeight: 260 }}
+                                    />
+                                  </div>
+                                </Stack>
+                              </Table.Td>
+                            </Table.Tr>
                           )}
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
+                        </Fragment>
+                      )
+                    })}
                     {group.items.length > 2 && (
                       <Table.Tr key={`${group.key}-more`}>
                         <Table.Td colSpan={colCount}>
@@ -227,7 +285,7 @@ export function TaskChangesTab({ project, playbook, host = '', runHref }) {
               })}
             </Table.Tbody>
           </Table>
-        </Table.ScrollContainer>
+        </div>
       )}
     </Card>
   )
