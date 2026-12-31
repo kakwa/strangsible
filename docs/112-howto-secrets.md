@@ -79,7 +79,7 @@ configuration:
 ```
 
 The worker injects the running project as the `strangsible_project` extra
-var, so playbooks run by strangsible pass no `project=`. The lookup
+var, so playbooks run by Strangsible pass no `project=`. The lookup
 authenticates to the server that spawned the worker: the master generates a
 machine token for each project at startup and hands it to that project's
 workers as the `STRANGSIBLE_TOKEN` environment variable. The token is valid
@@ -112,7 +112,7 @@ ansible-playbook site.yml   # lookup('strangsible_secret', 'db_password', projec
 
 ### Installing the plugin in your own playbooks
 
-Playbooks run by strangsible need no setup — the runner installs the plugin
+Playbooks run by Strangsible need no setup — the runner installs the plugin
 into every embedded interpreter automatically. To use it with plain
 `ansible-playbook`, copy the single file from the repository
 (`controller/ansible/plugins/lookup/strangsible_secret.py`)
@@ -154,7 +154,7 @@ either, so point it at the directory one of two ways:
 
 The plugin itself depends only on the Python standard library and Ansible's
 `LookupBase`; file mode additionally needs PyYAML, which ships with Ansible.
-Outside strangsible there is no worker to inject the project, so export
+Outside Strangsible there is no worker to inject the project, so export
 `STRANGSIBLE_PROJECT` (a `strangsible_project` extra var or `project=` on the
 lookup also work; a `project=` kwarg wins over all of them).
 

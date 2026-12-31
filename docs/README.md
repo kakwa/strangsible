@@ -28,17 +28,17 @@ information, and an understanding of how Strangsible works under the hood.
   group-to-role mapping.
 - [SSH overview](./107-howto-ssh.md) — the built-in transport, shared options
   and the three SSH guides.
-- [Set up SSH host keys](108-howto-ssh-host-keys.md) - pre-signed certificates, manual
+- [Set up SSH host keys](109-howto-ssh-host-keys.md) - pre-signed certificates, manual
   approval, acceptance policies.
-- [Set up SSH static deploy keys](109-howto-ssh-static-deploy-keys.md) - project keys, agent and
+- [Set up SSH static deploy keys](110-howto-ssh-static-deploy-keys.md) - project keys, agent and
   password auth.
-- [Set up SSH short-lived certificates](110-howto-ssh-short-lived-certificates.md) - user certificates
+- [Set up SSH short-lived certificates](111-howto-ssh-short-lived-certificates.md) - user certificates
   from an internal CA.
-- [Manage secrets](./111-howto-secrets.md) — store secrets and reference
+- [Manage secrets](./112-howto-secrets.md) — store secrets and reference
   them in project configuration.
-- [Leverage playbook facts](./112-howto-facts.md) — share stored per-host
+- [Leverage playbook facts](./113-howto-facts.md) — share stored per-host
   facts across runs with `external_facts`, with worked examples.
-- [Troubleshoot sandboxing](./113-howto-sandbox-troubleshooting.md) — Landlock
+- [Troubleshoot sandboxing](./114-howto-sandbox-troubleshooting.md) — Landlock
   worker isolation and its allowlist parameters.
 
 ## Reference

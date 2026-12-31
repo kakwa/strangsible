@@ -7,7 +7,11 @@ title: 'SSH reference'
 
 The `strangsible_ssh` transport options and host-key policies; for the setups,
 see the [SSH overview](./107-howto-ssh.md) and
-[SSH host keys](./108-howto-ssh-host-keys.md).
+[SSH host keys](./109-howto-ssh-host-keys.md).
+
+Every playbook uses `strangsible_ssh`, the built-in Strangsible Go SSH transport.
+No `ssh`, `sftp` or `rsync` binary is spawned. Connections are lazy and pooled per
+playbook scope, so they are reused across tasks and runs.
 
 `.strangsible.yml` comes from (possibly semi-trusted) Ansible repositories, so it
 never names a file path for authentication or host-key verification. It
@@ -121,7 +125,7 @@ Notes:
   generated per dial and rejects `private_key`.
 - File paths in `.strangsible.yml` are rejected outright (strict decoding), and
   unknown labels fail the load, so a typo or a hostile repository cannot point
-  strangsible at arbitrary server paths.
+  Strangsible at arbitrary server paths.
 
 ## Host-key policies
 

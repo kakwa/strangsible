@@ -1,14 +1,16 @@
 ---
 id: howto-ssh-static-deploy-keys
-title: 'Set up SSH static deploy keys'
+title: 'Set up static SSH user keys'
 ---
 
-# Set up SSH static deploy keys
+# Set up static SSH user keys
 
-The keys strangsible authenticates with, the second of three SSH guides. See the
-[SSH overview](./107-howto-ssh.md) for the transport and shared options; the
-others cover [host keys](./108-howto-ssh-host-keys.md) and
-[short-lived certificates](./110-howto-ssh-short-lived-certificates.md).
+Static SSH user keys that Strangsible authenticates with on managed nodes. See
+the [SSH overview](./107-howto-ssh.md) for shared options,
+[SSH host certificates](./108-howto-ssh-host-certificates.md) /
+[static SSH host keys](./109-howto-ssh-host-keys.md) for host trust, and
+[short-lived certificates](./111-howto-ssh-short-lived-certificates.md) for
+ephemeral SSH user keys.
 
 A playbook combines static options (the `private_key` label, `use_agent`,
 `password`) and private keys stored for the project in the database. Static
@@ -22,7 +24,7 @@ at startup and offered to workers dialing the project's hosts:
 ```yaml
 projects:
   - name: site
-    path: /opt/strangsible/site
+    path: /var/lib/strangsible/site
     ssh:
       static_keys:
         - name: deploy

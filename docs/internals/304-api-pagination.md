@@ -33,7 +33,3 @@ All list endpoints use one envelope:
 
 Affected listings: projects, secrets, hosts, playbooks, runs, tokens, hostkeys,
 playbook runs, run tasks, host runs and host run tasks. Detail endpoints return a single object.
-
-## Manual triggers
-
-`POST .../playbooks/{playbook}/runs` queues a full run. `POST .../playbooks/{playbook}/hosts/{host}/runs` restricts it to the URL host. Both accept optional `comment`, `check` and `limit` (host-scoped ignores `limit`) and return `202` with `run_id`.

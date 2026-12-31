@@ -1,13 +1,13 @@
 ---
 id: howto-ssh-shortlived-certificates
-title: 'Set up SSH short-lived certificates'
+title: 'Set up SSH short-lived user certificates'
 ---
 
-# Set up SSH short-lived certificates
+# Set up SSH short-lived user certificates
 
-At scale, static ssh keys can be difficult to manage, and in particular, rotate.
+At scale, static SSH user keys can be difficult to manage, and in particular, rotate.
 
-A common way to circumvent this issue is to use ephemeral ssh user certificates.
+A common way to circumvent this issue is to use ephemeral SSH user keys (short-lived user certificates).
 
 This section will explain how to set up Strangsible to generate an ephemeral
 subject keypair in memory for each run.
@@ -22,6 +22,10 @@ the public key goes to the managed hosts:
 # user CA: private key -> strangsible certificate backend, public key -> hosts
 ssh-keygen -t ed25519 -N '' -C strangsible-user-ca -f ssh-user-ca
 ```
+
+> [!TIP]
+> For a ready-to-use helper to bootstrap and sign SSH host and user certificates,
+> see [kakwa/ssh-certs-bootstrap](https://github.com/kakwa/ssh-certs-bootstrap).
 
 Then declare this CA in `project.yml`:
 

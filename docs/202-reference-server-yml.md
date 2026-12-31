@@ -70,7 +70,7 @@ Groups can be mapped to Strangsible roles.
 | Parameter            | Default  | Example                   | Description                                                                                                                                                               |
 | -------------------- | -------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                                                                              |
-| `auth.local.enabled` | `false`  | `true`                    | Enable local strangsible user login (accounts created via `strangsible-server user add`).                                                                                 |
+| `auth.local.enabled` | `false`  | `true`                    | Enable local Strangsible user login (accounts created via `strangsible-server user add`).                                                                                 |
 | `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities.                        |
 | `auth.roles.groups`  | —        | `{ ops: secret-manager }` | Global `group: role` map applied to groups from the backend; per-project overrides live in each project's `roles` block in [project.yml](./203-reference-project-yml.md). |
 
@@ -129,7 +129,7 @@ Each project can raise roles for specific groups on top of this global mapping w
 
 ## Sandboxing
 
-Strangsible sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./113-howto-sandbox-troubleshooting.md).
+Strangsible sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./114-howto-sandbox-troubleshooting.md).
 
 ## Retention and host cleanup
 

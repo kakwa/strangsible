@@ -5,7 +5,7 @@ title: 'RFC 9457 Problems'
 
 # RFC 9457 Problem Details
 
-Every error the strangsible API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
+Every error the Strangsible API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
 
 | Field      | Meaning                                                                                                                                                                                |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -109,7 +109,7 @@ A JSON Patch body on the host-key decision endpoint is malformed, touches an uns
 
 A host key decision was requested while SSH is not configured, so there is no pending host key to decide.
 
-**Hint:** SSH is not configured on this server; set it up (see [SSH](./108-howto-ssh-host-keys.md)) before deciding host keys.
+**Hint:** SSH is not configured on this server; set it up (see [SSH](./109-howto-ssh-host-keys.md)) before deciding host keys.
 
 **Example:**
 

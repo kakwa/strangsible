@@ -1,24 +1,21 @@
 ---
 id: howto-ssh
-title: 'SSH overview'
+title: 'SSH set up'
 ---
 
-# SSH overview
+# SSH set up
 
-Every playbook uses `strangsible_ssh`, the built-in Strangsible Go SSH transport.
-No `ssh`, `sftp` or `rsync` binary is spawned. Connections are lazy and pooled per
-playbook scope, so they are reused across tasks and runs.
+SSH configuration in Strangsible has two independent parts, which we refer to as:
 
-SSH configuration has two independent parts: proving the host is trustworthy (SSH host keys)
-and proving Strangsible is allowed in (SSH user keys). Both are configured through `options.ssh`
-and covered by the following pages:
+- **SSH host keys**: identify the managed host so Strangsible can verify it is trustworthy.
+- **SSH user keys**: authenticate Strangsible to the managed host.
 
-1. [Host keys](./108-howto-ssh-host-keys.md): how Strangsible decides a host is
-   trustworthy—setting up acceptance policies (signed certificates, TOFU, insecure, etc.).
-2. [Static deploy keys](./109-howto-ssh-static-deploy-keys.md): how to set up static keys for
-   Strangsible authentication on managed nodes.
-3. [Short-lived certificates](./110-howto-ssh-short-lived-certificates.md): using
-   short-lived user certificates instead of a static key for Strangsible authentication.
+Both are configured through `options.ssh` and covered by the following pages:
+
+- [Static SSH host keys](./109-howto-ssh-host-keys.md): manual approval, `known_hosts`, TOFU (`auto`, trust on first use), and `insecure` modes.
+- [SSH host certificates](./108-howto-ssh-host-certificates.md): pre-signed SSH host keys using a host CA.
+- [Static SSH user keys](./110-howto-ssh-static-deploy-keys.md): static SSH user keys for Strangsible authentication on managed nodes.
+- [SSH short-lived user certificates](./111-howto-ssh-short-lived-certificates.md): ephemeral SSH user keys (certificates) instead of static keys for Strangsible authentication.
 
 ## Configuration
 
@@ -36,6 +33,6 @@ options:
 
 ## Next steps
 
-Start with [host keys](./108-howto-ssh-host-keys.md), then configure
-[static deploy keys](./109-howto-ssh-static-deploy-keys.md) or
-[short-lived certificates](./110-howto-ssh-short-lived-certificates.md).
+Start with [host keys](./109-howto-ssh-host-keys.md), then configure
+[static SSH user keys](./110-howto-ssh-static-deploy-keys.md) or
+[SSH short-lived user certificates](./111-howto-ssh-short-lived-certificates.md).
