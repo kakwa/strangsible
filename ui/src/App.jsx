@@ -29,7 +29,8 @@ import {
 } from 'react-router-dom'
 import { NavbarSegmented } from './NavbarSegmented'
 import LoginScreen from './LoginScreen'
-import { fetchMe, logout } from './auth'
+import { CliLoginPage } from './CliLoginPage'
+import { POST_LOGIN_KEY, fetchMe, logout } from './auth'
 import {
   V1,
   apiJSON,
@@ -138,6 +139,25 @@ export default function App() {
   }
   if (me === null) {
     return <LoginScreen onSuccess={setMe} />
+  }
+  // Restore /cli-login?... after an OAuth2 redirect that landed on /.
+  let postLogin = null
+  try {
+    postLogin = window.sessionStorage.getItem(POST_LOGIN_KEY)
+    if (postLogin) window.sessionStorage.removeItem(POST_LOGIN_KEY)
+  } catch {
+    // ignore storage errors
+  }
+  if (postLogin && postLogin.startsWith('/cli-login')) {
+    window.location.replace(postLogin)
+    return (
+      <Center h="100vh">
+        <Loader />
+      </Center>
+    )
+  }
+  if (window.location.pathname === '/cli-login') {
+    return <CliLoginPage me={me} />
   }
   return (
     <AppInner

@@ -45,6 +45,7 @@ all: build
 # them.
 build: swag ui
 	$(GO) build -ldflags "$(LDFLAGS)" -o bin/strangsible-server ./cmd/strangsible-server
+	$(GO) build -ldflags "$(LDFLAGS)" -o bin/strangsible-client ./cmd/strangsible-client
 
 run: build
 	./bin/strangsible-server serve

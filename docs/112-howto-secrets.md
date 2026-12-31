@@ -108,6 +108,54 @@ To run playbooks with plain `ansible-playbook`:
 
 ## Manage stored secrets
 
+### Using the `strangsible-client` CLI
+
+Log in via your browser to get a short-lived token (12 hours by default) and
+export `STRANGSIBLE_URL` and `STRANGSIBLE_TOKEN` into your shell:
+
+```sh
+eval "$(strangsible-client login --url https://strangsible.example.com)"
+export STRANGSIBLE_PROJECT=site
+```
+
+You can also generate and copy the same `export` snippet directly from the
+**Tokens** page in the web UI.
+
+Manage individual secrets:
+
+```sh
+strangsible-client secrets list
+strangsible-client secrets create db_password 's3cret'
+strangsible-client secrets get db_password
+strangsible-client secrets update db_password 'rotated-s3cret'
+strangsible-client secrets set db_password 'latest-s3cret'
+strangsible-client secrets delete db_password
+```
+
+Batch-load secrets from a `strangsible_secret` local YAML file (defaults to
+`STRANGSIBLE_LOCAL_FILE` or `./strangsible-secrets.yml`):
+
+```sh
+# Preview what will be uploaded
+strangsible-client secrets import --dry-run
+
+# Create missing secrets (skips existing ones by default)
+strangsible-client secrets import
+
+# Create missing secrets and rotate existing ones
+strangsible-client secrets import --update ./strangsible-secrets.yml
+
+# Export remote secrets back to a 0600 local YAML file
+strangsible-client secrets export ./strangsible-secrets.yml
+```
+
+Because `STRANGSIBLE_URL` + `STRANGSIBLE_TOKEN` take precedence over
+`STRANGSIBLE_LOCAL=true` in the lookup plugin, running `eval "$(strangsible-client login)"`
+after sourcing a local `env.sh` switches `ansible-playbook` to the remote
+server without modifying `STRANGSIBLE_PROJECT` or `STRANGSIBLE_LOCAL`.
+
+### Using the UI or REST API
+
 Per project, via the **Secrets** UI or API:
 
 ```text
@@ -123,4 +171,5 @@ DELETE /api/v1/projects/{project}/secrets/{name}
 
 ## Next steps
 
+- [Command line](./201-reference-cli.md) — full `strangsible-client` and `strangsible-server` CLI reference.
 - [Secrets reference](./206-reference-secrets.md) — endpoints, fields, and environment variables.

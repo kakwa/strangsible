@@ -33,10 +33,22 @@ export function login(username, password, backend = 'local') {
   })
 }
 
+export const POST_LOGIN_KEY = 'strangsible_post_login'
+
 // startOAuth2Login leaves the app for the provider: GET /api/v1/login/oauth2
 // redirects to it, and the callback returns to the app root with the session
 // cookie set (or ?login_error=1 on failure).
 export function startOAuth2Login() {
+  if (window.location.pathname === '/cli-login') {
+    try {
+      window.sessionStorage.setItem(
+        POST_LOGIN_KEY,
+        window.location.pathname + window.location.search,
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }
   window.location.assign(`${V1}/login/oauth2`)
 }
 
