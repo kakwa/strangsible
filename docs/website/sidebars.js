@@ -76,6 +76,7 @@ const sidebars = {
         'internals/int-architecture',
         'internals/int-code-layout',
         'internals/int-database-schema',
+        'internals/int-development',
       ],
     },
   ],

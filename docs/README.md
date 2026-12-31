@@ -77,6 +77,8 @@ information, and an understanding of how Strangsible works under the hood.
 - [Code layout](./internals/302-code-layout.md): package map.
 - [Database schema](./internals/303-database-schema.md): tables and
   relationships.
+- [Development](./internals/305-development.md): Makefile targets and the
+  Podman/Docker dev dependency stack.
 
 ## HTTP API
 
