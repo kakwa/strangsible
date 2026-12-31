@@ -39,7 +39,7 @@ project → server precedence.
 | `inventory`       | —                         | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
 | `schedule`        | project `schedule`        | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
 | `schedule_jitter` | project `schedule_jitter` | `10m`                 | Job jitter window; `0s` disables; templated.                                                                                                                                         |
-| `external_facts`  | `false`                   | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
+| `external_facts`  | `false`                   | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./112-howto-facts.md#2-share-facts-across-runs-external_facts). |
 | `options`         | —                         | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
 `working_dir`, `playbook` and `inventory` must stay inside the project
@@ -85,7 +85,7 @@ inventory: inventories/{{ .Branch }}-{{ .environment }}.ini
 Unknown variables are a load error, including `{{ .Secrets.x }}` when the
 project has no secret named `x`. Secret values are resolved from the database
 when the configuration is loaded or reloaded; see
-[Manage secrets](./109-howto-secrets.md). Paths and run options apply
+[Manage secrets](./111-howto-secrets.md). Paths and run options apply
 immediately; SSH settings are frozen at worker start, so changing them
 requires a master restart.
 

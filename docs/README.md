@@ -20,25 +20,25 @@ information, and an understanding of how Strangsible works under the hood.
   project and declare its playbooks.
 - [Authentication overview](./103-howto-auth.md) — login backends, roles and
   group-to-role mapping.
-- [Set up local authentication](./103-howto-local-auth.md) — create and manage
+- [Set up local authentication](./104-howto-local-auth.md) — create and manage
   local login accounts.
-- [Set up OIDC authentication](./104-howto-oidc-auth.md) — OAuth2/OIDC login
+- [Set up OIDC authentication](./105-howto-oidc-auth.md) — OAuth2/OIDC login
   with group-to-role mapping.
-- [Set up LDAP authentication](./105-howto-ldap-auth.md) — LDAP login with
+- [Set up LDAP authentication](./106-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
-- [SSH overview](./106-howto-ssh.md) — the built-in transport, shared options
+- [SSH overview](./107-howto-ssh.md) — the built-in transport, shared options
   and the three SSH guides.
-- [Set up SSH host keys](106-howto-ssh-host-keys.md) - pre-signed certificates, manual
+- [Set up SSH host keys](108-howto-ssh-host-keys.md) - pre-signed certificates, manual
   approval, acceptance policies.
-- [Set up SSH static deploy keys](107-howto-ssh-static-deploy-keys.md) - project keys, agent and
+- [Set up SSH static deploy keys](109-howto-ssh-static-deploy-keys.md) - project keys, agent and
   password auth.
-- [Set up SSH short-lived certificates](108-howto-ssh-short-lived-certificates.md) - user certificates
+- [Set up SSH short-lived certificates](110-howto-ssh-short-lived-certificates.md) - user certificates
   from an internal CA.
-- [Manage secrets](./109-howto-secrets.md) — store secrets and reference
+- [Manage secrets](./111-howto-secrets.md) — store secrets and reference
   them in project configuration.
-- [Leverage playbook facts](./111-howto-facts.md) — share stored per-host
+- [Leverage playbook facts](./112-howto-facts.md) — share stored per-host
   facts across runs with `external_facts`, with worked examples.
-- [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md) — Landlock
+- [Troubleshoot sandboxing](./113-howto-sandbox-troubleshooting.md) — Landlock
   worker isolation and its allowlist parameters.
 
 ## Reference

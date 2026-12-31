@@ -5,56 +5,84 @@ title: 'Set up an Ansible project'
 
 # Set up an Ansible project
 
-This guide wires an Ansible project into Strangsible: register it in `project.yml`,
-then describe how its playbooks run in a `.strangsible.yml` inside the project.
+This guide presents how to declare an Ansible project in Strangsible:
+- register the project in `project.yml`
+- describe how its playbooks are run in `.strangsible.yml` (inside the project).
 
-For the exhaustive key list, see the [project.yml](./203-reference-project-yml.md)
+For the exhaustive list of options, see the [project.yml](./203-reference-project-yml.md)
 and [.strangsible.yml](./204-reference-strangsible-yml.md) references.
 
 ## 1. Register the project
 
-Add the project to `project.yml` (the file passed to `-p`):
+To do a minimal declaration, add the project to `project.yml`:
 
 ```yaml
 projects:
-  - name: site
-    path: ./mysite/
+  - name: website
+    path: /var/lib/strangsible/mysite/
 ```
 
 - `name` is the identifier used in the API and UI (unique across projects).
-- `path` is the project directory; relative paths resolve against `project.yml`.
+- `path` is the directory containing the Ansible code
 
-Each entry points at a directory that must contain a `.strangsible.yml`.
+> [!NOTE]
+> Relative paths resolve against `project.yml` location.
 
-`project.yml` is authoritative: at startup, projects no longer listed are
-removed with their hosts, runs, secrets and keys.
+A more complete, git-backed, setup would be declared as follows:
+
+```yaml
+projects:
+  - name: homelab
+    path: /var/lib/strangsible/homelab
+    ssh:
+      static_keys:
+        - name: homelab
+          private_key_file: /etc/strangsible/ssh/homelab.key
+    git:
+      url: git@github.com:kakwa/homelab.git
+      branch: main
+      sync_interval: 30m
+      ssh_key: homelab
+      submodules_sync: true
+```
+
+This setup, in addition to name and path, declares an ssh deploy key, and adds a git setup using this key, and declaring a synchronization frequency.
+
+For git backed projects, http `POST /api/v1/projects/{project}/hook` can be used
+to trigger synchronization via GitHub/GitLab/other webhooks.
+
+```sh
+curl -X POST localhost:8080/api/v1/projects/site/hook \
+  -H "Authorization: Bearer <token>" -d '{"branch": "release-1.4"}'
+```
+
+The token is an API token created in the Strangsible web UI or via the [HTTP API](./207-reference-api.md) (`POST /api/v1/tokens`).
 
 ## 2. Declare the playbooks
+
+Each project directory/git checkout must contain a `.strangsible.yml` at its root.
+This file is used to declare the playbooks to run in each project along with their options
+(inventory, concurrency, apply strategy, etc).
 
 Create `.strangsible.yml` at the root of the Ansible project directory:
 
 ```yaml
 playbooks:
-  - name: hypervisors
-    playbook: site.yml
-    inventory: inventory/hypervisors.yml
+  - name: app
+    playbook: backend.yml
+    inventory: inventory/app_servers.yml
+  - name: data
+    playbook: postgres.yml
+    inventory: inventory/dbs.yml
 ```
 
-Each playbook entry names a job and tells Strangsible which playbook and inventory
-to run. Paths like `playbook` and `inventory` resolve relative to the project
-directory (or `working_dir`, when set).
+## 3. Set a schedule and options
 
-## 3. Set a schedule and options (optional)
-
-Playbooks run on a cron schedule. A playbook without its own schedule uses the
+Playbooks run on a schedule. A playbook without its own schedule uses the
 server default (`schedule` in `server.yml`).
 
-Jobs that share a schedule would all fire at the same instant.
-`schedule_jitter` spreads them across a window: each job gets a stable
-offset within it, capped to a quarter of the schedule period so a shift can
-never look like missed runs. The default is `5m` (server level); `0s`
-disables jittering. Like `schedule`, it follows job → project → server
-precedence and is templated.
+`schedule_jitter` can be used to introduce a variable delay, spreading jobs,
+and avoiding bursts.
 
 ```yaml
 # .strangsible.yml
@@ -63,114 +91,34 @@ schedule_jitter: 5m # spread jobs sharing a schedule across this window
 
 playbooks:
   - name: base
-    playbook: site.yml
-    inventory: inventory/hosts.yml
-    schedule: '0 */6 * * *' # overrides the project default
-    schedule_jitter: 0s # fire this job exactly on the schedule
+    playbook: backend.yml
+    inventory: inventory/app_servers.yml
+    schedule: '42 * * * *' # overrides the project default
+    schedule_jitter: 4m
     options:
       user: deploy
       become: true
       check: false
-      diff: false
 ```
+
+## 4. Ansible options
+
+Strangsible makes available the usual `ansible-playbook` options.
 
 Common `options` fields: `user`, `become`, `extra_vars`, `limit`, `tags`,
-`skip_tags`, `check`, `diff`. See the
-[.strangsible.yml reference](./204-reference-strangsible-yml.md#options) for the
+`skip_tags`, `check`, `diff`.
+
+See the [.strangsible.yml reference](./204-reference-strangsible-yml.md#options) for the
 full list.
 
-## 4. Sync a git-backed project (optional)
+## 5. Git server's ssh host key trusting
 
-Instead of a local directory, Strangsible can clone and keep a repository in sync.
-Set `git.url` and a tracked ref (`branch` or `ref`); Strangsible clones into `path`
-at startup and on every sync:
+The ssh host key from the git server needs to be trusted.
 
-```yaml
-projects:
-  - name: site
-    path: ./checkouts/site
-    git:
-      url: https://git.example.com/infra/site.git
-      branch: main
-      # token: <token>   # optional, for private HTTPS repos
-```
+The trust policy can be set with `git.host_key_policy` (see [Set up SSH host keys](./108-howto-ssh-host-keys.md#acceptance-policies) and the [project.yml reference](./203-reference-project-yml.md) for details).
 
-### Pull periodically (optional)
+It's also possible to pre-declare known ssh host keys in the `project.yml` configuration:
 
-By default a git-backed project syncs at startup and through the hook
-endpoint. Set `git.sync_interval` to pull the repository on an interval as
-well; a changed checkout refreshes the project's playbooks without a restart:
-
-```yaml
-projects:
-  - name: site
-    path: ./checkouts/site
-    git:
-      url: https://git.example.com/infra/site.git
-      branch: main
-      sync_interval: 15m
-```
-
-Git submodules of the repository can be synchronized as well: set
-`git.submodules_sync` and every sync initializes the submodules and updates
-them to the revisions recorded in the checkout, recursing into nested
-submodules. They authenticate with the same credential as the superproject
-(`token` or the project's SSH key). Submodule synchronization is off by
-default:
-
-```yaml
-projects:
-  - name: site
-    path: ./checkouts/site
-    git:
-      url: https://git.example.com/infra/site.git
-      branch: main
-      submodules_sync: true
-```
-
-### Authenticate over SSH
-
-For an SSH repository, set `git.ssh_key` to the name of a key in the project's
-`ssh.static_keys` block; the key material is read from the database on every sync. A
-name that is not in `ssh.static_keys` is not fatal: it may resolve from the database
-(key added via the API or imported), and startup logs a warning instead of
-refusing to start. Create the key pair as described in
-[Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md):
-
-```yaml
-projects:
-  - name: site
-    path: /opt/strangsible/site
-    git: # SSH upstream instead of HTTPS
-      url: git@git.example.com:infra/site.git # or ssh://git@git.example.com/infra/site.git
-      branch: main
-      ssh_key: deploy # name from this project's ssh.static_keys
-      host_key_policy: api # default: approve the server key in the UI
-      # host_keys: # trusted up front instead of manual approval
-      #   - host: git.example.com
-      #     public_key: ssh-ed25519 AAAAC3Nza...
-    ssh:
-      static_keys:
-        - name: deploy
-          private_key_file: /run/secrets/ssh/id_ed25519
-```
-
-The same host keys can be declared once for all git-backed projects in the
-root `ssh.known_host_keys` block of `project.yml`; they are merged into every
-git-backed project's `git.host_keys` at load time.
-
-### Trust the git server's host key
-
-`git.host_key_policy` selects how the git server's host key is verified:
-`api`, `known_hosts`, `ca`, `auto` or `insecure` — the same policies as for
-hosts. Without `git.host_keys`, the default `api` policy turns an unknown
-git server key into a pending request that blocks the sync until it is
-approved in the UI (see [Set up SSH host keys](./106-howto-ssh-host-keys.md)).
-
-To trust the server from the start, declare its host keys under
-`git.host_keys`; they are stored as approved records at startu
-like `ssh.static_keys`. Well-known ed25519 host keys (fingerprints as of December 2026;
-verify against the provider's official documentation before pinning):
 
 | Host           | SHA256 fingerprint                            | Public key                                                                         |
 | -------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -188,37 +136,3 @@ git:
 ```
 
 The `host` must match the hostname in the repository URL (without port).
-Providers rotate host keys rarely but do rotate them; if a key changes, the
-sync fails with a "changed" error and the new key waits for approval under
-the `api` policy.
-
-### Re-sync on demand
-
-With a `git` block, `POST /api/v1/projects/{project}/hook` re-syncs the
-checkout and optionally switches ref; the hook admits the `machine` role, so
-a dedicated service account can trigger re-syncs from a CI system:
-
-```sh
-curl -X POST localhost:8080/api/v1/projects/site/hook \
-  -H "Authorization: Bearer <token>" -d '{"branch": "release-1.4"}'
-```
-
-Create the service account with the `machine` role stored on it (then mint an
-API token for it):
-
-```sh
-strangsible-server user add sync-bot --role machine -s server.yml
-```
-
-A bad `.strangsible.yml` in the checkout keeps the previous playbook list and
-reports the error; the checkout is not rolled back. The scheduler applies
-changes within about 10 seconds.
-
-## 5. Start (or restart) the server
-
-```sh
-./bin/strangsible-server serve -s server.yml -p project.yml
-```
-
-The registered projects and their playbooks appear in the UI and API. A playbook
-runs on its schedule; you can also trigger it on demand from the UI/API.

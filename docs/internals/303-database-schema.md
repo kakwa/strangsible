@@ -213,7 +213,7 @@ Solid lines are foreign keys; dashed lines are logical references without a fore
 | `api_tokens`    | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                              | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                                                                                          |
 | `versions`      | PK `id`; unique `idx_versions_version` (`version`)                                                                                            | Audit trail of distinct application versions whose `AutoMigrate` ran against this database.                                                                                                                                                          |
 
-A secret's value history lives inline in its encrypted `value` array; there are no companion records. See [Manage secrets](../109-howto-secrets.md).
+A secret's value history lives inline in its encrypted `value` array; there are no companion records. See [Manage secrets](../111-howto-secrets.md).
 
 ## Notes
 

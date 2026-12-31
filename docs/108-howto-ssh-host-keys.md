@@ -7,9 +7,9 @@ title: 'Set up SSH host keys'
 
 Host-key trust is the first of three SSH guides. This one focuses on how
 strangsible decides that a host is trustworthy; see the
-[SSH overview](./106-howto-ssh.md) for the transport, shared options, and the
-[static deploy key](./107-howto-ssh-static-deploy-keys.md) and
-[short-lived certificate](./108-howto-ssh-short-lived-certificates.md) guides.
+[SSH overview](./107-howto-ssh.md) for the transport, shared options, and the
+[static deploy key](./109-howto-ssh-static-deploy-keys.md) and
+[short-lived certificate](./110-howto-ssh-short-lived-certificates.md) guides.
 
 Before connecting, strangsible verifies the host's key. How strictly it does so
 depends on how host keys are provisioned — pre-signed certificates or manual

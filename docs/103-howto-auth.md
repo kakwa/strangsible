@@ -17,9 +17,9 @@ login enabled is a useful break-glass path.
 
 | Backend                                 | Identity source                | Roles                                           |
 | --------------------------------------- | ------------------------------ | ----------------------------------------------- |
-| [Local](./103-howto-local-auth.md)      | Accounts stored by Strangsible | Roles stored on the account                     |
-| [LDAP](./105-howto-ldap-auth.md)        | Directory entries              | Directory groups, mapped by `auth.roles.groups` |
-| [OAuth2/OIDC](./104-howto-oidc-auth.md) | OIDC provider                  | Groups claim, mapped by `auth.roles.groups`     |
+| [Local](./104-howto-local-auth.md)      | Accounts stored by Strangsible | Roles stored on the account                     |
+| [LDAP](./106-howto-ldap-auth.md)        | Directory entries              | Directory groups, mapped by `auth.roles.groups` |
+| [OAuth2/OIDC](./105-howto-oidc-auth.md) | OIDC provider                  | Groups claim, mapped by `auth.roles.groups`     |
 
 Each backend has its own connection settings: directory URLs and filters for
 LDAP, provider endpoints and claims for OAuth2/OIDC, and CLI-managed accounts
@@ -107,7 +107,7 @@ and use their stored roles instead.
 
 ## Next steps
 
-- [Set up local authentication](./103-howto-local-auth.md)
-- [Set up OIDC authentication](./104-howto-oidc-auth.md)
-- [Set up LDAP authentication](./105-howto-ldap-auth.md)
+- [Set up local authentication](./104-howto-local-auth.md)
+- [Set up OIDC authentication](./105-howto-oidc-auth.md)
+- [Set up LDAP authentication](./106-howto-ldap-auth.md)
 - [server.yml reference](./202-reference-server-yml.md#authentication)

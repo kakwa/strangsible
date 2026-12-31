@@ -109,7 +109,7 @@ A JSON Patch body on the host-key decision endpoint is malformed, touches an uns
 
 A host key decision was requested while SSH is not configured, so there is no pending host key to decide.
 
-**Hint:** SSH is not configured on this server; set it up (see [SSH](./106-howto-ssh-host-keys.md)) before deciding host keys.
+**Hint:** SSH is not configured on this server; set it up (see [SSH](./108-howto-ssh-host-keys.md)) before deciding host keys.
 
 **Example:**
 

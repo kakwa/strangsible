@@ -7,12 +7,71 @@ title: 'Set up Strangsible Server'
 
 This section covers the base setup of a Strangsible server:
 
+- installation from the kakwalab repository
 - creation of the PostgreSQL database
 - configuration of `server.yml`
 - simple `project.yml` & `.strangsible.yml`
 - creation of a local admin user
 
-## 1. Create the database and its account
+## 1. Set up the kakwalab repository
+
+Register the repository signing key and package source, then install
+`strangsible-server`.
+
+### Debian/Ubuntu
+
+```sh
+# Get your OS version
+. /etc/os-release
+
+# Add the GPG key
+sudo mkdir -p /etc/apt/keyrings
+wget -qO - https://kakwa.github.io/kakwalab-pkg/GPG-KEY.pub | \
+  sudo tee /etc/apt/keyrings/kakwalab-pkg.gpg > /dev/null
+
+# Add the repository (deb822 format)
+cat << EOF | sudo tee /etc/apt/sources.list.d/kakwalab-pkg.sources
+Types: deb
+URIs: https://kakwa.github.io/kakwalab-pkg/deb.${VERSION_CODENAME}.$(dpkg --print-architecture)/
+Suites: ${VERSION_CODENAME}
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/kakwalab-pkg.gpg
+EOF
+
+# Update and install
+sudo apt update
+sudo apt install strangsible-server
+```
+
+### RHEL/Rocky/Fedora
+
+```sh
+# Get your OS version
+. /etc/os-release
+
+# Determine distro prefix (el for RHEL/Rocky, fc for Fedora)
+if [[ "$ID" == "fedora" ]]; then
+    DISTRO_PREFIX="fc"
+else
+    DISTRO_PREFIX="el"
+fi
+
+# Create the repository entry
+cat << EOF | sudo tee -a /etc/dnf/dnf.conf
+[kakwalab-pkg]
+name=kakwalab-pkg
+baseurl=https://kakwa.github.io/kakwalab-pkg/rpm.${DISTRO_PREFIX}\$releasever.\$basearch/\$releasever/\$basearch/
+enabled=1
+gpgcheck=1
+gpgkey=https://kakwa.github.io/kakwalab-pkg/GPG-KEY.pub
+EOF
+
+# Install
+sudo dnf install strangsible-server
+```
+
+## 2. Create the database and its account
 
 Strangsible requires a database to run.
 
@@ -23,6 +82,11 @@ Install and connect to the database:
 ```shell
 # Install PostgreSQL (Debian/Ubuntu)
 sudo apt install postgresql
+
+# Install PostgreSQL (RHEL/Rocky/Fedora)
+sudo dnf install postgresql-server
+sudo postgresql-setup --initdb
+sudo systemctl enable --now postgresql
 
 # Connect to postgres
 sudo -u postgres '/usr/bin/psql'
@@ -43,7 +107,7 @@ CREATE DATABASE strangsible OWNER strangsible;
 >   dsn: sqlite://strangsible.db
 > ```
 
-## 2. Tune the server configuration
+## 3. Tune the server configuration
 
 Create `server.yml` with the main settings:
 
@@ -110,7 +174,7 @@ retention:
   max_count: 1000 # keep the newest N finished runs per project
 ```
 
-## 3. Point to an Ansible project
+## 4. Point to an Ansible project
 
 Strangsible requires a `project.yml` file to know the location of your playbooks:
 
@@ -132,7 +196,7 @@ playbooks:
     inventory: inventory/hypervisors.yml
 ```
 
-## 4. Create an admin user
+## 5. Create an admin user
 
 With local auth enabled, you need to create at least one account in the Strangsible DB:
 
@@ -144,9 +208,9 @@ With local auth enabled, you need to create at least one account in the Strangsi
 > The `STRANGSIBLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
 
 > [!TIP]
-> [LDAP](./105-howto-ldap-auth.md) and [OIDC](./104-howto-oidc-auth.md) authentication are also available. See the [Authentication overview](./103-howto-auth.md) for login backends and role resolution.
+> [LDAP](./106-howto-ldap-auth.md) and [OIDC](./105-howto-oidc-auth.md) authentication are also available. See the [Authentication overview](./103-howto-auth.md) for login backends and role resolution.
 
-## 5. Start the server
+## 6. Start the server
 
 ```sh
 ./bin/strangsible-server serve -s server.yml -p project.yml
@@ -160,7 +224,7 @@ Once initialized, the server should become available at `http://localhost:8080`.
 
 - [Set up an Ansible project](./102-howto-project-setup.md) - Register a project and declare its playbooks
 - [Authentication overview](./103-howto-auth.md) - Login backends, roles and group-to-role mapping
-- [Set up local authentication](./103-howto-local-auth.md) - Create and manage local login accounts
-- [Set up OIDC authentication](./104-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
-- [Set up LDAP authentication](./105-howto-ldap-auth.md) - LDAP login with group-to-role mapping
+- [Set up local authentication](./104-howto-local-auth.md) - Create and manage local login accounts
+- [Set up OIDC authentication](./105-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
+- [Set up LDAP authentication](./106-howto-ldap-auth.md) - LDAP login with group-to-role mapping
 - [server.yml reference](./202-reference-server-yml.md) - Full configuration file parameters reference

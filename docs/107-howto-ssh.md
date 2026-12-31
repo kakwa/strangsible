@@ -13,12 +13,12 @@ SSH has two independent parts: proving the host is trustworthy and proving
 strangsible is allowed in. Both are configured through `options.ssh` and covered
 by three guides:
 
-1. [Host keys](./106-howto-ssh-host-keys.md) — how strangsible decides a host is
+1. [Host keys](./108-howto-ssh-host-keys.md) — how strangsible decides a host is
    trustworthy: pre-signed host certificates, manual approval in the UI, and
    the acceptance policies.
-2. [Static deploy keys](./107-howto-ssh-static-deploy-keys.md) — the keys
+2. [Static deploy keys](./109-howto-ssh-static-deploy-keys.md) — the keys
    strangsible authenticates with.
-3. [Short-lived certificates](./108-howto-ssh-short-lived-certificates.md) —
+3. [Short-lived certificates](./110-howto-ssh-short-lived-certificates.md) —
    short-lived user certificates issued on dial instead of a static key.
 
 ## Configuration
@@ -54,6 +54,6 @@ mechanisms by the labels declared in `project.yml`, never by file path. A
 
 ## Next steps
 
-Start with [host keys](./106-howto-ssh-host-keys.md), then configure
-[static deploy keys](./107-howto-ssh-static-deploy-keys.md) or
-[short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
+Start with [host keys](./108-howto-ssh-host-keys.md), then configure
+[static deploy keys](./109-howto-ssh-static-deploy-keys.md) or
+[short-lived certificates](./110-howto-ssh-short-lived-certificates.md).

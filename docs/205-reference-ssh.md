@@ -6,8 +6,8 @@ title: 'SSH reference'
 # SSH reference
 
 The `strangsible_ssh` transport options and host-key policies; for the setups,
-see the [SSH overview](./106-howto-ssh.md) and
-[SSH host keys](./106-howto-ssh-host-keys.md).
+see the [SSH overview](./107-howto-ssh.md) and
+[SSH host keys](./108-howto-ssh-host-keys.md).
 
 `.strangsible.yml` comes from (possibly semi-trusted) Ansible repositories, so it
 never names a file path for authentication or host-key verification. It

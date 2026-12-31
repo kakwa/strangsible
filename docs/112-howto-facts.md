@@ -231,5 +231,5 @@ values for hosts playing in the same run.
   `external_facts` option and all other run options.
 - [Set up an Ansible project](./102-howto-project-setup.md) — register the
   project and declare its playbooks.
-- [Manage secrets](./109-howto-secrets.md) — never put credentials in facts;
+- [Manage secrets](./111-howto-secrets.md) — never put credentials in facts;
   store them as secrets and reference them in the project configuration.

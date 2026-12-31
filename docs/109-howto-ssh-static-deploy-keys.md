@@ -6,9 +6,9 @@ title: 'Set up SSH static deploy keys'
 # Set up SSH static deploy keys
 
 The keys strangsible authenticates with, the second of three SSH guides. See the
-[SSH overview](./106-howto-ssh.md) for the transport and shared options; the
-others cover [host keys](./106-howto-ssh-host-keys.md) and
-[short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
+[SSH overview](./107-howto-ssh.md) for the transport and shared options; the
+others cover [host keys](./108-howto-ssh-host-keys.md) and
+[short-lived certificates](./110-howto-ssh-short-lived-certificates.md).
 
 A playbook combines static options (the `private_key` label, `use_agent`,
 `password`) and private keys stored for the project in the database. Static

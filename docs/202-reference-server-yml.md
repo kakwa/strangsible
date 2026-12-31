@@ -89,7 +89,7 @@ Groups can be mapped to Strangsible roles.
 | `auth.ldap.ca_file`         | —          | `/etc/ssl/certs/ldap-ca.pem`   | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
 | `auth.ldap.skip_tls_verify` | `false`    | `true`                         | Disable TLS certificate verification.                                                  |
 
-See [Set up LDAP authentication](./105-howto-ldap-auth.md).
+See [Set up LDAP authentication](./106-howto-ldap-auth.md).
 
 ### OAuth2 / OIDC
 
@@ -108,7 +108,7 @@ See [Set up LDAP authentication](./105-howto-ldap-auth.md).
 | `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                    | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
 | `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                         | Disable TLS certificate verification.                                                              |
 
-See [Set up OIDC authentication](./104-howto-oidc-auth.md).
+See [Set up OIDC authentication](./105-howto-oidc-auth.md).
 
 ## Roles
 
@@ -129,7 +129,7 @@ Each project can raise roles for specific groups on top of this global mapping w
 
 ## Sandboxing
 
-Strangsible sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md).
+Strangsible sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./113-howto-sandbox-troubleshooting.md).
 
 ## Retention and host cleanup
 
