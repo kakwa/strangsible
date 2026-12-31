@@ -168,7 +168,7 @@ var _ = Describe("server CLI helpers", func() {
 			for _, sub := range cmd.Commands() {
 				names = append(names, sub.Name())
 			}
-			Expect(names).To(ContainElements("serve", "user", "worker", "version"))
+			Expect(names).To(ContainElements("serve", "user", "webhook-key", "worker", "version"))
 			Expect(commandContext(nil)).To(Equal(context.Background()))
 		})
 	})
@@ -1498,5 +1498,101 @@ var _ = Describe("user CLI commands", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(stdout).To(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("webhook-key CLI", func() {
+	runWebhookKeyCmd := func(args ...string) (string, error) {
+		var buf bytes.Buffer
+		cmd := webhookKeyCmd()
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetOut(&buf)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return buf.String(), err
+	}
+
+	It("generates a webhook key for an existing project and stores its hash", func() {
+		cfgPath, dsn := newSQLiteConfig(GinkgoT())
+		d := openUserStore(GinkgoT(), dsn)
+		ctx := context.Background()
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "demo"}})).To(Succeed())
+
+		out, err := runWebhookKeyCmd("generate", "-s", cfgPath, "demo", "github-ci")
+		Expect(err).ToNot(HaveOccurred())
+		raw := strings.TrimSpace(out)
+		Expect(raw).To(HavePrefix(auth.WebhookKeyPrefix))
+
+		pid, err := d.ProjectID(ctx, "demo")
+		Expect(err).ToNot(HaveOccurred())
+		rec, err := d.LookupWebhookKey(ctx, pid, raw)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rec.Name).To(Equal("github-ci"))
+	})
+
+	It("rejects duplicate key names, unknown projects, empty names, missing args and invalid configs", func() {
+		cfgPath, dsn := newSQLiteConfig(GinkgoT())
+		d := openUserStore(GinkgoT(), dsn)
+		Expect(d.SyncProjects(context.Background(), []cfg.ProjectConfig{{Name: "demo"}})).To(Succeed())
+
+		_, err := runWebhookKeyCmd("generate", "-s", cfgPath, "demo", "ci")
+		Expect(err).ToNot(HaveOccurred())
+
+		// Duplicate key name on the same project.
+		_, err = runWebhookKeyCmd("generate", "-s", cfgPath, "demo", "ci")
+		Expect(err).To(MatchError(ContainSubstring("already exists")))
+
+		// Unknown project.
+		_, err = runWebhookKeyCmd("generate", "-s", cfgPath, "missing-proj", "ci")
+		Expect(err).To(MatchError(ContainSubstring("not found")))
+
+		// Empty key name.
+		_, err = runWebhookKeyCmd("generate", "-s", cfgPath, "demo", "   ")
+		Expect(err).To(MatchError(ContainSubstring("empty")))
+
+		// Missing positional arguments.
+		_, err = runWebhookKeyCmd("generate", "-s", cfgPath, "demo")
+		Expect(err).To(HaveOccurred())
+
+		// Invalid server config.
+		_, err = runWebhookKeyCmd("generate", "-s", filepath.Join(GinkgoT().TempDir(), "missing.yml"), "demo", "ci")
+		Expect(err).To(MatchError(ContainSubstring("invalid configuration")))
+	})
+
+	It("deletes an existing webhook key and reports errors for missing keys, projects or configs", func() {
+		cfgPath, dsn := newSQLiteConfig(GinkgoT())
+		d := openUserStore(GinkgoT(), dsn)
+		ctx := context.Background()
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "demo"}})).To(Succeed())
+
+		out, err := runWebhookKeyCmd("generate", "-s", cfgPath, "demo", "github-ci")
+		Expect(err).ToNot(HaveOccurred())
+		raw := strings.TrimSpace(out)
+
+		out, err = runWebhookKeyCmd("delete", "-s", cfgPath, "demo", "github-ci")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(out).To(Equal("deleted webhook key \"github-ci\" from project \"demo\"\n"))
+
+		pid, err := d.ProjectID(ctx, "demo")
+		Expect(err).ToNot(HaveOccurred())
+		_, err = d.LookupWebhookKey(ctx, pid, raw)
+		Expect(err).To(MatchError(store.ErrNotFound))
+
+		// Deleting again reports not found.
+		_, err = runWebhookKeyCmd("delete", "-s", cfgPath, "demo", "github-ci")
+		Expect(err).To(MatchError(`webhook key "github-ci" not found in project "demo"`))
+
+		// Unknown project.
+		_, err = runWebhookKeyCmd("delete", "-s", cfgPath, "missing-proj", "github-ci")
+		Expect(err).To(MatchError(ContainSubstring("not found")))
+
+		// Missing positional arguments.
+		_, err = runWebhookKeyCmd("delete", "-s", cfgPath, "demo")
+		Expect(err).To(HaveOccurred())
+
+		// Invalid server config.
+		_, err = runWebhookKeyCmd("delete", "-s", filepath.Join(GinkgoT().TempDir(), "missing.yml"), "demo", "github-ci")
+		Expect(err).To(MatchError(ContainSubstring("invalid configuration")))
 	})
 })

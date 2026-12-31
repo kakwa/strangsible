@@ -61,6 +61,7 @@ func rootCmd() *cobra.Command {
 
 	root.AddCommand(serveCmd())
 	root.AddCommand(userCmd())
+	root.AddCommand(webhookKeyCmd())
 	root.AddCommand(workerCmd())
 	root.AddCommand(versionCmd())
 	return root
