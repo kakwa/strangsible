@@ -12,6 +12,8 @@ It also comes with other features like `Ansible Facts` recording, `Secret Manage
 
 Full documentation is available on [kakwa.github.io/strangsible](https://kakwa.github.io/strangsible/).
 
+A live demo is available at [strangsible-demo.kakwalab.ovh](https://strangsible-demo.kakwalab.ovh) (login: `demo`, password: `demo`).
+
 ## Screenshots
 
 <p align="center">
