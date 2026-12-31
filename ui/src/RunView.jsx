@@ -258,13 +258,10 @@ export function RunView({ project, playbooks, loading, onBack }) {
     setCanceling(true)
     setCancelError(null)
     try {
-      const updated = await apiJSON(
-        runApiPath(project, scope, host, runID),
-        {
-          method: 'PATCH',
-          body: [{ op: 'replace', path: '/state', value: 'cancelled' }],
-        },
-      )
+      const updated = await apiJSON(runApiPath(project, scope, host, runID), {
+        method: 'PATCH',
+        body: [{ op: 'replace', path: '/state', value: 'cancelled' }],
+      })
       if (updated && typeof updated === 'object') {
         setRun((prev) =>
           prev ? { ...prev, ...updated, current_task: '' } : updated,
