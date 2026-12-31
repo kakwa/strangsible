@@ -86,8 +86,8 @@ export function TokensList() {
     const ttl = Number(ttlHours) > 0 ? Number(ttlHours) : 12
     run('snippet', async () => {
       setSnippetCopied(false)
+      setCreated(null)
       const res = await createToken(tokenName, ttl)
-      setCreated(res)
       setName('')
       setTtlHours('')
       reload()
@@ -96,10 +96,12 @@ export function TokensList() {
         try {
           await navigator.clipboard.writeText(snippet)
           setSnippetCopied(true)
+          return
         } catch {
-          // Clipboard permission may be denied; the snippet is still shown below.
+          // Clipboard permission may be denied; fall back to displaying the token below.
         }
       }
+      setCreated(res)
     })
   }
 
@@ -157,13 +159,22 @@ export function TokensList() {
             <Button
               type="button"
               variant="light"
-              leftSection={<IconTerminal2 size={14} />}
+              color={snippetCopied ? 'teal' : undefined}
+              leftSection={
+                snippetCopied ? (
+                  <IconCheck size={14} />
+                ) : (
+                  <IconTerminal2 size={14} />
+                )
+              }
               disabled={Boolean(busy)}
               onClick={generateAndCopySnippet}
             >
               {busy === 'snippet'
                 ? 'Generating…'
-                : 'Generate & copy env snippet (12h)'}
+                : snippetCopied
+                  ? 'Env snippet copied'
+                  : 'Generate & copy env snippet (12h)'}
             </Button>
           </Group>
         </form>
@@ -172,7 +183,7 @@ export function TokensList() {
       {created && (
         <Alert
           color="teal"
-          title={`Token ${created.token?.name || ''} created${snippetCopied ? ' — env snippet copied to clipboard' : ''}`}
+          title={`Token ${created.token?.name || ''} created`}
           icon={<IconKey size={16} />}
         >
           <Stack gap="sm">

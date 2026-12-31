@@ -13,6 +13,7 @@ import {
   Text,
   Title,
 } from '@mantine/core'
+import { IconDownload } from '@tabler/icons-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   apiJSON,
@@ -254,6 +255,20 @@ export function RunView({ project, playbooks, loading, onBack }) {
   const toggleExpanded = (id) =>
     setExpandedID((current) => (current === id ? null : id))
 
+  const downloadRawLogs = () => {
+    const blob = new Blob([String(run.error ?? '')], {
+      type: 'text/plain;charset=utf-8',
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `run-${run.id}-raw-logs.log`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
+
   const cancelRun = async () => {
     setCanceling(true)
     setCancelError(null)
@@ -368,11 +383,23 @@ export function RunView({ project, playbooks, loading, onBack }) {
             transitionProps={{ duration: 0 }}
             closeButtonProps={{ 'aria-label': 'Close raw logs' }}
           >
-            <CodeView
-              code={run.error}
-              language="text"
-              style={{ maxHeight: '70vh' }}
-            />
+            <Stack gap="sm">
+              <Group justify="flex-end">
+                <Button
+                  size="xs"
+                  variant="light"
+                  leftSection={<IconDownload size={14} />}
+                  onClick={downloadRawLogs}
+                >
+                  Download raw logs
+                </Button>
+              </Group>
+              <CodeView
+                code={run.error}
+                language="text"
+                style={{ maxHeight: '70vh' }}
+              />
+            </Stack>
           </Modal>
         </>
       )}

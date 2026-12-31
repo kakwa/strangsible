@@ -101,6 +101,17 @@ describe('Run detail', () => {
       .and('contain.text', 'PLAY RECAP')
       .and('contain.text', 'ssh: handshake failed')
 
+    cy.window().then((win) => {
+      cy.spy(win.URL, 'createObjectURL').as('createObjectURL')
+      cy.spy(win.URL, 'revokeObjectURL').as('revokeObjectURL')
+    })
+    cy.get('[role="dialog"]')
+      .contains('button', 'Download raw logs')
+      .should('be.visible')
+      .click()
+    cy.get('@createObjectURL').should('have.been.calledOnce')
+    cy.get('@revokeObjectURL').should('have.been.calledOnce')
+
     cy.get('[role="dialog"]')
       .find('button[aria-label="Close raw logs"]')
       .click()
