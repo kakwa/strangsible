@@ -97,7 +97,7 @@ func parseArgs(args []string) (options, error) {
 		return o, fmt.Errorf("unknown command %q (want init, dataset, keys or all)", o.Command)
 	}
 	fs := flag.NewFlagSet("stackload", flag.ExitOnError)
-	fs.StringVar(&o.DSN, "dsn", "postgres://postgres@127.0.0.1:5432/strangsible",
+	fs.StringVar(&o.DSN, "dsn", "postgres://postgres@127.0.0.1:15432/strangsible",
 		"Postgres DSN or SQLite file path (relative paths resolve against the current directory)")
 	fs.StringVar(&o.Server, "server", "tests/server.yml",
 		"path to the server configuration file")

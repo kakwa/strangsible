@@ -22,6 +22,7 @@ type SSHKeyRecord struct {
 	PrivateKey string `gorm:"type:text;not null"`
 	// Passphrase decrypts PrivateKey when it is passphrase-protected.
 	Passphrase string `gorm:"size:512"`
+	FromConfig bool   `gorm:"not null;default:false"`
 	CreatedAt  time.Time
 }
 
@@ -91,13 +92,14 @@ func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) e
 			Name:       key.Name,
 			PrivateKey: key.PrivateKey,
 			Passphrase: key.Passphrase,
+			FromConfig: true,
 		}
 		if err := cryptSSHKey(d.encValue, &record, "sync"); err != nil {
 			return err
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "name"}},
-			DoUpdates: clause.AssignmentColumns([]string{"private_key", "passphrase"}),
+			DoUpdates: clause.AssignmentColumns([]string{"private_key", "passphrase", "from_config"}),
 		}).Create(&record).Error; err != nil {
 			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
 		}
@@ -106,8 +108,17 @@ func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) e
 }
 
 // DeleteSSHKey removes one key by name from a project. It returns
-// ErrNotFound when the project has no key of that name.
+// ErrNotFound when the project has no key of that name, or ErrManagedByConfig
+// when the key comes from a configuration file.
 func (d *DB) DeleteSSHKey(ctx context.Context, projectID uint64, name string) error {
+	key, err := firstWhere[SSHKeyRecord](d.gdb.WithContext(ctx),
+		fmt.Errorf("ssh key %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name)
+	if err != nil {
+		return err
+	}
+	if key.FromConfig {
+		return fmt.Errorf("ssh key %q: %w", name, ErrManagedByConfig)
+	}
 	if err := deleteWhere[SSHKeyRecord](d.gdb.WithContext(ctx),
 		fmt.Errorf("ssh key %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name); err != nil {
 		if errors.Is(err, ErrNotFound) {

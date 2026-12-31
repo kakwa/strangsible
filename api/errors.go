@@ -53,6 +53,7 @@ var (
 	probOAuth2NotConfigured        = problemSpec{http.StatusUnauthorized, "oauth2-not-configured", "OAuth2 login is not configured", "OAuth2 login is not configured"}
 	probInsufficientRole           = problemSpec{http.StatusForbidden, "insufficient-role", "Insufficient role", "insufficient role: this action requires the %s role"}
 	probForbidden                  = problemSpec{http.StatusForbidden, "forbidden", "Forbidden", "%v"}
+	probManagedByConfig            = problemSpec{http.StatusForbidden, "managed-by-config", "Managed by configuration", "%v"}
 	probUnknownProject             = problemSpec{http.StatusNotFound, "unknown-project", "Unknown project", "unknown project %q"}
 	probUnknownPlaybook            = problemSpec{http.StatusNotFound, "unknown-playbook", "Unknown playbook", "unknown playbook %q for project %q"}
 	probUnknownSecret              = problemSpec{http.StatusNotFound, "unknown-secret", "Unknown secret", "unknown secret %q"}

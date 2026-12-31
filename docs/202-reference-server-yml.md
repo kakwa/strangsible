@@ -23,19 +23,20 @@ The `project.yml` and `.strangsible.yml` files are described in the
 
 ## Server settings
 
-| Parameter                        | Default                              | Example                        | Description                                                                                             |
-| -------------------------------- | ------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `listen_addr`                    | `:8080`                              | `127.0.0.1:9090`               | API and UI address.                                                                                     |
-| `tls.enabled`                    | `false`                              | `true`                         | Serve the API and UI over HTTPS; both files below are then required.                                    |
-| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangsible/tls.crt`     | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
-| `log_level`                      | `info`                               | `debug`                        | `debug`, `info`, `warn`, `error` (`warning` is accepted as an alias for `warn`); JSON logs on stderr.   |
-| `river_logs.level`               | `warn`                               | `error`                        | River client/migrator logs.                                                                             |
-| `database_logs.level`            | `warn`                               | `debug`                        | GORM SQL logs; `debug` logs every query.                                                                |
-| `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                  | Fallback cron schedule.                                                                                 |
-| `schedule_jitter`                | `5m`                                 | `10m`                          | Window jobs sharing a schedule spread across; `0s` disables; capped to a quarter of the period.         |
-| `workers`                        | `1`                                  | `2`                            | Worker processes spawned per project.                                                                   |
-| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangsible`         | Base Strangsible working direct. Relative paths resolve against the directory of `server.yml`.          |
-| `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com` | Base URL in the API's problem documentation.                                                            |
+| Parameter                        | Default                              | Example                           | Description                                                                                             |
+| -------------------------------- | ------------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `listen_addr`                    | `:8080`                              | `127.0.0.1:9090`                  | API and UI address.                                                                                     |
+| `tls.enabled`                    | `false`                              | `true`                            | Serve the API and UI over HTTPS; both files below are then required.                                    |
+| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangsible/tls.crt`        | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
+| `log_level`                      | `info`                               | `debug`                           | `debug`, `info`, `warn`, `error` (`warning` is accepted as an alias for `warn`); JSON logs on stderr.   |
+| `river_logs.level`               | `warn`                               | `error`                           | River client/migrator logs.                                                                             |
+| `database_logs.level`            | `warn`                               | `debug`                           | GORM SQL logs; `debug` logs every query.                                                                |
+| `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                     | Fallback cron schedule.                                                                                 |
+| `schedule_jitter`                | `5m`                                 | `10m`                             | Window jobs sharing a schedule spread across; `0s` disables; capped to a quarter of the period.         |
+| `workers`                        | `1`                                  | `2`                               | Worker processes spawned per project.                                                                   |
+| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangsible`            | Base Strangsible working direct. Relative paths resolve against the directory of `server.yml`.          |
+| `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com`    | Base URL in the API's problem documentation.                                                            |
+| `webhook_url`                    | —                                    | `https://strangsible.example.com` | External base URL used to build project webhook URLs (falls back to the browser origin in the UI).      |
 
 ## Database
 

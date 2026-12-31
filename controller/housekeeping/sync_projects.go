@@ -80,7 +80,7 @@ func (j *SyncProjectsJob) pull(ctx context.Context, name string) {
 	defer cancel()
 	_, changed, err := j.syncer.Sync(sctx, name, "")
 	if err != nil {
-		j.logger.Errorw("periodic project sync failed", "project", name, "error", err)
+		j.logger.Warnw("periodic project sync failed", "project", name, "error", err)
 		return
 	}
 	if !changed {

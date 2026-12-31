@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -129,6 +130,29 @@ func (d *DB) RecordTaskRun(ctx context.Context, runID uuid.UUID, project, playbo
 	}
 	d.notifyRun(runID)
 	return saved, nil
+}
+
+// TaskChanges returns recent task_runs with status "changed" for a project and
+// playbook, optionally scoped to one host and filtered by a case-insensitive
+// substring match on task name, ordered newest first.
+func (d *DB) TaskChanges(ctx context.Context, project, playbook, host, taskFilter string, limit int) ([]TaskRunRecord, error) {
+	q := d.taskRunsQuery(ctx).
+		Where("task_runs.status = ? AND c.name = ? AND p.name = ?", "changed", project, playbook)
+	if host != "" {
+		q = q.Where("h.name = ?", host)
+	}
+	if taskFilter != "" {
+		q = q.Where("LOWER(task_runs.task) LIKE ?", "%"+strings.ToLower(taskFilter)+"%")
+	}
+	q = q.Order("task_runs.finished_at DESC, task_runs.id DESC")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	out := []TaskRunRecord{}
+	if err := q.Scan(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error) {

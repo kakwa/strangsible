@@ -53,6 +53,7 @@ import { HostKeysList } from './HostKeysList'
 import { SSHKeysList } from './SSHKeysList'
 import { SecretsList } from './SecretsList'
 import { TokensList } from './TokensList'
+import { WebhookPage } from './WebhookPage'
 
 // Elements is a large bundle; load it only when the API reference is opened.
 const ApiScreen = lazy(() => import('./ApiScreen.jsx'))
@@ -67,6 +68,7 @@ const SECTION_PATHS = {
   'SSH keys': '/ssh/keys',
   'Host keys': '/ssh/host-keys',
   Secrets: '/secrets',
+  Webhooks: '/webhooks',
   API: '/api-spec',
 }
 
@@ -597,6 +599,15 @@ function AppInner({ me, onLogout }) {
                 }
               />
               <Route path="/tokens" element={<TokensList />} />
+              <Route
+                path="/webhooks"
+                element={
+                  <WebhookPage
+                    key={selectedProject}
+                    project={selectedProject}
+                  />
+                }
+              />
 
               <Route
                 path="/api-spec"

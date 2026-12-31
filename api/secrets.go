@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -15,10 +16,11 @@ import (
 // resolved at config load.
 
 type secretInfo struct {
-	Name      string          `json:"name"`
-	Values    []string        `json:"values,omitempty"`
-	Settings  json.RawMessage `json:"settings,omitempty"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	Name       string          `json:"name"`
+	Values     []string        `json:"values,omitempty"`
+	Settings   json.RawMessage `json:"settings,omitempty"`
+	FromConfig bool            `json:"from_config,omitempty"`
+	UpdatedAt  time.Time       `json:"updated_at"`
 }
 
 type secretCreateRequest struct {
@@ -32,10 +34,11 @@ type secretCreateRequest struct {
 // secretDetailResponse is the response of the single-secret endpoint: identity,
 // values, settings and update time.
 type secretDetailResponse struct {
-	Name      string          `json:"name"`
-	Values    []string        `json:"values,omitempty"`
-	Settings  json.RawMessage `json:"settings,omitempty"`
-	UpdatedAt time.Time       `json:"updated_at,omitempty"`
+	Name       string          `json:"name"`
+	Values     []string        `json:"values,omitempty"`
+	Settings   json.RawMessage `json:"settings,omitempty"`
+	FromConfig bool            `json:"from_config,omitempty"`
+	UpdatedAt  time.Time       `json:"updated_at,omitempty"`
 }
 
 // ListSecrets godoc
@@ -68,7 +71,7 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 	items := make([]secretInfo, 0, len(secrets))
 	for _, s := range secrets {
 		items = append(items, secretInfo{
-			Name: s.Name, Values: s.Values, Settings: json.RawMessage(s.Settings), UpdatedAt: s.UpdatedAt,
+			Name: s.Name, Values: s.Values, Settings: json.RawMessage(s.Settings), FromConfig: s.FromConfig, UpdatedAt: s.UpdatedAt,
 		})
 	}
 	return writePage(c, items, defaultListLimit, func(i secretInfo) string { return i.Name })
@@ -103,7 +106,7 @@ func (s *Server) GetSecret(c *echo.Context) error {
 	s.authLogger.Infow("secret detail read",
 		"project", c.Param("project"), "secret", name)
 	return c.JSON(http.StatusOK, secretDetailResponse{
-		Name: name, Values: secret.Values, Settings: json.RawMessage(secret.Settings), UpdatedAt: secret.UpdatedAt,
+		Name: name, Values: secret.Values, Settings: json.RawMessage(secret.Settings), FromConfig: secret.FromConfig, UpdatedAt: secret.UpdatedAt,
 	})
 }
 
@@ -195,6 +198,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	}
 	updated, err := s.ctl.Store.UpdateSecret(r.Context(), id, name, settings, req.Values)
 	if err != nil {
+		if errors.Is(err, store.ErrManagedByConfig) {
+			return probManagedByConfig.new(err)
+		}
 		return mapErr(err, store.ErrNotFound, probUnknownSecret.new(name))
 	}
 	s.authLogger.Infow("secret rotated",
@@ -226,6 +232,9 @@ func (s *Server) DeleteSecret(c *echo.Context) error {
 		return err
 	}
 	if err := s.ctl.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
+		if errors.Is(err, store.ErrManagedByConfig) {
+			return probManagedByConfig.new(err)
+		}
 		return mapErr(err, store.ErrNotFound, probUnknownSecret.new(c.Param("name")))
 	}
 	s.authLogger.Infow("secret removed",

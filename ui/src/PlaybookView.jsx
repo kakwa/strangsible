@@ -10,6 +10,7 @@ import {
   Loader,
   Stack,
   Table,
+  Tabs,
   Text,
   Title,
 } from '@mantine/core'
@@ -18,6 +19,7 @@ import { fmtDuration, fmtTime } from './format'
 import { RefreshButton } from './RefreshButton'
 import { ResourceTable } from './ResourceTable'
 import { StatusBadge, runState } from './StatusBadge'
+import { TaskChangesTab } from './TaskChangesTab'
 import { TextLink } from './TextLink'
 import { useAction } from './useAction'
 import { useResource } from './useResource'
@@ -136,99 +138,118 @@ export function PlaybookView({ runHref, onBack }) {
         </Alert>
       ) : null}
 
-      <Card withBorder padding="lg" style={{ flex: 1, minHeight: 0 }}>
-        <Group justify="space-between" mb="md" wrap="wrap">
-          <Group gap="xs" align="center" wrap="wrap">
-            <Title order={4}>Runs</Title>
-            <RefreshButton label="Refresh" onClick={reload} />
-          </Group>
-          <Button
-            aria-label={`Run ${playbook}`}
-            size="sm"
-            variant="light"
-            color="blue"
-            leftSection={<IconPlayerPlay size={14} />}
-            loading={Boolean(running)}
-            onClick={trigger}
-          >
-            Run Playbook
-          </Button>
-        </Group>
-        {loading ? (
-          <Group justify="center" py="xl">
-            <Loader />
-          </Group>
-        ) : error ? (
-          <Alert
-            icon={<IconAlertCircle size={16} />}
-            color="red"
-            variant="light"
-            title="Could not load the run history"
-          >
-            {error}
-          </Alert>
-        ) : (
-          <ResourceTable
-            minWidth={820}
-            verticalSpacing="sm"
-            highlightOnHover
-            columns={[
-              'Run',
-              'Started',
-              'Status',
-              'Duration',
-              'Hosts',
-              'Failed',
-              'Unreachable',
-              'Mode',
-            ]}
-            items={runs}
-            prefixRows={queuedRow}
-            emptyProps={{ ta: 'center' }}
-            empty={
-              <Text size="sm" c="dimmed">
-                No runs for this playbook yet
-              </Text>
-            }
-            renderRow={(r) => (
-              <Table.Tr key={r.id}>
-                <Table.Td>
-                  <TextLink to={runHref(r.id, { playbook })}>#{r.id}</TextLink>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm">{fmtTime(r.started_at)}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <StatusBadge status={runState(r)} />
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm">{fmtDuration(r.duration_ms)}</Text>
-                </Table.Td>
-                <Table.Td>{r.hosts ?? '—'}</Table.Td>
-                <Table.Td>
-                  <Text
-                    size="sm"
-                    c={(r.failed_hosts || 0) > 0 ? 'red' : 'dimmed'}
-                  >
-                    {r.failed_hosts ?? 0}
+      <Tabs defaultValue="runs" style={{ flex: 1, minHeight: 0 }}>
+        <Tabs.List>
+          <Tabs.Tab value="runs">Runs</Tabs.Tab>
+          <Tabs.Tab value="changes">Last Changes</Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="runs" pt="md">
+          <Card withBorder padding="lg">
+            <Group justify="space-between" mb="md" wrap="wrap">
+              <Group gap="xs" align="center" wrap="wrap">
+                <Title order={4}>Runs</Title>
+                <RefreshButton label="Refresh" onClick={reload} />
+              </Group>
+              <Button
+                aria-label={`Run ${playbook}`}
+                size="sm"
+                variant="light"
+                color="blue"
+                leftSection={<IconPlayerPlay size={14} />}
+                loading={Boolean(running)}
+                onClick={trigger}
+              >
+                Run Playbook
+              </Button>
+            </Group>
+            {loading ? (
+              <Group justify="center" py="xl">
+                <Loader />
+              </Group>
+            ) : error ? (
+              <Alert
+                icon={<IconAlertCircle size={16} />}
+                color="red"
+                variant="light"
+                title="Could not load the run history"
+              >
+                {error}
+              </Alert>
+            ) : (
+              <ResourceTable
+                minWidth={820}
+                verticalSpacing="sm"
+                highlightOnHover
+                columns={[
+                  'Run',
+                  'Started',
+                  'Status',
+                  'Duration',
+                  'Hosts',
+                  'Failed',
+                  'Unreachable',
+                  'Mode',
+                ]}
+                items={runs}
+                prefixRows={queuedRow}
+                emptyProps={{ ta: 'center' }}
+                empty={
+                  <Text size="sm" c="dimmed">
+                    No runs for this playbook yet
                   </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text
-                    size="sm"
-                    c={(r.unreachable_hosts || 0) > 0 ? 'orange' : 'dimmed'}
-                  >
-                    {r.unreachable_hosts ?? 0}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  {r.check ? <Badge color="gray">check</Badge> : null}
-                </Table.Td>
-              </Table.Tr>
+                }
+                renderRow={(r) => (
+                  <Table.Tr key={r.id}>
+                    <Table.Td>
+                      <TextLink to={runHref(r.id, { playbook })}>
+                        #{r.id}
+                      </TextLink>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{fmtTime(r.started_at)}</Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <StatusBadge status={runState(r)} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Text size="sm">{fmtDuration(r.duration_ms)}</Text>
+                    </Table.Td>
+                    <Table.Td>{r.hosts ?? '—'}</Table.Td>
+                    <Table.Td>
+                      <Text
+                        size="sm"
+                        c={(r.failed_hosts || 0) > 0 ? 'red' : 'dimmed'}
+                      >
+                        {r.failed_hosts ?? 0}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text
+                        size="sm"
+                        c={(r.unreachable_hosts || 0) > 0 ? 'orange' : 'dimmed'}
+                      >
+                        {r.unreachable_hosts ?? 0}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      {r.check ? <Badge color="gray">check</Badge> : null}
+                    </Table.Td>
+                  </Table.Tr>
+                )}
+              />
             )}
+          </Card>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="changes" pt="md">
+          <TaskChangesTab
+            project={project}
+            playbook={playbook}
+            runHref={runHref}
           />
-        )}
-      </Card>
+        </Tabs.Panel>
+      </Tabs>
     </Stack>
   )
 }

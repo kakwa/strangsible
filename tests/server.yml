@@ -40,7 +40,7 @@ schedule: "@every 1m"
 # resolves against the directory the server was started from, so start
 # the server from the repository root:
 database:
-  dsn: postgres://postgres@127.0.0.1:5432/strangsible
+  dsn: postgres://postgres@127.0.0.1:15432/strangsible
   # dsn: tests/strangsible-test.db
 
 # How many worker child processes to spawn per project for running

@@ -29,6 +29,7 @@ type ServerConfig struct {
 	Workers        int               `yaml:"workers,omitempty"`
 	Workdir        string            `yaml:"workdir,omitempty"`
 	ProblemDocsURL string            `yaml:"problem_docs_url,omitempty"`
+	WebhookURL     string            `yaml:"webhook_url,omitempty"`
 	AuthDisable    bool              `yaml:"auth_disable,omitempty"`
 	Auth           AuthConfig        `yaml:"auth,omitempty"`
 	Encryption     EncryptionConfig  `yaml:"encryption,omitempty"`
@@ -220,6 +221,12 @@ func (s *ServerConfig) validate() error {
 	}
 	if u, err := url.Parse(s.ProblemDocsURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("server: problem_docs_url %q must be an http(s) URL", s.ProblemDocsURL)
+	}
+	if raw := strings.TrimSpace(s.WebhookURL); raw != "" {
+		s.WebhookURL = strings.TrimRight(raw, "/")
+		if u, err := url.Parse(s.WebhookURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return fmt.Errorf("server: webhook_url %q must be an http(s) URL", s.WebhookURL)
+		}
 	}
 	if strings.TrimSpace(s.Database.DSN) == "" {
 		return errors.New("server: database.dsn is required")

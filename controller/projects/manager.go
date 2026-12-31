@@ -148,7 +148,7 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	// back: the old playbook list is kept, so a bad push cannot empty the project.
 	t, err := m.loadTarget(ctx, name, m.refOf(name))
 	if err != nil {
-		m.logger.Errorw("reload .strangsible.yml after sync failed", "project", name, "error", err)
+		m.logger.Warnw("reload .strangsible.yml after sync failed", "project", name, "error", err)
 		return rev, changed, err
 	}
 	m.mu.Lock()
@@ -175,7 +175,7 @@ func (m *Manager) Reload() error {
 		cancel()
 		lock.Unlock()
 		if err != nil {
-			m.logger.Errorw("reload .strangsible.yml failed", "project", name, "error", err)
+			m.logger.Warnw("reload .strangsible.yml failed", "project", name, "error", err)
 			if firstErr == nil {
 				firstErr = err
 			}

@@ -624,6 +624,8 @@ func (b *stubBackend) EnqueueRun(_ context.Context, project, pb string, _ uuid.U
 	return "1", nil
 }
 
+func (b *stubBackend) CancelJob(_ context.Context, _ int64) error { return nil }
+
 func (b *stubBackend) CancelStale(_ context.Context, maxAge time.Duration) (int64, error) {
 	b.staleCall++
 	b.staleMax = maxAge

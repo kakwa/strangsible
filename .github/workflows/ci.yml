@@ -12,7 +12,7 @@ jobs:
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
-      STRANGSIBLE_TEST_DSN: postgres://postgres@127.0.0.1:5432/postgres
+      STRANGSIBLE_TEST_DSN: postgres://postgres@127.0.0.1:15432/postgres
       # The live LDAP suites (auth package, api login/ldap) run against the
       # compose stack's directory: plain LDAP on 1389, LDAPS on 1636 with the
       # repo's test CA. Absolute path because ginkgo -r runs each package

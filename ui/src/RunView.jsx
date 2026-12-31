@@ -15,6 +15,7 @@ import {
 } from '@mantine/core'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
+  apiJSON,
   asArray,
   parseJSON,
   readJSON,
@@ -66,6 +67,8 @@ export function RunView({ project, playbooks, loading, onBack }) {
   const [expandedID, setExpandedID] = useState(null)
   const [rawLogsOpen, setRawLogsOpen] = useState(false)
   const [streaming, setStreaming] = useState(false)
+  const [canceling, setCanceling] = useState(false)
+  const [cancelError, setCancelError] = useState(null)
 
   useEffect(() => {
     setRun(null)
@@ -76,6 +79,8 @@ export function RunView({ project, playbooks, loading, onBack }) {
     setExpandedID(null)
     setRawLogsOpen(false)
     setStreaming(false)
+    setCanceling(false)
+    setCancelError(null)
     if (loading || !project || !scope || !runID) return undefined
     let active = true
     let source = null
@@ -249,6 +254,27 @@ export function RunView({ project, playbooks, loading, onBack }) {
   const toggleExpanded = (id) =>
     setExpandedID((current) => (current === id ? null : id))
 
+  const cancelRun = async () => {
+    setCanceling(true)
+    setCancelError(null)
+    try {
+      const updated = await apiJSON(
+        `${runApiPath(project, scope, host, runID)}/cancel`,
+        { method: 'POST' },
+      )
+      if (updated && typeof updated === 'object') {
+        setRun((prev) =>
+          prev ? { ...prev, ...updated, current_task: '' } : updated,
+        )
+      }
+      setStreaming(false)
+    } catch (err) {
+      setCancelError(err?.message || 'Could not cancel run')
+    } finally {
+      setCanceling(false)
+    }
+  }
+
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
       <Card withBorder>
@@ -269,14 +295,27 @@ export function RunView({ project, playbooks, loading, onBack }) {
               </Badge>
             )}
           </Group>
-          <Text
-            size="sm"
-            c="dimmed"
-            onClick={onBack}
-            style={{ cursor: 'pointer' }}
-          >
-            {host ? '← back to host' : '← back to playbooks'}
-          </Text>
+          <Group gap="sm">
+            {isActiveRunState(state) && (
+              <Button
+                size="xs"
+                color="red"
+                variant="light"
+                loading={canceling}
+                onClick={cancelRun}
+              >
+                Cancel run
+              </Button>
+            )}
+            <Text
+              size="sm"
+              c="dimmed"
+              onClick={onBack}
+              style={{ cursor: 'pointer' }}
+            >
+              {host ? '← back to host' : '← back to playbooks'}
+            </Text>
+          </Group>
         </Group>
         <Group gap="xl" mt="md" wrap="wrap">
           <Text size="sm">Started: {fmtTime(run.started_at)}</Text>
@@ -336,6 +375,12 @@ export function RunView({ project, playbooks, loading, onBack }) {
             />
           </Modal>
         </>
+      )}
+
+      {cancelError && (
+        <Alert color="red" title="Could not cancel run">
+          {cancelError}
+        </Alert>
       )}
 
       {error && (

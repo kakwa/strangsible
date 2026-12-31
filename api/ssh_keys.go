@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/kakwa/strangsible/model"
@@ -18,6 +19,7 @@ type sshKeyCreateRequest struct {
 type sshKeyInfo struct {
 	Name        string `json:"name"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	FromConfig  bool   `json:"from_config,omitempty"`
 }
 
 // sshKeyFingerprint parses stored key material, returning the SHA256 fingerprint
@@ -61,6 +63,7 @@ func (s *Server) ListSSHKeys(c *echo.Context) error {
 		items = append(items, sshKeyInfo{
 			Name:        k.Name,
 			Fingerprint: sshKeyFingerprint(k.PrivateKey, k.Passphrase),
+			FromConfig:  k.FromConfig,
 		})
 	}
 	return writePage(c, items, defaultListLimit, func(i sshKeyInfo) string { return i.Name })
@@ -133,6 +136,9 @@ func (s *Server) DeleteSSHKey(c *echo.Context) error {
 		return err
 	}
 	if err := s.ctl.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
+		if errors.Is(err, store.ErrManagedByConfig) {
+			return probManagedByConfig.new(err)
+		}
 		return mapErr(err, store.ErrNotFound, probUnknownSSHKey.new(c.Param("name")))
 	}
 	return c.NoContent(http.StatusNoContent)

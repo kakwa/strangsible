@@ -129,7 +129,7 @@ func (s *Server) RunPlaybook(req protocol.RunArgs, onEvent func(protocol.StreamE
 		if reply.DisplayTail != "" {
 			fields = append(fields, "display_tail", reply.DisplayTail)
 		}
-		s.logger.Errorw("worker playbook failed", fields...)
+		s.logger.Warnw("worker playbook failed", fields...)
 	} else {
 		s.logger.Infow("worker playbook finished", fields...)
 	}

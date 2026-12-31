@@ -12,9 +12,8 @@
 #     started or stopped.
 #   * Otherwise the environment is derived locally:
 #       - PostgreSQL: a server reachable with trust auth as user "postgres"
-#         on 127.0.0.1:5432 (for example the system postgres, or the compose
-#         postgres if it is already up) is reused; otherwise the compose
-#         stack's postgres is started.
+#         on 127.0.0.1:15432 (for example the compose postgres if it is already
+#         up) is reused; otherwise the compose stack's postgres is started.
 #       - LDAP and Keycloak: always the compose stack's services, started if
 #         not already up; the live authentication suites are pointed at them
 #         through STRANGSIBLE_TEST_LDAP_URL, STRANGSIBLE_TEST_LDAP_CA_FILE and
@@ -65,10 +64,10 @@ trap cleanup EXIT
 # --- PostgreSQL ---------------------------------------------------------
 # Reuse a locally reachable server (trust auth as "postgres", the same
 # assumption the compose stack and CI make); start the compose postgres
-# only when nothing answers on 127.0.0.1:5432.
+# only when nothing answers on 127.0.0.1:15432.
 use_stack_postgres=0
 if ! command -v psql >/dev/null 2>&1 \
-    || ! psql "host=127.0.0.1 port=5432 user=postgres dbname=postgres" -tAc 'select 1' >/dev/null 2>&1; then
+    || ! psql "host=127.0.0.1 port=15432 user=postgres dbname=postgres" -tAc 'select 1' >/dev/null 2>&1; then
     use_stack_postgres=1
 fi
 
@@ -100,7 +99,7 @@ case "$(compose ps -q keycloak 2>/dev/null | tr -d '[:space:]')" in
     ;;
 esac
 
-export STRANGSIBLE_TEST_DSN='postgres://postgres@127.0.0.1:5432/postgres'
+export STRANGSIBLE_TEST_DSN='postgres://postgres@127.0.0.1:15432/postgres'
 export STRANGSIBLE_TEST_LDAP_URL='ldap://127.0.0.1:1389'
 export STRANGSIBLE_TEST_KEYCLOAK_URL='http://127.0.0.1:10443'
 

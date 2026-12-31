@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Code,
@@ -12,6 +13,7 @@ import {
   Text,
   Textarea,
   Title,
+  Tooltip,
 } from '@mantine/core'
 import { apiJSON, asArray, projectPath } from './api'
 import { ResourceTable } from './ResourceTable'
@@ -82,7 +84,14 @@ export function SSHKeysList({ project }) {
           renderRow={(key) => (
             <Table.Tr key={key.name}>
               <Table.Td>
-                <Code>{key.name}</Code>
+                <Group gap="xs">
+                  <Code>{key.name}</Code>
+                  {key.from_config && (
+                    <Badge size="xs" variant="light" color="gray">
+                      Config
+                    </Badge>
+                  )}
+                </Group>
               </Table.Td>
               <Table.Td>
                 <Text size="xs" ff="monospace">
@@ -90,15 +99,23 @@ export function SSHKeysList({ project }) {
                 </Text>
               </Table.Td>
               <Table.Td>
-                <Button
-                  size="xs"
-                  color="red"
-                  variant="light"
-                  loading={busy === key.name}
-                  onClick={() => remove(key.name)}
-                >
-                  Delete
-                </Button>
+                {key.from_config ? (
+                  <Tooltip label="Managed by configuration file">
+                    <Button size="xs" color="red" variant="light" disabled>
+                      Delete
+                    </Button>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    size="xs"
+                    color="red"
+                    variant="light"
+                    loading={busy === key.name}
+                    onClick={() => remove(key.name)}
+                  >
+                    Delete
+                  </Button>
+                )}
               </Table.Td>
             </Table.Tr>
           )}

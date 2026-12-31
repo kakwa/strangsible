@@ -1912,6 +1912,98 @@ function handleApi(req, res, url) {
     return json(res, 405, { error: 'method not allowed' })
   }
 
+  // Project-scoped webhook events.
+  const hookEvents = p.match(/^\/api\/v1\/projects\/([^/]+)\/hook\/events$/)
+  if (hookEvents && req.method === 'GET') {
+    const project = decodeURIComponent(hookEvents[1])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
+    }
+    return json(
+      res,
+      200,
+      paged(url, [
+        {
+          id: 2,
+          branch: 'main',
+          rev: 'abc1234567890def',
+          changed: true,
+          status: 'ok',
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 1,
+          branch: 'dev',
+          rev: '',
+          changed: false,
+          status: 'error',
+          error: 'git fetch failed',
+          created_at: new Date(Date.now() - 60000).toISOString(),
+        },
+      ]),
+    )
+  }
+
+  // Playbook / host task changes.
+  const pbChanges = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/playbooks\/([^/]+)(?:\/hosts\/([^/]+))?\/changes$/,
+  )
+  if (pbChanges && req.method === 'GET') {
+    const project = decodeURIComponent(pbChanges[1])
+    const host = pbChanges[3] ? decodeURIComponent(pbChanges[3]) : ''
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
+    }
+    const taskFilter = (url.searchParams.get('task') || '').toLowerCase()
+    const baseTime = Date.now()
+    let items = [
+      {
+        id: 103,
+        run_id: '00000000-0000-0000-0000-000000000003',
+        project,
+        host: host || 'web1.example.com',
+        task: 'Install nginx',
+        status: 'changed',
+        diff: '+nginx',
+        finished_at: new Date(baseTime).toISOString(),
+      },
+      {
+        id: 102,
+        run_id: '00000000-0000-0000-0000-000000000002',
+        project,
+        host: host || 'web1.example.com',
+        task: 'Install nginx',
+        status: 'changed',
+        diff: '+nginx',
+        finished_at: new Date(baseTime - 60000).toISOString(),
+      },
+      {
+        id: 101,
+        run_id: '00000000-0000-0000-0000-000000000001',
+        project,
+        host: host || 'web2.example.com',
+        task: 'Install nginx',
+        status: 'changed',
+        diff: '+nginx',
+        finished_at: new Date(baseTime - 120000).toISOString(),
+      },
+      {
+        id: 100,
+        run_id: '00000000-0000-0000-0000-000000000001',
+        project,
+        host: host || 'web2.example.com',
+        task: 'Configure firewall',
+        status: 'changed',
+        diff: '+ufw',
+        finished_at: new Date(baseTime - 180000).toISOString(),
+      },
+    ]
+    if (taskFilter) {
+      items = items.filter((i) => i.task.toLowerCase().includes(taskFilter))
+    }
+    return json(res, 200, paged(url, items))
+  }
+
   // Project-scoped SSH private keys: list, store, delete.
   const sshKey = p.match(
     /^\/api\/v1\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/,

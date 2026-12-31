@@ -98,8 +98,9 @@ type enqueueCall struct {
 }
 
 type recordingEnqueuer struct {
-	calls []enqueueCall
-	err   error
+	calls    []enqueueCall
+	canceled []string
+	err      error
 }
 
 func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error) {
@@ -108,6 +109,11 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook stri
 		return "", e.err
 	}
 	return "job-1", nil
+}
+
+func (e *recordingEnqueuer) CancelRun(_ context.Context, jobID string) error {
+	e.canceled = append(e.canceled, jobID)
+	return e.err
 }
 
 func newRunTestServer(t GinkgoTInterface, st *store.DB, enq queue.RunEnqueuer) *api.Server {
@@ -410,5 +416,36 @@ var _ = Describe("Run Trigger Errors", func() {
 	It("returns the queue error on enqueue failure", func() {
 		failing := newRunTestServer(GinkgoT(), st, &recordingEnqueuer{err: errors.New("river down")})
 		Expect(postJSON(GinkgoT(), failing, siteRunsPath, `{}`, nil).Code).To(Equal(http.StatusInternalServerError))
+	})
+})
+
+var _ = Describe("Run Cancel", func() {
+	It("cancels a queued run, notifies the queue, and rejects cancelling a completed run", func() {
+		st := testutil.OpenDB(GinkgoT(), "api-cancel-run")
+		GinkgoT().Cleanup(func() { _ = st.Close() })
+		enq := &recordingEnqueuer{}
+		s := newRunTestServer(GinkgoT(), st, enq)
+
+		var triggered struct {
+			RunID uuid.UUID `json:"run_id"`
+		}
+		trigRec := postJSON(GinkgoT(), s, siteRunsPath, `{}`, nil)
+		Expect(trigRec.Code).To(Equal(http.StatusAccepted))
+		Expect(json.NewDecoder(trigRec.Body).Decode(&triggered)).To(Succeed())
+
+		var canceled struct {
+			State    string `json:"state"`
+			Canceled bool   `json:"canceled"`
+		}
+		cancelPath := siteRunsPath + "/" + triggered.RunID.String() + "/cancel"
+		cancelRec := postJSON(GinkgoT(), s, cancelPath, `{}`, nil)
+		Expect(cancelRec.Code).To(Equal(http.StatusOK))
+		Expect(json.NewDecoder(cancelRec.Body).Decode(&canceled)).To(Succeed())
+		Expect(canceled.State).To(Equal(store.RunStateCancelled))
+		Expect(canceled.Canceled).To(BeTrue())
+		Expect(enq.canceled).To(Equal([]string{"job-1"}))
+
+		// Cancelling an already-cancelled run returns 409 Conflict.
+		Expect(postJSON(GinkgoT(), s, cancelPath, `{}`, nil).Code).To(Equal(http.StatusConflict))
 	})
 })

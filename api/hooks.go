@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/kakwa/strangsible/controller/projects"
+	"github.com/kakwa/strangsible/model"
 	"github.com/labstack/echo/v5"
 )
 
@@ -49,6 +50,22 @@ func (s *Server) Hook(c *echo.Context) error {
 	}
 	project := c.Param("project")
 	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), project, req.Branch)
+	if s.ctl.Store != nil {
+		if projectID, idErr := s.ctl.Store.ProjectID(r.Context(), project); idErr == nil {
+			ev := store.WebhookEventRecord{
+				ProjectID: projectID,
+				Branch:    req.Branch,
+				Rev:       rev,
+				Changed:   changed,
+				Status:    "ok",
+			}
+			if err != nil {
+				ev.Status = "error"
+				ev.Error = err.Error()
+			}
+			_ = s.ctl.Store.RecordWebhookEvent(r.Context(), ev)
+		}
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, projects.ErrUnknownTarget):
@@ -63,4 +80,33 @@ func (s *Server) Hook(c *echo.Context) error {
 		s.ctl.Applier.UpdateProjects(s.ctl.Syncer.Projects())
 	}
 	return c.JSON(http.StatusOK, syncResponse{Project: project, Rev: rev, Changed: changed})
+}
+
+// ListWebhookEvents godoc
+//
+// @ID      get_projects_project_hook_events
+// @Summary List recent git sync webhook events for a project
+// @Tags    projects
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} listPage[store.WebhookEventRecord] "Webhook events"
+// @Failure 400 {object} apiError "invalid limit or cursor"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 404 {object} apiError "unknown project"
+// @Router  /api/v1/projects/{project}/hook/events [get]
+func (s *Server) ListWebhookEvents(c *echo.Context) error {
+	r := c.Request()
+	id, err := s.requireProjectID(c)
+	if err != nil {
+		return err
+	}
+	events, err := s.ctl.Store.ListWebhookEvents(r.Context(), id, 100)
+	if err != nil {
+		return probInternal.new(err)
+	}
+	return writePage(c, events, defaultListLimit, func(ev store.WebhookEventRecord) uint64 { return ev.ID })
 }

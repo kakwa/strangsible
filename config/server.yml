@@ -41,6 +41,10 @@ workdir: /var/lib/strangsible/workdir/
 # (default: the strangsible public doc).
 #problem_docs_url: https://example.com/strangsible/problems.md
 
+# External base URL used to build project webhook URLs shown in the UI
+# (default: the browser's current origin).
+#webhook_url: https://strangsible.example.com
+
 # Disable auth (Do not leave that on the internet).
 #auth_disable: true
 

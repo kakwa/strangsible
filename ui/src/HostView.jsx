@@ -20,6 +20,7 @@ import { fmtAgo, fmtTime, parseFacts } from './format'
 import { RefreshButton } from './RefreshButton'
 import { ResourceTable } from './ResourceTable'
 import { StatusBadge } from './StatusBadge'
+import { TaskChangesTab } from './TaskChangesTab'
 import { TextLink } from './TextLink'
 import { useAction } from './useAction'
 
@@ -198,6 +199,7 @@ export function HostView({
       >
         <Tabs.List>
           <Tabs.Tab value="runs">Playbook Runs</Tabs.Tab>
+          <Tabs.Tab value="changes">Last Changes</Tabs.Tab>
           <Tabs.Tab value="facts">Ansible Facts</Tabs.Tab>
         </Tabs.List>
 
@@ -290,6 +292,15 @@ export function HostView({
               )}
             />
           </Card>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="changes" pt="md">
+          <TaskChangesTab
+            project={project}
+            playbook={playbook}
+            host={host}
+            runHref={runHref}
+          />
         </Tabs.Panel>
 
         <Tabs.Panel value="facts" pt="md" style={{ flex: 1, minHeight: 0 }}>

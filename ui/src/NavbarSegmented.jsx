@@ -8,6 +8,7 @@ import {
   IconLock,
   IconLogout,
   IconServer2,
+  IconWebhook,
 } from '@tabler/icons-react'
 import { NativeSelect, Stack, UnstyledButton } from '@mantine/core'
 import classes from './NavbarSegmented.module.css'
@@ -20,6 +21,7 @@ const sections = [
   { icon: IconFingerprint, label: 'Host keys' },
   { icon: IconLock, label: 'Secrets' },
   { icon: IconKey, label: 'Tokens' },
+  { icon: IconWebhook, label: 'Webhooks' },
   { icon: IconApi, label: 'API' },
 ]
 

@@ -157,6 +157,7 @@ func withTestOnly() OpenOption {
 // backend is the common surface of the PostgreSQL and SQLite River clients.
 type backend interface {
 	EnqueueRun(context.Context, string, string, uuid.UUID, bool) (string, error)
+	CancelJob(context.Context, int64) error
 	CancelStale(context.Context, time.Duration) (int64, error)
 	AddPeriodicJob(*river.PeriodicJob) (rivertype.PeriodicJobHandle, error)
 	RemovePeriodicJob(rivertype.PeriodicJobHandle)
@@ -451,6 +452,14 @@ func (b *riverBackend[TTx]) EnqueueRun(ctx context.Context, project, pb string, 
 	return strconv.FormatInt(res.Job.ID, 10), nil
 }
 
+func (b *riverBackend[TTx]) CancelJob(ctx context.Context, jobID int64) error {
+	_, err := b.client.JobCancel(ctx, jobID)
+	if errors.Is(err, river.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // CancelStale cancels available/retryable playbook jobs older than maxAge.
 func (b *riverBackend[TTx]) CancelStale(ctx context.Context, maxAge time.Duration) (int64, error) {
 	cutoff := time.Now().Add(-maxAge)
@@ -499,6 +508,15 @@ func (b *riverBackend[TTx]) Close()                          { b.close() }
 // database unique constraint guarantees at most one active job per (project, playbook) pair across all servers.
 func (c *Client) EnqueueRun(ctx context.Context, project, pb string, runID uuid.UUID, check bool) (string, error) {
 	return c.backend.EnqueueRun(ctx, project, pb, runID, check)
+}
+
+// CancelRun cancels a queued or running River job by its string job ID.
+func (c *Client) CancelRun(ctx context.Context, jobID string) error {
+	id, err := strconv.ParseInt(strings.TrimSpace(jobID), 10, 64)
+	if err != nil {
+		return fmt.Errorf("riverqueue: invalid job ID %q: %w", jobID, err)
+	}
+	return c.backend.CancelJob(ctx, id)
 }
 
 // AddPeriodicJob registers a periodic job on River's leader-elected scheduler.

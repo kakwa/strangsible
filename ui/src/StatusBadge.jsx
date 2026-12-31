@@ -26,10 +26,10 @@ export const TASK_STATUSES = [
   'rescued',
 ]
 
-// Default task filter: show the actionable outcomes by default. "All" in the
+// Default task filter: show every status except skipped. "All" in the
 // UI selects every status present in the run.
 export function defaultTaskStatuses() {
-  return new Set(['ok', 'failed', 'changed'])
+  return new Set(TASK_STATUSES.filter((status) => status !== 'skipped'))
 }
 
 export function StatusBadge({ status }) {

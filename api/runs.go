@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/controller"
@@ -89,6 +90,98 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 		Limit:    req.Limit,
 	})
 }
+
+// cancelRun cancels a queued or running run, asking the queue to cancel its
+// River job (if any) and marking the run cancelled in the store.
+func (s *Server) cancelRun(c *echo.Context, host string) error {
+	run, err := s.scopedRunDetail(c, host)
+	if err != nil {
+		return err
+	}
+	if isTerminalRunState(run.State) {
+		return probConflict.new(fmt.Sprintf("run %s is already %s", run.ID, run.State))
+	}
+	if run.JobID != "" {
+		if canceler, ok := s.ctl.Enqueuer.(queue.RunCanceler); ok {
+			if err := canceler.CancelRun(c.Request().Context(), run.JobID); err != nil {
+				return probInternal.new(err)
+			}
+		}
+	}
+	now := time.Now().UTC()
+	run.State = store.RunStateCancelled
+	run.Canceled = true
+	if run.FinishedAt.IsZero() {
+		run.FinishedAt = now
+	}
+	if !run.StartedAt.IsZero() && run.DurationMS == 0 {
+		run.DurationMS = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	}
+	if err := s.ctl.Store.UpdateRun(c.Request().Context(), run); err != nil {
+		return mapErr(err, store.ErrNotFound, probUnknownRun.new(fmt.Sprintf("unknown run %s", run.ID)))
+	}
+	return c.JSON(http.StatusOK, newRunMeta(run))
+}
+
+// CancelProjectRun godoc
+//
+// @ID      post_projects_project_runs_run_cancel
+// @Summary Cancel an in-flight run of a project
+// @Tags    runs
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project name"
+// @Param   run path string true "Run ID"
+// @Success 200 {object} runMeta "Cancelled run metadata"
+// @Failure 400 {object} apiError "invalid run ID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "insufficient role"
+// @Failure 404 {object} apiError "unknown project or run"
+// @Failure 409 {object} apiError "run is already finished"
+// @Router  /api/v1/projects/{project}/runs/{run}/cancel [post]
+func (s *Server) CancelProjectRun(c *echo.Context) error { return s.cancelRun(c, "") }
+
+// CancelPlaybookRun godoc
+//
+// @ID      post_projects_project_playbooks_playbook_runs_run_cancel
+// @Summary Cancel an in-flight run of a playbook
+// @Tags    runs
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project name"
+// @Param   playbook path string true "Playbook name"
+// @Param   run path string true "Run ID"
+// @Success 200 {object} runMeta "Cancelled run metadata"
+// @Failure 400 {object} apiError "invalid run ID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "insufficient role"
+// @Failure 404 {object} apiError "unknown project, playbook or run"
+// @Failure 409 {object} apiError "run is already finished"
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/cancel [post]
+func (s *Server) CancelPlaybookRun(c *echo.Context) error { return s.cancelRun(c, "") }
+
+// CancelHostRun godoc
+//
+// @ID      post_projects_project_playbooks_playbook_hosts_host_runs_run_cancel
+// @Summary Cancel an in-flight run of a host
+// @Tags    runs
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project name"
+// @Param   playbook path string true "Playbook name"
+// @Param   host path string true "Host name"
+// @Param   run path string true "Run ID"
+// @Success 200 {object} runMeta "Cancelled run metadata"
+// @Failure 400 {object} apiError "invalid run ID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "insufficient role"
+// @Failure 404 {object} apiError "unknown project, playbook, host or run"
+// @Failure 409 {object} apiError "run is already finished"
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/cancel [post]
+func (s *Server) CancelHostRun(c *echo.Context) error { return s.cancelRun(c, c.Param("host")) }
 
 // scopedRunDetail loads one run, checks it belongs to the current project (and playbook
 // when :playbook is present), and — when host is set — requires a per-host result for host.
@@ -452,4 +545,69 @@ func (s *Server) PlaybookRunTasks(c *echo.Context) error {
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
 func (s *Server) HostRunTasks(c *echo.Context) error {
 	return s.runTasks(c, c.Param("host"))
+}
+
+func (s *Server) taskChanges(c *echo.Context, host string) error {
+	if _, err := s.requireProject(c); err != nil {
+		return err
+	}
+	r := c.Request()
+	project := c.Param("project")
+	playbook := c.Param("playbook")
+	taskFilter := r.URL.Query().Get("task")
+	changes, err := s.ctl.Store.TaskChanges(r.Context(), project, playbook, host, taskFilter, 500)
+	if err != nil {
+		return probInternal.new(err)
+	}
+	if changes == nil {
+		changes = []store.TaskRunRecord{}
+	}
+	return writePage(c, changes, defaultListLimit, func(task store.TaskRunRecord) uint64 { return task.ID })
+}
+
+// PlaybookChanges godoc
+//
+// @ID      get_playbooks_playbook_changes
+// @Summary Recent changed task results for one playbook
+// @Tags    runs
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
+// @Param   task query string false "Case-insensitive substring filter on task name"
+// @Param   limit query int false "Maximum number of task changes" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Task changes"
+// @Failure 400 {object} apiError "invalid limit or cursor"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 404 {object} apiError "unknown project"
+// @Failure 500 {object} apiError "store error"
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/changes [get]
+func (s *Server) PlaybookChanges(c *echo.Context) error {
+	return s.taskChanges(c, "")
+}
+
+// HostChanges godoc
+//
+// @ID      get_playbooks_playbook_hosts_host_changes
+// @Summary Recent changed task results for one host in a playbook
+// @Tags    hosts
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   playbook path string true "Playbook (job) name from .strangsible.yml"
+// @Param   host path string true "Inventory host name"
+// @Param   task query string false "Case-insensitive substring filter on task name"
+// @Param   limit query int false "Maximum number of task changes" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} listPage[store.TaskRunRecord] "Task changes"
+// @Failure 400 {object} apiError "invalid limit or cursor"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 404 {object} apiError "unknown project"
+// @Failure 500 {object} apiError "store error"
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/changes [get]
+func (s *Server) HostChanges(c *echo.Context) error {
+	return s.taskChanges(c, c.Param("host"))
 }

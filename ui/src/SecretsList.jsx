@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { IconLock } from '@tabler/icons-react'
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Code,
@@ -12,6 +13,7 @@ import {
   Table,
   Text,
   Title,
+  Tooltip,
 } from '@mantine/core'
 import { apiJSON, asArray, projectPath } from './api'
 import { fmtTime } from './format'
@@ -161,7 +163,14 @@ export function SecretsList({ project }) {
           renderRow={(secret) => (
             <Table.Tr key={secret.name}>
               <Table.Td>
-                <Code>{secret.name}</Code>
+                <Group gap="xs">
+                  <Code>{secret.name}</Code>
+                  {secret.from_config && (
+                    <Badge size="xs" variant="light" color="gray">
+                      Config
+                    </Badge>
+                  )}
+                </Group>
               </Table.Td>
               <Table.Td>
                 <Text size="sm" c="dimmed">
@@ -170,16 +179,24 @@ export function SecretsList({ project }) {
               </Table.Td>
               <Table.Td>
                 <Group gap="xs">
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="red"
-                    loading={busy === secret.name}
-                    disabled={busy !== null}
-                    onClick={() => remove(secret.name)}
-                  >
-                    Delete
-                  </Button>
+                  {secret.from_config ? (
+                    <Tooltip label="Managed by configuration file">
+                      <Button size="xs" variant="light" color="red" disabled>
+                        Delete
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      color="red"
+                      loading={busy === secret.name}
+                      disabled={busy !== null}
+                      onClick={() => remove(secret.name)}
+                    >
+                      Delete
+                    </Button>
+                  )}
                 </Group>
               </Table.Td>
             </Table.Tr>

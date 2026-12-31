@@ -566,7 +566,7 @@ var _ = Describe("server CLI helpers", func() {
 
 			srvPath := filepath.Join(dir, "server.yml")
 			Expect(os.WriteFile(srvPath, []byte(fmt.Sprintf(
-				"database:\n  dsn: %q\nencryption:\n  key: %s\nworkdir: %q\nsandbox:\n  enabled: false\n",
+				"listen_addr: \"127.0.0.1:0\"\ndatabase:\n  dsn: %q\nencryption:\n  key: %s\nworkdir: %q\nsandbox:\n  enabled: false\n",
 				filepath.Join(dir, "fail.db"), testEncKey, blocker,
 			)), 0o600)).To(Succeed())
 			projPath := filepath.Join(dir, "project.yml")
@@ -664,8 +664,8 @@ sandbox:
     auth_url: http://127.0.0.1:19999/auth
     token_url: http://127.0.0.1:19999/token
     user_info_url: http://127.0.0.1:19999/userinfo
-    redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
-`, addr, workdir, dbDSN, testEncKey, housekeepingYAML)), 0o600)).To(Succeed())
+    redirect_url: http://%s/api/v1/login/oauth2/callback
+`, addr, workdir, dbDSN, testEncKey, housekeepingYAML, addr)), 0o600)).To(Succeed())
 
 			// Provision a local admin account through the user CLI before booting serve.
 			_, _, err := runUserCmd(GinkgoT(),

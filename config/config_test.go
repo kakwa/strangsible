@@ -477,6 +477,24 @@ playbooks:
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("problem_docs_url"))
 	})
+
+	It("keeps an explicitly configured webhook_url and trims trailing slashes", func() {
+		serverPath, projectPath, err := writeTree("webhook_url: https://strangsible.example.com/\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.WebhookURL).To(Equal("https://strangsible.example.com"))
+	})
+
+	It("rejects a webhook_url that is not an http(s) URL", func() {
+		serverPath, projectPath, err := writeTree("webhook_url: not-a-url\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("webhook_url"))
+	})
 })
 
 var _ = Describe("TestLoadSandbox", func() {

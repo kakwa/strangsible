@@ -11,3 +11,8 @@ import (
 type RunEnqueuer interface {
 	EnqueueRun(ctx context.Context, project, playbook string, runID uuid.UUID, check bool) (string, error)
 }
+
+// RunCanceler cancels an in-flight River job by its job ID; implemented by Client.
+type RunCanceler interface {
+	CancelRun(ctx context.Context, jobID string) error
+}

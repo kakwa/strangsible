@@ -11,6 +11,10 @@ import (
 // ErrNotFound is returned by Store lookups when no record has that ID.
 var ErrNotFound = errors.New("record not found")
 
+// ErrManagedByConfig is returned when a mutation attempts to edit or delete a
+// resource that is managed by a configuration file.
+var ErrManagedByConfig = errors.New("resource is managed by configuration file")
+
 // Run states recorded while a run is in flight. Records without a state are
 // completed runs from earlier versions.
 const (

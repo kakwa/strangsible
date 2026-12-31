@@ -38,6 +38,7 @@ type HostKeyRecord struct {
 	Fingerprint string  `gorm:"size:255;not null"`
 	PublicKey   string  `gorm:"type:text;not null"`
 	Status      string  `gorm:"size:16;not null"`
+	FromConfig  bool    `gorm:"not null;default:false"`
 	FirstSeen   time.Time
 }
 
@@ -120,11 +121,12 @@ func (d *DB) syncGitHostKeys(tx *gorm.DB, projectID uint64, keys []cfg.GitHostKe
 			Fingerprint: ssh.FingerprintSHA256(pub),
 			PublicKey:   string(ssh.MarshalAuthorizedKey(pub)),
 			Status:      HostKeyApproved,
+			FromConfig:  true,
 			FirstSeen:   time.Now().UTC(),
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "host"}},
-			DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "public_key", "status"}),
+			DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "public_key", "status", "from_config"}),
 		}).Create(&record).Error; err != nil {
 			return fmt.Errorf("sync git host key %q: %w", key.Host, err)
 		}

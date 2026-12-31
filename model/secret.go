@@ -27,7 +27,8 @@ type SecretRecord struct {
 	// first; the last entry is current.
 	Value string `gorm:"type:text;not null"`
 	// Values is the decrypted value list, filled by the read paths; not a column.
-	Values []string `gorm:"-"`
+	Values     []string `gorm:"-"`
+	FromConfig bool     `gorm:"not null;default:false"`
 	// CreatedAt and UpdatedAt track when the secret was first stored and last updated.
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -107,6 +108,9 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 	if err != nil {
 		return SecretRecord{}, err
 	}
+	if secret.FromConfig {
+		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrManagedByConfig)
+	}
 	// Append the new values, skipping one equal to the current last.
 	merged := secret.Values
 	for _, v := range values {
@@ -131,8 +135,17 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name string, se
 }
 
 // DeleteSecret removes one secret by name from a project with its whole value
-// history; ErrNotFound when the project has no secret of that name.
+// history; ErrNotFound when the project has no secret of that name, or
+// ErrManagedByConfig when the secret comes from a configuration file.
 func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
+	secret, err := firstWhere[SecretRecord](d.gdb.WithContext(ctx),
+		fmt.Errorf("secret %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name)
+	if err != nil {
+		return err
+	}
+	if secret.FromConfig {
+		return fmt.Errorf("secret %q: %w", name, ErrManagedByConfig)
+	}
 	if err := deleteWhere[SecretRecord](d.gdb.WithContext(ctx),
 		fmt.Errorf("secret %q: %w", name, ErrNotFound), "project_id = ? AND name = ?", projectID, name); err != nil {
 		if errors.Is(err, ErrNotFound) {

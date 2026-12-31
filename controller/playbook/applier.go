@@ -170,7 +170,7 @@ func (a *Applier) Trigger(ctx context.Context, project, name string) error {
 		"file", pb.PlaybookPath(),
 	)
 	if err := a.runPlaybook(ctx, t, pb, pb.SSHKey()); err != nil {
-		a.logger.Errorw("playbook failed",
+		a.logger.Warnw("playbook failed",
 			"project", t.Name,
 			"playbook", pb.Name,
 			"error", err,
@@ -497,7 +497,7 @@ func (a *Applier) logTaskEvents(pb cfg.PlaybookConfig, runID uuid.UUID, tasks []
 			fields = append(fields, "error_logs", playbookLogsMarshaler(errs))
 		}
 		if failed {
-			a.logger.Errorw("playbook task applied", fields...)
+			a.logger.Warnw("playbook task applied", fields...)
 		} else {
 			a.logger.Infow("playbook task applied", fields...)
 		}
@@ -511,7 +511,7 @@ func (a *Applier) logTaskEvents(pb cfg.PlaybookConfig, runID uuid.UUID, tasks []
 			"event", entry.Event,
 			"message", entry.Message,
 		)
-		a.logger.Errorw("playbook error log", fields...)
+		a.logger.Warnw("playbook error log", fields...)
 	}
 }
 

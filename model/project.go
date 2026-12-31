@@ -12,13 +12,14 @@ import (
 // Project is the database counterpart of one project.yml entry, replaced from
 // the YAML at startup; the file stays the source of truth. Names are unique.
 type Project struct {
-	ID        uint64     `gorm:"primaryKey"`
-	Name      string     `gorm:"size:255;not null;uniqueIndex"`
-	Path      string     `gorm:"size:1024"`
-	Options   []byte     `gorm:"type:jsonb"`
-	Settings  []byte     `gorm:"type:jsonb"`
-	Schedule  string     `gorm:"size:255"`
-	Playbooks []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	ID         uint64     `gorm:"primaryKey"`
+	Name       string     `gorm:"size:255;not null;uniqueIndex"`
+	Path       string     `gorm:"size:1024"`
+	Options    []byte     `gorm:"type:jsonb"`
+	Settings   []byte     `gorm:"type:jsonb"`
+	Schedule   string     `gorm:"size:255"`
+	FromConfig bool       `gorm:"not null;default:false"`
+	Playbooks  []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
 
 func (Project) TableName() string { return "projects" }
@@ -35,9 +36,9 @@ func (d *DB) SyncProjects(ctx context.Context, projects []cfg.ProjectConfig) err
 			kept = append(kept, t.Name)
 		}
 		if len(kept) == 0 {
-			return tx.Where("1 = 1").Delete(&Project{}).Error
+			return tx.Where("from_config = ?", true).Delete(&Project{}).Error
 		}
-		return tx.Where("name NOT IN ?", kept).Delete(&Project{}).Error
+		return tx.Where("from_config = ? AND name NOT IN ?", true, kept).Delete(&Project{}).Error
 	})
 }
 
@@ -65,7 +66,7 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		project = Project{Name: t.Name, Path: t.Path, Options: optionsB,
-			Settings: settingsB, Schedule: t.Schedule,
+			Settings: settingsB, Schedule: t.Schedule, FromConfig: true,
 		}
 		if err := tx.Create(&project).Error; err != nil {
 			return fmt.Errorf("insert project %q: %w", t.Name, err)
@@ -75,7 +76,7 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	default:
 		if err := tx.Model(&project).Updates(map[string]any{
 			"path": t.Path, "options": optionsB,
-			"settings": settingsB, "schedule": t.Schedule,
+			"settings": settingsB, "schedule": t.Schedule, "from_config": true,
 		}).Error; err != nil {
 			return fmt.Errorf("update project %q: %w", t.Name, err)
 		}
@@ -98,13 +99,13 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 // longer configures, so a reload cannot leave stale playbooks behind.
 func deleteStalePlaybooks(tx *gorm.DB, projectID uint64, playbooks []cfg.PlaybookConfig) error {
 	if len(playbooks) == 0 {
-		return tx.Where("project_id = ?", projectID).Delete(&Playbook{}).Error
+		return tx.Where("project_id = ? AND from_config = ?", projectID, true).Delete(&Playbook{}).Error
 	}
 	names := make([]string, 0, len(playbooks))
 	for _, pb := range playbooks {
 		names = append(names, pb.Name)
 	}
-	return tx.Where("project_id = ? AND name NOT IN ?", projectID, names).Delete(&Playbook{}).Error
+	return tx.Where("project_id = ? AND from_config = ? AND name NOT IN ?", projectID, true, names).Delete(&Playbook{}).Error
 }
 
 // ProjectID resolves a project name to the ID of its row. An unknown

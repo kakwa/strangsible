@@ -615,4 +615,119 @@ var _ = Describe("RecordTaskRun and incremental streaming", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cleared).To(BeEmpty())
 	})
+
+	It("protects config-managed SSH keys and secrets from edit/delete", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "from_config.db"))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+
+		Expect(db.SyncProjects(ctx, []cfg.ProjectConfig{{
+			Name: "cfgproj",
+			Playbooks: []cfg.PlaybookConfig{
+				{Name: "site", Inventory: "inv.ini"},
+			},
+			SSHKeys: []cfg.SSHKeySpec{
+				{Name: "cfg-key", PrivateKey: "dummy-pem"},
+			},
+		}})).To(Succeed())
+
+		pid, err := db.ProjectID(ctx, "cfgproj")
+		Expect(err).NotTo(HaveOccurred())
+
+		keys, err := db.ListSSHKeys(ctx, pid)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(keys).To(HaveLen(1))
+		Expect(keys[0].FromConfig).To(BeTrue())
+
+		Expect(db.DeleteSSHKey(ctx, pid, "cfg-key")).To(MatchError(ErrManagedByConfig))
+
+		// API-added key can be deleted normally.
+		Expect(db.AddSSHKey(ctx, SSHKeyRecord{
+			ProjectID: pid, Name: "api-key", PrivateKey: "dummy-pem-2",
+		})).To(Succeed())
+		Expect(db.DeleteSSHKey(ctx, pid, "api-key")).To(Succeed())
+
+		// Config-managed secret cannot be updated or deleted.
+		Expect(db.AddSecret(ctx, SecretRecord{
+			ProjectID: pid, Name: "cfg-secret", Values: []string{"v1"}, FromConfig: true,
+		})).To(Succeed())
+		_, err = db.UpdateSecret(ctx, pid, "cfg-secret", nil, []string{"v2"})
+		Expect(err).To(MatchError(ErrManagedByConfig))
+		Expect(db.DeleteSecret(ctx, pid, "cfg-secret")).To(MatchError(ErrManagedByConfig))
+	})
+
+	It("queries TaskChanges with host and task name filters", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "changes.db"))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+
+		Expect(db.SyncProjects(ctx, []cfg.ProjectConfig{{
+			Name:      "home",
+			Playbooks: []cfg.PlaybookConfig{{Name: "site", Inventory: "inv.ini"}},
+		}})).To(Succeed())
+
+		run := &RunRecord{
+			Project: "home", Playbook: "site", State: RunStateRunning,
+		}
+		Expect(db.CreateRun(ctx, run)).To(Succeed())
+
+		t1 := time.Now().UTC().Truncate(time.Second)
+		_, err = db.RecordTaskRun(ctx, run.ID, "home", "site", TaskRunRecord{
+			Host: "web1", Task: "Install Nginx", Status: "changed", Diff: "+nginx", FinishedAt: t1,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.RecordTaskRun(ctx, run.ID, "home", "site", TaskRunRecord{
+			Host: "web2", Task: "Configure Firewall", Status: "changed", Diff: "+ufw", FinishedAt: t1.Add(time.Second),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.RecordTaskRun(ctx, run.ID, "home", "site", TaskRunRecord{
+			Host: "web1", Task: "Check status", Status: "ok", FinishedAt: t1.Add(2 * time.Second),
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		all, err := db.TaskChanges(ctx, "home", "site", "", "", 50)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+		Expect(all[0].Task).To(Equal("Configure Firewall"))
+		Expect(all[1].Task).To(Equal("Install Nginx"))
+
+		byHost, err := db.TaskChanges(ctx, "home", "site", "web1", "", 50)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(byHost).To(HaveLen(1))
+		Expect(byHost[0].Host).To(Equal("web1"))
+
+		byTask, err := db.TaskChanges(ctx, "home", "site", "", "nginx", 50)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(byTask).To(HaveLen(1))
+		Expect(byTask[0].Task).To(Equal("Install Nginx"))
+	})
+
+	It("records and lists webhook events newest first", func() {
+		ctx := context.Background()
+		db, err := Open(ctx, filepath.Join(GinkgoT().TempDir(), "webhooks.db"))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+
+		Expect(db.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "gitproj"}})).To(Succeed())
+		pid, err := db.ProjectID(ctx, "gitproj")
+		Expect(err).NotTo(HaveOccurred())
+
+		t1 := time.Now().UTC().Truncate(time.Second)
+		Expect(db.RecordWebhookEvent(ctx, WebhookEventRecord{
+			ProjectID: pid, Branch: "main", Rev: "abc123", Changed: true, Status: "ok", CreatedAt: t1,
+		})).To(Succeed())
+		Expect(db.RecordWebhookEvent(ctx, WebhookEventRecord{
+			ProjectID: pid, Branch: "dev", Status: "error", Error: "fetch failed", CreatedAt: t1.Add(time.Second),
+		})).To(Succeed())
+
+		events, err := db.ListWebhookEvents(ctx, pid, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).To(HaveLen(2))
+		Expect(events[0].Status).To(Equal("error"))
+		Expect(events[0].Error).To(Equal("fetch failed"))
+		Expect(events[1].Status).To(Equal("ok"))
+		Expect(events[1].Rev).To(Equal("abc123"))
+	})
 })

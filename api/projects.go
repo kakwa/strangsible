@@ -2,7 +2,9 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
@@ -15,9 +17,10 @@ type projectInfo struct {
 }
 
 type projectDetailResponse struct {
-	Name      string            `json:"name"`
-	Playbooks []playbookInfo    `json:"playbooks"`
-	Links     map[string]string `json:"links"`
+	Name       string            `json:"name"`
+	Playbooks  []playbookInfo    `json:"playbooks"`
+	Links      map[string]string `json:"links"`
+	WebhookURL string            `json:"webhook_url,omitempty"`
 }
 
 // projectByName resolves a project by its globally unique name.
@@ -109,9 +112,14 @@ func (s *Server) GetProject(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	var webhookURL string
+	if s.cfg != nil && strings.TrimSpace(s.cfg.WebhookURL) != "" {
+		webhookURL = strings.TrimRight(strings.TrimSpace(s.cfg.WebhookURL), "/") + "/api/v1/projects/" + url.PathEscape(t.Name) + "/hook"
+	}
 	return c.JSON(http.StatusOK, projectDetailResponse{
-		Name:      t.Name,
-		Playbooks: playbookInfos(t.Playbooks),
+		Name:       t.Name,
+		Playbooks:  playbookInfos(t.Playbooks),
+		WebhookURL: webhookURL,
 		Links: map[string]string{ //nolint:gosec // G101: keys are link labels, not credentials
 			"hosts":     "/api/v1/projects/" + t.Name + "/hosts",
 			"playbooks": "/api/v1/projects/" + t.Name + "/playbooks",
