@@ -51,10 +51,10 @@ func (m MergeMode) OrDefault() MergeMode {
 
 // SSHMergeModes: merge mode policy per ssh category.
 type SSHMergeModes struct {
-	KnownHostKeys MergeMode `yaml:"known_host_keys,omitempty"`
-	StaticKeys    MergeMode `yaml:"static_keys,omitempty"`
-	UserCAs       MergeMode `yaml:"user_cas,omitempty"`
-	HostCAs       MergeMode `yaml:"host_cas,omitempty"`
+	KnownHostKeys MergeMode `yaml:"known_host_keys,omitempty" validate:"omitempty,oneof=merge override"`
+	StaticKeys    MergeMode `yaml:"static_keys,omitempty" validate:"omitempty,oneof=merge override"`
+	UserCAs       MergeMode `yaml:"user_cas,omitempty" validate:"omitempty,oneof=merge override"`
+	HostCAs       MergeMode `yaml:"host_cas,omitempty" validate:"omitempty,oneof=merge override"`
 }
 
 // ProjectSSHConfig holds all the SSH settings for git sync & hosts authentication
@@ -69,8 +69,8 @@ type ProjectSSHConfig struct {
 // ProjectSpec is one project.yml entry. It points at the directory of an
 // Ansible project, which must contain a .strangsible.yml with named playbooks.
 type ProjectSpec struct {
-	Name        string            `yaml:"name"`
-	Path        string            `yaml:"path"`
+	Name        string            `yaml:"name" validate:"required"`
+	Path        string            `yaml:"path" validate:"required"`
 	Git         GitConfig         `yaml:"git,omitempty"`
 	Retention   RetentionConfig   `yaml:"retention,omitempty"`
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
@@ -499,13 +499,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 	for i := range project.Projects {
 		spec := &project.Projects[i]
 		label := fmt.Sprintf("project: project %q", spec.Name)
-		if spec.Path == "" {
-			return Config{}, fmt.Errorf("%s needs a path", label)
-		}
-		if err := validateInterval(label, "retention.interval", spec.Retention.Interval); err != nil {
-			return Config{}, err
-		}
-		if err := validateInterval(label, "host_cleanup.interval", spec.HostCleanup.Interval); err != nil {
+		if err := validateStruct(label, spec); err != nil {
 			return Config{}, err
 		}
 		path, err := filepath.Abs(resolveAbsPath(projectDir, spec.Path))

@@ -11,8 +11,8 @@ import (
 )
 
 type sshKeyCreateRequest struct {
-	Name       string `json:"name"`
-	PrivateKey string `json:"private_key"`
+	Name       string `json:"name" validate:"required"`
+	PrivateKey string `json:"private_key" validate:"required"`
 	Passphrase string `json:"passphrase,omitempty"`
 }
 
@@ -93,11 +93,8 @@ func (s *Server) CreateSSHKey(c *echo.Context) error {
 		return err
 	}
 	var req sshKeyCreateRequest
-	if err := c.Bind(&req); err != nil {
-		return probInvalidRequest.new(err)
-	}
-	if req.Name == "" || req.PrivateKey == "" {
-		return probInvalidRequest.new("name and private_key are required")
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
 	}
 	// Reject material the workers could not use, so a bad key never sits in
 	// the store turning every dial of the project into a failure.

@@ -3,10 +3,7 @@
 package cfg
 
 import (
-	"encoding/base64"
-	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,16 +17,16 @@ import (
 // ServerConfig is the content of server.yml.
 type ServerConfig struct {
 	ListenAddr     string            `yaml:"listen_addr,omitempty"`
-	LogLevel       string            `yaml:"log_level,omitempty"`
+	LogLevel       string            `yaml:"log_level,omitempty" validate:"oneof=debug info warn error"`
 	RiverLogs      LogsConfig        `yaml:"river_logs,omitempty"`
 	DatabaseLogs   LogsConfig        `yaml:"database_logs,omitempty"`
-	Schedule       string            `yaml:"schedule,omitempty"`
-	ScheduleJitter *time.Duration    `yaml:"schedule_jitter,omitempty"`
+	Schedule       string            `yaml:"schedule,omitempty" validate:"cron"`
+	ScheduleJitter *time.Duration    `yaml:"schedule_jitter,omitempty" validate:"omitempty,gte=0"`
 	Database       DatabaseConfig    `yaml:"database,omitempty"`
 	Workers        int               `yaml:"workers,omitempty"`
 	Workdir        string            `yaml:"workdir,omitempty"`
-	ProblemDocsURL string            `yaml:"problem_docs_url,omitempty"`
-	WebhookURL     string            `yaml:"webhook_url,omitempty"`
+	ProblemDocsURL string            `yaml:"problem_docs_url,omitempty" validate:"httpurl"`
+	WebhookURL     string            `yaml:"webhook_url,omitempty" validate:"omitempty,httpurl"`
 	AuthDisable    bool              `yaml:"auth_disable,omitempty"`
 	Auth           AuthConfig        `yaml:"auth,omitempty"`
 	Encryption     EncryptionConfig  `yaml:"encryption,omitempty"`
@@ -50,19 +47,19 @@ func (s *ServerConfig) WorkdirPath(serverPath string) string {
 
 // LogsConfig is a logging block of server.yml.
 type LogsConfig struct {
-	Level string `yaml:"level,omitempty"`
+	Level string `yaml:"level,omitempty" validate:"oneof=debug info warn error"`
 }
 
 // TLSConfig enables HTTPS for the HTTP server.
 type TLSConfig struct {
 	Enabled  bool   `yaml:"enabled,omitempty"`
-	CertFile string `yaml:"cert_file,omitempty"`
-	KeyFile  string `yaml:"key_file,omitempty"`
+	CertFile string `yaml:"cert_file,omitempty" validate:"required_if=Enabled true"`
+	KeyFile  string `yaml:"key_file,omitempty" validate:"required_if=Enabled true"`
 }
 
 // HostCleanupConfig controls automatic host removal.
 type HostCleanupConfig struct {
-	Interval time.Duration `yaml:"interval,omitempty"`
+	Interval time.Duration `yaml:"interval,omitempty" validate:"gte=0"`
 	Delay    time.Duration `yaml:"delay,omitempty"`
 }
 
@@ -71,7 +68,7 @@ func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
 
 // RetentionConfig purges finished run history.
 type RetentionConfig struct {
-	Interval time.Duration `yaml:"interval,omitempty"`
+	Interval time.Duration `yaml:"interval,omitempty" validate:"gte=0"`
 	MaxAge   time.Duration `yaml:"max_age,omitempty"`
 	MaxCount int           `yaml:"max_count,omitempty"`
 }
@@ -136,12 +133,12 @@ func (o *OAuth2ServerConfig) ToAuthConfig() auth.OAuth2Config { return o.OAuth2C
 
 // EncryptionConfig is the top-level encryption block.
 type EncryptionConfig struct {
-	Key string `yaml:"key"`
+	Key string `yaml:"key" validate:"required,base64,aeskey"`
 }
 
 // DatabaseConfig configures the database that stores run history.
 type DatabaseConfig struct {
-	DSN string `yaml:"dsn"`
+	DSN string `yaml:"dsn" validate:"required"`
 }
 
 // readYAML reads and unmarshals the YAML file at path into v.
@@ -195,63 +192,33 @@ func (s *ServerConfig) validate() error {
 	if s.ListenAddr == "" {
 		s.ListenAddr = ":8080"
 	}
-	if err := validateLogLevel("server", "log_level", &s.LogLevel, "info"); err != nil {
-		return err
-	}
-	if err := validateLogLevel("server", "river_logs.level", &s.RiverLogs.Level, "warn"); err != nil {
-		return err
-	}
-	if err := validateLogLevel("server", "database_logs.level", &s.DatabaseLogs.Level, "warn"); err != nil {
-		return err
-	}
+	normalizeLogLevel(&s.LogLevel, "info")
+	normalizeLogLevel(&s.RiverLogs.Level, "warn")
+	normalizeLogLevel(&s.DatabaseLogs.Level, "warn")
 	if strings.TrimSpace(s.Schedule) == "" {
 		s.Schedule = "@every 15m"
-	}
-	if err := parseSchedule(s.Schedule); err != nil {
-		return fmt.Errorf("server: schedule: %w", err)
 	}
 	if s.ScheduleJitter == nil {
 		jitter := 5 * time.Minute
 		s.ScheduleJitter = &jitter
-	} else if *s.ScheduleJitter < 0 {
-		return errors.New("server: schedule_jitter must not be negative")
 	}
 	if strings.TrimSpace(s.ProblemDocsURL) == "" {
 		s.ProblemDocsURL = "https://github.com/kakwa/strangsible/blob/main/docs/999-problems.md"
 	}
-	if u, err := url.Parse(s.ProblemDocsURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("server: problem_docs_url %q must be an http(s) URL", s.ProblemDocsURL)
-	}
 	if raw := strings.TrimSpace(s.WebhookURL); raw != "" {
 		s.WebhookURL = strings.TrimRight(raw, "/")
-		if u, err := url.Parse(s.WebhookURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("server: webhook_url %q must be an http(s) URL", s.WebhookURL)
-		}
 	}
-	if strings.TrimSpace(s.Database.DSN) == "" {
-		return errors.New("server: database.dsn is required")
-	}
+	s.Database.DSN = strings.TrimSpace(s.Database.DSN)
+	s.Encryption.Key = strings.TrimSpace(s.Encryption.Key)
 	if s.Workers <= 0 {
 		s.Workers = 1
 	}
-	if err := validateInterval("server", "retention.interval", s.Retention.Interval); err != nil {
+	if err := validateStruct("server", s); err != nil {
 		return err
 	}
 	applyRetentionDefaults(&s.Retention)
-	if err := validateInterval("server", "host_cleanup.interval", s.HostCleanup.Interval); err != nil {
-		return err
-	}
 	applyHostCleanupDefaults(&s.HostCleanup)
-	if s.TLS.Enabled && (s.TLS.CertFile == "" || s.TLS.KeyFile == "") {
-		return errors.New("server: tls.cert_file and tls.key_file are required when tls.enabled is set")
-	}
-	if err := s.validateAuth(); err != nil {
-		return err
-	}
-	if err := s.validateEncryption(); err != nil {
-		return err
-	}
-	return nil
+	return s.validateAuth()
 }
 
 // validateAuth checks the role map and each enabled login backend.
@@ -275,43 +242,13 @@ func (s *ServerConfig) validateAuth() error {
 	return nil
 }
 
-// validateEncryption checks that encryption.key is set and decodes to a 16, 24 or 32 byte AES key.
-func (s *ServerConfig) validateEncryption() error {
-	if strings.TrimSpace(s.Encryption.Key) == "" {
-		return errors.New("server: encryption.key is required (base64-encoded AES key of 16, 24 or 32 bytes; generate one with `openssl rand -base64 32`)")
-	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.Encryption.Key))
-	if err != nil {
-		return fmt.Errorf("server: encryption.key is not valid base64: %w", err)
-	}
-	switch len(key) {
-	case 16, 24, 32:
-	default:
-		return fmt.Errorf("server: encryption.key must decode to 16, 24 or 32 bytes (got %d)", len(key))
-	}
-	return nil
-}
-
-// validateLogLevel applies the default and checks the level.
-func validateLogLevel(where, field string, level *string, def string) error {
+func normalizeLogLevel(level *string, def string) {
 	if *level == "" {
 		*level = def
 	}
-	switch *level {
-	case "debug", "info", "warn", "error":
-	case "warning":
+	if *level == "warning" {
 		*level = "warn"
-	default:
-		return fmt.Errorf("%s: %s must be one of debug, info, warn, error (got %q)", where, field, *level)
 	}
-	return nil
-}
-
-func validateInterval(where, field string, d time.Duration) error {
-	if d < 0 {
-		return fmt.Errorf("%s: %s must not be negative", where, field)
-	}
-	return nil
 }
 
 // applyRetentionDefaults fills a configured server retention block with defaults.

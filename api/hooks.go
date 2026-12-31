@@ -20,7 +20,7 @@ type syncResponse struct {
 }
 
 type webhookKeyCreateRequest struct {
-	Name string `json:"name"`
+	Name string `json:"name" validate:"required"`
 }
 
 type webhookKeyCreateResponse struct {
@@ -173,8 +173,8 @@ func (s *Server) CreateWebhookKey(c *echo.Context) error {
 		return err
 	}
 	var req webhookKeyCreateRequest
-	if err := c.Bind(&req); err != nil {
-		return probInvalidRequest.new(err)
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
 	}
 	raw, key, err := s.ctl.Store.CreateWebhookKey(r.Context(), id, req.Name)
 	if err != nil {

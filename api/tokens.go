@@ -10,8 +10,8 @@ import (
 )
 
 type tokenCreateRequest struct {
-	Name     string `json:"name"`
-	TTLHours int64  `json:"ttl_hours,omitempty"`
+	Name     string `json:"name" validate:"required"`
+	TTLHours int64  `json:"ttl_hours,omitempty" validate:"gte=0"`
 }
 
 type tokenCreateResponse struct {
@@ -70,8 +70,8 @@ func (s *Server) CreateToken(c *echo.Context) error {
 	r := c.Request()
 	owner := FromRequest(r).User
 	var req tokenCreateRequest
-	if err := c.Bind(&req); err != nil {
-		return probInvalidRequest.new(err)
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
 	}
 	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, req.Name, time.Duration(req.TTLHours)*time.Hour)
 	if err != nil {
