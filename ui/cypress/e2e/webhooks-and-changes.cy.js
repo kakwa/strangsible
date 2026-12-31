@@ -12,9 +12,9 @@ describe('Webhooks page and Last Task Changes tabs', () => {
     cy.contains('abc123456789').should('be.visible')
     cy.contains('git fetch failed').should('be.visible')
 
-    cy.get('input[aria-label="Webhook token name"]').type('ci-hook')
-    cy.contains('button', 'Create API token').click()
-    cy.contains('Token "ci-hook" created').should('be.visible')
+    cy.get('input[aria-label="Webhook key name"]').type('ci-hook')
+    cy.contains('button', 'Create webhook key').click()
+    cy.contains('Webhook key "ci-hook" created').should('be.visible')
   })
 
   it('shows Last Changes tab on Playbook view with collapsing and task filter', () => {

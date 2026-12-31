@@ -19,6 +19,7 @@ const dist = path.join(here, '..', '..', process.env.MOCK_DIST || 'dist')
 const PORT = process.env.MOCK_PORT ? Number(process.env.MOCK_PORT) : 18090
 
 const now = Date.now()
+const webhookKeys = {}
 const iso = (msAgo) => new Date(now - msAgo).toISOString()
 const MIN = 60_000
 const HOUR = 3_600_000
@@ -1910,6 +1911,54 @@ function handleApi(req, res, url) {
       )
     }
     return json(res, 405, { error: 'method not allowed' })
+  }
+
+  // Project-scoped webhook keys.
+  const hookKeys = p.match(/^\/api\/v1\/projects\/([^/]+)\/hook\/keys$/)
+  if (hookKeys) {
+    const project = decodeURIComponent(hookKeys[1])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
+    }
+    const list = (webhookKeys[project] ||= [])
+    if (req.method === 'GET') {
+      return json(res, 200, paged(url, list))
+    }
+    if (req.method === 'POST') {
+      return readBody(req).then((body) => {
+        const name = (body.name || '').trim()
+        if (!name) return json(res, 400, { error: 'key name is required' })
+        if (list.some((k) => k.name === name)) {
+          return json(res, 409, { error: `webhook key "${name}" already exists` })
+        }
+        const raw = `whk_${randomBytes(16).toString('hex')}`
+        const key = {
+          name,
+          prefix: raw.slice(0, 12),
+          created_at: new Date().toISOString(),
+          last_used_at: null,
+        }
+        list.push(key)
+        return json(res, 201, { key, raw })
+      })
+    }
+    return json(res, 405, { error: 'method not allowed' })
+  }
+
+  const hookKeyItem = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/hook\/keys\/([^/]+)$/,
+  )
+  if (hookKeyItem && req.method === 'DELETE') {
+    const project = decodeURIComponent(hookKeyItem[1])
+    const name = decodeURIComponent(hookKeyItem[2])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
+    }
+    const list = (webhookKeys[project] ||= [])
+    const idx = list.findIndex((k) => k.name === name)
+    if (idx === -1) return json(res, 404, { error: `unknown webhook key ${name}` })
+    list.splice(idx, 1)
+    return json(res, 200, { status: 'deleted' })
   }
 
   // Project-scoped webhook events.
