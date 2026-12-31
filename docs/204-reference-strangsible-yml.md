@@ -17,6 +17,7 @@ rejected (strict decoding).
 | `schedule`        | server `schedule` (`@every 15m`) | `'0 3 * * 1'` | Project default schedule; templated.                                                                |
 | `schedule_jitter` | server `schedule_jitter` (`5m`)  | `10m`         | Project default jitter window; `0s` disables; templated.                                            |
 | `working_dir`     | project path                     | `ansible/`    | Directory jobs run from (Ansible resolves `ansible.cfg`, roles and relative paths here); templated. |
+| `env`             | —                                | see below     | Environment variables set before running every job (key → value); values are templated.             |
 | `options`         | —                                | see below     | Defaults merged field by field into every job.                                                      |
 
 Schedules use [robfig/cron v3](https://github.com/robfig/cron) syntax
@@ -30,6 +31,12 @@ offset within the window, capped to a quarter of the schedule period so a
 shift can never look like missed runs. Like `schedule`, it follows job →
 project → server precedence.
 
+> [!TIP]
+> `env` can be used to configure Ansible behavior via `ANSIBLE_*` environment
+> variables. See the
+> [Ansible Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html#environment-variables)
+> documentation for the list of supported environment variables.
+
 ## `playbooks[]`
 
 | Parameter         | Default                   | Example               | Description                                                                                                                                                                          |
@@ -40,6 +47,7 @@ project → server precedence.
 | `schedule`        | project `schedule`        | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
 | `schedule_jitter` | project `schedule_jitter` | `10m`                 | Job jitter window; `0s` disables; templated.                                                                                                                                         |
 | `external_facts`  | `false`                   | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./113-howto-facts.md#2-share-facts-across-runs-external_facts). |
+| `env`             | —                         | see below             | Per-job environment variables merged over the project `env`; values are templated.                                                                                                   |
 | `options`         | —                         | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
 `working_dir`, `playbook` and `inventory` must stay inside the project
@@ -68,7 +76,7 @@ the fields it names.
 
 ## Templating
 
-`working_dir`, `playbook`, `inventory`, `schedule` and `schedule_jitter` are Go templates:
+`working_dir`, `playbook`, `inventory`, `schedule`, `schedule_jitter` and `env` values are Go templates:
 
 | Variable           | Value                                              |
 | ------------------ | -------------------------------------------------- |
@@ -101,6 +109,13 @@ misspelled or unknown keys.
 # Directory jobs run from; Ansible resolves ansible.cfg, roles and relative
 # paths here. Relative to the project path. Templated.
 working_dir: ansible/
+
+# Project default environment variables set before running every job;
+# playbooks[].env merges and overrides them per job. Values are templated
+# and may reference secrets.
+# env:
+#   ANSIBLE_REMOTE_TMP: /tmp/.ansible-{{ .Name }}
+#   CLOUD_API_TOKEN: '{{ .Secrets.cloud_token }}'
 
 # Project default schedule for every job (robfig/cron v3, server local time);
 # jobs override it with playbooks[].schedule, and an unset schedule falls
@@ -165,6 +180,10 @@ playbooks:
     # Inject the stored facts of every project host as external_fact, keyed by
     # host name.
     # external_facts: true
+    # Per-job environment variables merged over the project env above.
+    # Values are templated.
+    # env:
+    #   DEPLOY_ENV: '{{ .Branch }}'
     # Per-job overrides merged over the project options above.
     options:
       become: false

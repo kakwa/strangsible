@@ -325,10 +325,10 @@ var _ = Describe("NewManager", func() {
 		Expect(seen["edge"]).To(BeTrue())
 
 		for _, project := range []string{"home", "edge"} {
-			_, err := m.RunPlaybook(ctx, project, "", ".", false, nil, "-m", "debug")
+			_, err := m.RunPlaybook(ctx, project, "", ".", nil, false, nil, "-m", "debug")
 			Expect(err).ToNot(HaveOccurred())
 		}
-		_, err = m.RunPlaybook(ctx, "unknown", "", ".", false, nil, "-m", "debug")
+		_, err = m.RunPlaybook(ctx, "unknown", "", ".", nil, false, nil, "-m", "debug")
 		Expect(err).To(HaveOccurred())
 	})
 })
@@ -343,7 +343,7 @@ var _ = Describe("Manager.RunPlaybook", func() {
 				started  []string
 				streamed []protocol.TaskOutcome
 			)
-			result, err := m.RunPlaybook(ctx, "", "", ".", false, func(ev protocol.StreamEvent) {
+			result, err := m.RunPlaybook(ctx, "", "", ".", nil, false, func(ev protocol.StreamEvent) {
 				switch ev.Type {
 				case protocol.EventTaskStart:
 					started = append(started, ev.TaskStart.Task)
@@ -368,7 +368,7 @@ var _ = Describe("Manager.RunPlaybook", func() {
 		m := newFakeManager(GinkgoT(), 1, nil)
 		_ = m.Stop()
 
-		_, err := m.RunPlaybook(context.Background(), "", "", ".", false, nil, "-m", "debug")
+		_, err := m.RunPlaybook(context.Background(), "", "", ".", nil, false, nil, "-m", "debug")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("no workers available"))
 	})

@@ -208,7 +208,7 @@ var _ = Describe("RPCServer", func() {
 		var err error
 		go func() {
 			defer close(done)
-			result, err = cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", false, func(ev protocol.StreamEvent) {
+			result, err = cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", map[string]string{"FOO": "bar"}, false, func(ev protocol.StreamEvent) {
 				switch ev.Type {
 				case protocol.EventTaskStart:
 					startedTasks = append(startedTasks, ev.TaskStart.Task)
@@ -234,6 +234,7 @@ var _ = Describe("RPCServer", func() {
 			Scope:      "home/ping",
 			WorkingDir: "/work",
 			Args:       []string{"-m", "debug"},
+			Env:        map[string]string{"FOO": "bar"},
 		}
 		Expect(got).To(Equal(wantArgs))
 		Expect(startedTasks).To(Equal([]string{"Write marker"}))
@@ -259,7 +260,7 @@ var _ = Describe("RPCServer", func() {
 			return protocol.RunReply{Result: protocol.Result{ExitCode: 3, DisplayTail: "ERROR! setup failed"}, Error: "setup failed"}
 		}})
 
-		result, err := cli.RunPlaybook(context.Background(), "", "", ".", false, nil)
+		result, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false, nil)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(Equal("setup failed"))
 		Expect(result.ExitCode).To(Equal(3))
@@ -278,7 +279,7 @@ var _ = Describe("RPCServer", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			_, err := cli.RunPlaybook(ctx, "", "", ".", false, nil)
+			_, err := cli.RunPlaybook(ctx, "", "", ".", nil, false, nil)
 			done <- err
 		}()
 
@@ -328,7 +329,7 @@ var _ = Describe("RPCServer", func() {
 		errs := make(chan error, 2)
 		for i := 0; i < 2; i++ {
 			go func() {
-				_, err := cli.RunPlaybook(context.Background(), "", "", ".", false, nil)
+				_, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false, nil)
 				errs <- err
 			}()
 		}

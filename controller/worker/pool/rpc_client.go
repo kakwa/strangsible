@@ -95,12 +95,13 @@ func (c *Client) Ping(ctx context.Context) error {
 // completion events to onEvent as they stream back, and returns the final
 // structured result. Cancelling ctx stops waiting; the worker finishes the run
 // first, so the next run cannot overlap it.
-func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(protocol.StreamEvent), args ...string) (protocol.Result, error) {
+func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir string, env map[string]string, externalFacts bool, onEvent func(protocol.StreamEvent), args ...string) (protocol.Result, error) {
 	body, err := json.Marshal(protocol.RunArgs{
 		Project:       project,
 		Scope:         scope,
 		WorkingDir:    workingDir,
 		Args:          args,
+		Env:           env,
 		ExternalFacts: externalFacts,
 	})
 	if err != nil {

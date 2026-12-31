@@ -113,7 +113,7 @@ func (s *Server) RunPlaybook(req protocol.RunArgs, onEvent func(protocol.StreamE
 		return protocol.RunReply{Error: err.Error()}
 	}
 
-	result, err := s.runner.RunDirStream(req.WorkingDir, onEvent, args...)
+	result, err := s.runner.RunDirEnvStream(req.WorkingDir, req.Env, onEvent, args...)
 	reply := protocol.RunReply{Result: result, Error: errorString(err)}
 
 	fields := []any{

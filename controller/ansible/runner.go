@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,7 @@ import (
 // run, and guards signal.signal so Ansible cannot clobber Go's SIGINT/SIGTERM handlers.
 const setupScript = `
 import io as _strangsible_io
+import os as _strangsible_os
 import signal as _strangsible_signal
 # The callbacks write their objects into these modules; they are cleared at
 # the start of every run so a playbook cannot inherit data from an earlier one.
@@ -74,6 +76,20 @@ class _StrangsibleBuffer(_strangsible_io.RawIOBase):
 def _strangsible_new_stdout():
     return _strangsible_io.TextIOWrapper(_StrangsibleBuffer(), encoding='utf-8', errors='replace', line_buffering=True)
 
+def _strangsible_push_env(overrides):
+    saved = {}
+    for k, v in overrides.items():
+        saved[k] = _strangsible_os.environ.get(k)
+        _strangsible_os.environ[k] = v
+    return saved
+
+def _strangsible_pop_env(saved):
+    for k, v in saved.items():
+        if v is None:
+            _strangsible_os.environ.pop(k, None)
+        else:
+            _strangsible_os.environ[k] = v
+
 def _strangsible_reset_ansible():
     import warnings
     warnings.filterwarnings('ignore', message='AnsibleProjectFinder has already been configured')
@@ -117,6 +133,7 @@ def _strangsible_reset_ansible():
 type request struct {
 	args    []string
 	dir     string
+	env     map[string]string
 	onEvent func(StreamEvent)
 	reply   chan response
 }
@@ -414,7 +431,7 @@ func (r *Runner) serve(ready chan<- error) {
 	ready <- nil
 
 	for req := range r.requests {
-		result, err := r.run(req.dir, req.onEvent, req.args)
+		result, err := r.run(req.dir, req.env, req.onEvent, req.args)
 		req.reply <- response{result: result, err: err}
 	}
 }
@@ -438,12 +455,18 @@ func (r *Runner) RunDir(dir string, args ...string) (Result, error) {
 
 // RunDirStream is like RunDir, invoking onEvent as tasks start and complete during the run.
 func (r *Runner) RunDirStream(dir string, onEvent func(StreamEvent), args ...string) (Result, error) {
+	return r.RunDirEnvStream(dir, nil, onEvent, args...)
+}
+
+// RunDirEnvStream is like RunDirStream, setting env in the interpreter's
+// environment for the duration of the run and restoring it afterwards.
+func (r *Runner) RunDirEnvStream(dir string, env map[string]string, onEvent func(StreamEvent), args ...string) (Result, error) {
 	if len(args) == 0 {
 		return Result{}, errors.New("ansible: no arguments given")
 	}
 
 	reply := make(chan response, 1)
-	req := request{args: append([]string(nil), args...), dir: dir, onEvent: onEvent, reply: reply}
+	req := request{args: append([]string(nil), args...), dir: dir, env: maps.Clone(env), onEvent: onEvent, reply: reply}
 
 	select {
 	case r.requests <- req:
@@ -478,9 +501,27 @@ func (r *Runner) Close() {
 	})
 }
 
-func (r *Runner) run(dir string, onEvent func(StreamEvent), args []string) (result Result, err error) {
+func (r *Runner) run(dir string, env map[string]string, onEvent func(StreamEvent), args []string) (result Result, err error) {
 	if rc := cpy.PyRun_SimpleString("_strangsible_reset_ansible()"); rc != 0 {
 		return Result{}, pythonError("ansible: failed to reset state")
+	}
+
+	if len(env) > 0 {
+		var b strings.Builder
+		b.WriteString("_strangsible_saved_env = _strangsible_push_env({")
+		for k, v := range env {
+			b.WriteString(pyString(k))
+			b.WriteString(":")
+			b.WriteString(pyString(v))
+			b.WriteString(",")
+		}
+		b.WriteString("})")
+		if rc := cpy.PyRun_SimpleString(b.String()); rc != 0 {
+			return Result{}, pythonError("ansible: failed to set environment variables")
+		}
+		defer func() {
+			_ = cpy.PyRun_SimpleString("_strangsible_pop_env(_strangsible_saved_env)")
+		}()
 	}
 
 	if dir != "" {

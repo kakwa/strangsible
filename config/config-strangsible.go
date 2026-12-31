@@ -26,6 +26,7 @@ type ProjectConfig struct {
 	ScheduleJitter *time.Duration
 	Playbooks      []PlaybookConfig
 	Vars           map[string]string
+	Env            map[string]string
 	SSHKeys        []SSHKeySpec
 	UserCAs        []SSHCertificateSpec
 	HostCAs        []SSHHostKeySpec
@@ -39,22 +40,24 @@ func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
 
 // projectFile is the on-disk shape of strangsible.yml.
 type projectFile struct {
-	WorkingDir     string         `yaml:"working_dir,omitempty"`
-	Options        OptionsSpec    `yaml:"options,omitempty"`
-	Schedule       string         `yaml:"schedule,omitempty"`
-	ScheduleJitter string         `yaml:"schedule_jitter,omitempty"`
-	Playbooks      []PlaybookSpec `yaml:"playbooks"`
+	WorkingDir     string            `yaml:"working_dir,omitempty"`
+	Options        OptionsSpec       `yaml:"options,omitempty"`
+	Env            map[string]string `yaml:"env,omitempty"`
+	Schedule       string            `yaml:"schedule,omitempty"`
+	ScheduleJitter string            `yaml:"schedule_jitter,omitempty"`
+	Playbooks      []PlaybookSpec    `yaml:"playbooks"`
 }
 
 // PlaybookSpec is one entry of the playbooks list in .strangsible.yml.
 type PlaybookSpec struct {
-	Name           string      `yaml:"name"`
-	Playbook       string      `yaml:"playbook"`
-	Inventory      string      `yaml:"inventory"`
-	Schedule       string      `yaml:"schedule,omitempty"`
-	ScheduleJitter string      `yaml:"schedule_jitter,omitempty"`
-	ExternalFacts  bool        `yaml:"external_facts,omitempty"`
-	Options        OptionsSpec `yaml:"options,omitempty"`
+	Name           string            `yaml:"name"`
+	Playbook       string            `yaml:"playbook"`
+	Inventory      string            `yaml:"inventory"`
+	Schedule       string            `yaml:"schedule,omitempty"`
+	ScheduleJitter string            `yaml:"schedule_jitter,omitempty"`
+	ExternalFacts  bool              `yaml:"external_facts,omitempty"`
+	Env            map[string]string `yaml:"env,omitempty"`
+	Options        OptionsSpec       `yaml:"options,omitempty"`
 }
 
 // OptionsSpec is the `options` block.
@@ -107,6 +110,7 @@ type PlaybookConfig struct {
 	Schedule       string
 	ScheduleJitter *time.Duration
 	ExternalFacts  bool
+	Env            map[string]string
 	Options        PlaybookOptions
 }
 
@@ -247,9 +251,14 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 	if err != nil {
 		return ProjectConfig{}, err
 	}
+	projectEnv, err := resolveEnv(file.Env, td, fmt.Sprintf("project %q", spec.Name))
+	if err != nil {
+		return ProjectConfig{}, err
+	}
 	t := newProjectConfig(spec, path)
 	t.Schedule = targetSchedule
 	t.ScheduleJitter = targetJitter
+	t.Env = projectEnv
 	if file.WorkingDir != "" {
 		wd, err := CheckedProjectPath(path, path, file.WorkingDir,
 			fmt.Sprintf("project %q: working_dir", spec.Name))
@@ -294,6 +303,10 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 		if pbJitter == nil {
 			pbJitter = targetJitter
 		}
+		pbEnv, err := resolveEnv(ps.Env, td, pbWhere)
+		if err != nil {
+			return ProjectConfig{}, err
+		}
 		options, err := resolveOptions(mergeOptions(file.Options, ps.Options), spec)
 		if err != nil {
 			return ProjectConfig{}, fmt.Errorf("%s: %w", pbWhere, err)
@@ -308,6 +321,7 @@ func LoadProject(spec ProjectSpec, path string, vars, secrets map[string]string)
 			ScheduleJitter: pbJitter,
 			WorkingDir:     t.WorkingDir,
 			ExternalFacts:  ps.ExternalFacts,
+			Env:            mergeEnv(projectEnv, pbEnv),
 			Options:        options,
 		})
 	}
@@ -398,6 +412,40 @@ func resolveJitter(jitterSpec string, td templateData, where string) (*time.Dura
 		return nil, fmt.Errorf("%s: schedule_jitter must not be negative (got %q)", where, raw)
 	}
 	return &d, nil
+}
+
+// resolveEnv validates environment variable names and renders their templated values.
+func resolveEnv(raw map[string]string, td templateData, where string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if k == "" || strings.ContainsAny(k, "=\x00") {
+			return nil, fmt.Errorf("%s: invalid env variable name %q", where, k)
+		}
+		rendered, err := td.render(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: env[%q]: %w", where, k, err)
+		}
+		out[k] = rendered
+	}
+	return out, nil
+}
+
+// mergeEnv overlays playbook-level env entries on top of project-level ones.
+func mergeEnv(base, over map[string]string) map[string]string {
+	if len(base) == 0 && len(over) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(base)+len(over))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range over {
+		out[k] = v
+	}
+	return out
 }
 
 // validName rejects path separators and unsafe characters.

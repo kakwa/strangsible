@@ -18,10 +18,11 @@ type PingReply struct {
 
 // RunArgs carries one playbook dispatch.
 type RunArgs struct {
-	Project    string   `json:"project,omitempty"`
-	Scope      string   `json:"scope,omitempty"`
-	WorkingDir string   `json:"working_dir"`
-	Args       []string `json:"args,omitempty"`
+	Project    string            `json:"project,omitempty"`
+	Scope      string            `json:"scope,omitempty"`
+	WorkingDir string            `json:"working_dir"`
+	Args       []string          `json:"args,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
 	// ExternalFacts makes the worker inject the stored facts of every project host into the run under the
 	// external_fact variable, keyed by host name, for the playbook to consume.
 	ExternalFacts bool `json:"external_facts,omitempty"`

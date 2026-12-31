@@ -56,7 +56,7 @@ var e2eProjects = []cfg.ProjectConfig{
 // never executes playbooks itself; it only records their results.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, bool, func(playbook.StreamEvent), ...string) (playbook.Result, error) {
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, map[string]string, bool, func(playbook.StreamEvent), ...string) (playbook.Result, error) {
 	return playbook.Result{}, nil
 }
 

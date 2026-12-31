@@ -2360,6 +2360,98 @@ playbooks:
 	})
 })
 
+var _ = Describe("TestLoadProjectEnv", func() {
+	It("renders templates and secrets and merges playbook env over project env", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+env:
+  PROJECT_NAME: "{{ .Name }}"
+  SHARED: "from-project-{{ .env }}"
+  TOKEN: "{{ .Secrets.api_token }}"
+  OVERRIDE_EMPTY: "non-empty"
+playbooks:
+  - name: first
+    playbook: site.yml
+    inventory: inventory
+  - name: second
+    playbook: site.yml
+    inventory: inventory
+    env:
+      SHARED: "from-playbook-{{ .Branch }}"
+      EXTRA: "secret-{{ .Secrets.extra }}"
+      OVERRIDE_EMPTY: ""
+`)).To(Succeed())
+
+		spec := ProjectSpec{
+			Name: "demo",
+			Path: dir,
+			Vars: map[string]string{"env": "prod"},
+		}
+		proj, err := LoadProject(spec, dir, map[string]string{"Branch": "main"}, map[string]string{
+			"api_token": "s3cr3t",
+			"extra":     "val",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(proj.Env).To(Equal(map[string]string{
+			"PROJECT_NAME":   "demo",
+			"SHARED":         "from-project-prod",
+			"TOKEN":          "s3cr3t",
+			"OVERRIDE_EMPTY": "non-empty",
+		}))
+
+		pb1, ok := proj.Playbook("first")
+		Expect(ok).To(BeTrue())
+		Expect(pb1.Env).To(Equal(map[string]string{
+			"PROJECT_NAME":   "demo",
+			"SHARED":         "from-project-prod",
+			"TOKEN":          "s3cr3t",
+			"OVERRIDE_EMPTY": "non-empty",
+		}))
+
+		pb2, ok := proj.Playbook("second")
+		Expect(ok).To(BeTrue())
+		Expect(pb2.Env).To(Equal(map[string]string{
+			"PROJECT_NAME":   "demo",
+			"SHARED":         "from-playbook-main",
+			"TOKEN":          "s3cr3t",
+			"EXTRA":          "secret-val",
+			"OVERRIDE_EMPTY": "",
+		}))
+	})
+
+	It("rejects unknown template variables or secrets in env", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+env:
+  MISSING: "{{ .Secrets.nope }}"
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+`)).To(Succeed())
+
+		_, err := LoadProject(ProjectSpec{Name: "demo", Path: dir}, dir, nil, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`env["MISSING"]`))
+	})
+
+	It("rejects invalid env variable names", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    env:
+      "BAD=NAME": "value"
+`)).To(Succeed())
+
+		_, err := LoadProject(ProjectSpec{Name: "demo", Path: dir}, dir, nil, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(`invalid env variable name`))
+	})
+})
+
 // Args builds the ansible-playbook argument list for this job. --diff is
 // always included; an optional first argument enables check mode.
 func (p PlaybookConfig) Args(check ...bool) []string {

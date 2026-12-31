@@ -296,6 +296,45 @@ func TestRunner(t *testing.T) {
 			t.Fatal("SIGTERM was not delivered to the os/signal channel after a playbook run")
 		}
 	})
+
+	t.Run("env variables are set for the run and restored afterwards", func(t *testing.T) {
+		checkSet := writePlaybook(t, dir, "env-set.yml", `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verify env var is set
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'STRANGSIBLE_TEST_ENV') == 'from-config'
+`)
+		checkUnset := writePlaybook(t, dir, "env-unset.yml", `
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verify env var is restored
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'STRANGSIBLE_TEST_ENV') == ''
+`)
+		argsSet := append([]string{"--diff"}, append(local, checkSet)...)
+		result, err := runner.RunDirEnvStream(dir, map[string]string{"STRANGSIBLE_TEST_ENV": "from-config"}, nil, argsSet...)
+		skipIfAnsibleMissing(t, err)
+		if err != nil {
+			t.Fatalf("RunDirEnvStream() error: %v", err)
+		}
+		if result.ExitCode != 0 {
+			t.Fatalf("ExitCode = %d, want 0 (tail: %s)", result.ExitCode, result.DisplayTail)
+		}
+
+		argsUnset := append([]string{"--diff"}, append(local, checkUnset)...)
+		result, err = runner.RunDirEnvStream(dir, nil, nil, argsUnset...)
+		if err != nil {
+			t.Fatalf("RunDirEnvStream() restore check error: %v", err)
+		}
+		if result.ExitCode != 0 {
+			t.Fatalf("ExitCode = %d, want 0 (tail: %s)", result.ExitCode, result.DisplayTail)
+		}
+	})
 }
 
 func writePlaybook(t *testing.T, dir, name, data string) string {

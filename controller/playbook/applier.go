@@ -35,7 +35,7 @@ type (
 // results and errors. onEvent, when non-nil, receives live task start and
 // completion events. externalFacts injects stored host facts into the run.
 type Executor interface {
-	RunPlaybook(ctx context.Context, project, scope, workingDir string, externalFacts bool, onEvent func(StreamEvent), args ...string) (Result, error)
+	RunPlaybook(ctx context.Context, project, scope, workingDir string, env map[string]string, externalFacts bool, onEvent func(StreamEvent), args ...string) (Result, error)
 }
 
 type runIDKey struct{}
@@ -265,7 +265,7 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		}
 	}
 
-	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ExternalFacts, onEvent, pb.ArgsWithLimit(check, limit)...)
+	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Env, pb.ExternalFacts, onEvent, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	summaries, tasks := result.Hosts, result.Tasks
