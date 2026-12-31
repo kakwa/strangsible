@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kakwa/strangsible/api"
 	"github.com/kakwa/strangsible/controller/queue"
 	store "github.com/kakwa/strangsible/model"
 	. "github.com/onsi/ginkgo/v2"
@@ -117,7 +118,7 @@ var _ = Describe("Run Triggers", func() {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 			s.URL+siteRuns+"/"+run.ID.String()+"?sse=true", nil)
 		Expect(err).ToNot(HaveOccurred())
-		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Cookie", api.SessionCookie+"="+cookie)
 
 		resp, err := s.client.Do(req)
 		Expect(err).ToNot(HaveOccurred())

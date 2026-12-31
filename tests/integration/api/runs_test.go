@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangsible/api"
@@ -299,6 +300,12 @@ var _ = Describe("Run Task Listing", func() {
 		record.Playbook = "site"
 		syncTestProjects(GinkgoT(), st)
 		Expect(st.CreateRun(ctx, &record)).To(Succeed())
+		// The worker finalizes the run once its results are in; a terminal
+		// state is also what lets the SSE streams below close with "done"
+		// instead of polling forever.
+		record.State = store.RunStateCompleted
+		record.FinishedAt = time.Now().UTC()
+		record.Success = true
 		// The run touches two hosts. A host-scoped tasks URL must return only
 		// that host's results; the playbook-scoped URL still returns all of
 		// them.
