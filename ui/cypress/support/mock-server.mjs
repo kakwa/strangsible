@@ -1925,7 +1925,7 @@ function handleApi(req, res, url) {
       return json(res, 200, paged(url, list))
     }
     if (req.method === 'POST') {
-      return readBody(req).then((body) => {
+      return readJSON(req, res, (body) => {
         const name = (body.name || '').trim()
         if (!name) return json(res, 400, { error: 'key name is required' })
         if (list.some((k) => k.name === name)) {
