@@ -75,6 +75,7 @@ func (s *Server) Routes() *echo.Echo {
 	e := echo.New()
 	e.HTTPErrorHandler = apiErrorHandler
 	e.Use(s.authMiddleware)
+	e.Use(s.requestLoggerMiddleware)
 
 	s.registerAPIRoutes(e)
 

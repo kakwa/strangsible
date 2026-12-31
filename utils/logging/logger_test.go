@@ -1,12 +1,16 @@
 package logging
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 )
 
@@ -30,6 +34,32 @@ var _ = Describe("New", func() {
 			_, err := New(lvl)
 			Expect(err).To(HaveOccurred())
 		}
+	})
+
+	It("emits both ts and an RFC3339 date field", func() {
+		var buf bytes.Buffer
+		encCfg := zap.NewProductionEncoderConfig()
+		encCfg.TimeKey = "ts"
+		baseCore := zapcore.NewCore(
+			zapcore.NewJSONEncoder(encCfg),
+			zapcore.AddSync(&buf),
+			zap.InfoLevel,
+		)
+		logger := WithComponent(zap.New(rfcDateCore{baseCore}), ComponentAPI)
+		logger.Infow("hello", "k", "v")
+
+		var entry map[string]any
+		Expect(json.Unmarshal(buf.Bytes(), &entry)).To(Succeed())
+		Expect(entry).To(HaveKey("ts"))
+		Expect(entry["ts"]).To(BeAssignableToTypeOf(float64(0)))
+		Expect(entry).To(HaveKey(DateKey))
+		dateStr, ok := entry[DateKey].(string)
+		Expect(ok).To(BeTrue())
+		Expect(dateStr).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`))
+		parsed, err := time.Parse(time.RFC3339Nano, dateStr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed.Unix()).To(BeNumerically("~", int64(entry["ts"].(float64)), 1))
+		Expect(entry[ComponentKey]).To(Equal(ComponentAPI))
 	})
 })
 
