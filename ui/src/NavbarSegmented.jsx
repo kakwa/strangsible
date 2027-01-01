@@ -7,10 +7,20 @@ import {
   IconKey,
   IconLock,
   IconLogout,
+  IconRefresh,
   IconServer2,
   IconWebhook,
 } from '@tabler/icons-react'
-import { NativeSelect, Stack, UnstyledButton } from '@mantine/core'
+import {
+  Button,
+  Group,
+  NativeSelect,
+  Stack,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core'
+import { fmtAgo, fmtTime } from './format'
 import classes from './NavbarSegmented.module.css'
 
 const sections = [
@@ -31,6 +41,10 @@ export function NavbarSegmented({
   projects,
   selectedProject,
   onScopeChange,
+  canSync = false,
+  syncing = false,
+  onSync,
+  lastSync,
   onLogout,
   collapsed = false,
 }) {
@@ -53,6 +67,26 @@ export function NavbarSegmented({
               onChange={(event) => onScopeChange(event.currentTarget.value)}
               data={projectData}
             />
+            {canSync && (
+              <Group gap="xs" align="center" justify="space-between">
+                <Tooltip label="Sync this project's checkout from its git upstream">
+                  <Button
+                    size="xs"
+                    variant="light"
+                    leftSection={<IconRefresh size={14} />}
+                    loading={syncing}
+                    onClick={onSync}
+                  >
+                    Sync project
+                  </Button>
+                </Tooltip>
+                <Tooltip label={`Last sync: ${fmtTime(lastSync)}`}>
+                  <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                    Last sync: {lastSync ? fmtAgo(lastSync) : 'never'}
+                  </Text>
+                </Tooltip>
+              </Group>
+            )}
           </Stack>
         )}
       </div>

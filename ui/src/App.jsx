@@ -42,6 +42,7 @@ import {
   projectPath,
 } from './api'
 import { usePagedList } from './usePagedList'
+import { useAction } from './useAction'
 import { ColorSchemeToggle } from './ColorSchemeToggle'
 import { Dashboard } from './Dashboard'
 import { HostsList } from './HostsList'
@@ -395,6 +396,23 @@ function AppInner({ me, onLogout }) {
     setDataReloadKey((n) => n + 1)
   }, [refreshProjects])
 
+  // Manual git sync for the selected project. The webhook endpoint accepts
+  // session auth (no webhook key needed), records the event and refreshes the
+  // applier's view, so the Sync button just reuses it.
+  const { busy: syncBusy, error: syncError, run: runSync } = useAction()
+  const syncProject = () => {
+    if (!selectedProject) return
+    runSync('sync', async () => {
+      await apiJSON(projectPath(selectedProject, 'hook'), {
+        method: 'POST',
+        body: {},
+      })
+      // Reload so the fresh last_sync timestamp and any playbook changes from
+      // the new checkout are reflected.
+      refreshData()
+    })
+  }
+
   const goSection = (label) => {
     closeMobile()
     // Name and group filters belong to one list page; do not carry them to
@@ -462,6 +480,10 @@ function AppInner({ me, onLogout }) {
           projects={projects || []}
           selectedProject={selectedProject}
           onScopeChange={setScope}
+          canSync={Boolean(current?.detail?.git)}
+          syncing={Boolean(syncBusy)}
+          onSync={syncProject}
+          lastSync={current?.detail?.last_sync}
           onLogout={onLogout}
           collapsed={navCollapsed}
         />
@@ -472,6 +494,11 @@ function AppInner({ me, onLogout }) {
           {error && (
             <Alert color="red" title="API unavailable">
               {error}
+            </Alert>
+          )}
+          {syncError && (
+            <Alert color="red" title="Git sync failed">
+              {syncError}
             </Alert>
           )}
           {noAccess ? (
