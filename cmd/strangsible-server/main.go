@@ -235,13 +235,6 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to start workers: %w", err)
 	}
-	// Supervise the pool: a worker that dies or stops answering health
-	// pings is restarted (with backoff) by the manager.
-	mgr.Start(ctx)
-	go func() {
-		<-mgr.Down()
-		managerLG.Errorw("a worker slot is permanently down; playbook runs will fail until the master is restarted")
-	}()
 
 	st := d
 	var users auth.UserStore = d.Users()

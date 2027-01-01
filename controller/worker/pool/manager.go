@@ -1,19 +1,21 @@
-// Package pool is the master side of playbook execution: it spawns, supervises and dispatches to worker child
-// processes running the interpreter (worker/server); both halves talk over JSON-RPC.
+// Package pool is the master side of playbook execution: it spawns a fresh
+// short-lived worker child process for each playbook run (running worker/server)
+// and talks to it over HTTP/NDJSON on a private unix socket.
 package pool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,119 +25,89 @@ import (
 	"go.uber.org/zap"
 )
 
-// Supervision tuning. Package variables so tests can shorten the intervals.
-var (
-	healthInterval         = 10 * time.Second
-	pingTimeout            = 10 * time.Second
-	pingFailuresToKill     = 2 // consecutive failed pings before a live process is killed
-	restartBackoffBase     = 500 * time.Millisecond
-	restartBackoffMax      = 30 * time.Second
-	maxConsecutiveFailures = 10
-	failureReset           = 5 * time.Minute // a worker up this long is forgiven its failures
-)
-
-// restartDelay is the backoff before restart attempt number n (n is the
-// number of consecutive failures). The first attempt is immediate.
-func restartDelay(fails int) time.Duration {
-	if fails <= 0 {
-		return 0
-	}
-	d := restartBackoffBase
-	for i := 1; i < fails; i++ {
-		d *= 2
-		if d >= restartBackoffMax {
-			return restartBackoffMax
-		}
-	}
-	return d
-}
-
-// slot is one fixed place in the worker pool: its socket path, the current
-// process and connection, and its supervision state.
-type slot struct {
-	id         int
-	socket     string
-	project    string    // the project this worker serves; empty only in a shared pool
-	runtimeDir string    // per-project directory for the worker's runtime files
-	manifest   string    // sandbox manifest path, empty when sandboxing is off
-	cmd        *exec.Cmd // current process, nil while (re)spawning or dead
-	cli        *Client
-	fails      int // consecutive failures since the last clean run
-	restarts   int
-	lastStart  time.Time // when the current process came up
-	pingFails  int
-	dead       bool // gave up after maxConsecutiveFailures consecutive failures
-}
+const workerShutdownTimeout = 5 * time.Second
 
 // ManagerOption customises a worker pool at construction time.
 type ManagerOption func(*Manager)
 
-// WithProjects pins every worker to one project: for each given project the manager spawns count workers serving only
-// that project; without it (or with an empty list) one shared pool serves every project.
+// WithProjects restricts the manager to the named projects; without it (or with
+// an empty list) any project is accepted.
 func WithProjects(names []string) ManagerOption {
 	return func(m *Manager) { m.projects = names }
 }
 
-// WithSandbox applies a Landlock manifest (keyed by project name) to each worker process; workers for a project
-// without a manifest are not sandboxed.
+// WithSandbox applies a Landlock manifest (keyed by project name) to each worker
+// process; workers for a project without a manifest are rejected.
 func WithSandbox(manifests map[string]sandbox.Manifest) ManagerOption {
 	return func(m *Manager) { m.sandbox = manifests }
 }
 
-// WithWorkdir places worker sockets, sandbox manifests and per-slot scratch directories under dir; without it, under a
-// "workdir" subdirectory of the server configuration file's directory.
+// WithWorkdir places worker sockets, sandbox manifests and per-run scratch
+// directories under dir; without it, under a "workdir" subdirectory of the
+// server configuration file's directory.
 func WithWorkdir(dir string) ManagerOption {
 	return func(m *Manager) { m.workdir = dir }
 }
 
-// WithWorkerEnv registers a function returning the extra environment handed to each project's workers at spawn time
-// (keyed by project name; the empty name is the shared pool, which gets nothing). The master uses it to hand every
-// worker a machine token scoped to its own project.
+// WithWorkerEnv registers a function returning the extra environment handed to
+// each project's worker at spawn time (keyed by project name). The master uses
+// it to hand every worker a machine token scoped to its own project.
 func WithWorkerEnv(envFor func(project string) map[string]string) ManagerOption {
 	return func(m *Manager) { m.envFor = envFor }
 }
 
-// Manager owns the master's worker child processes: it spawns them, dials their unix sockets, dispatches runs across
-// them and keeps them alive, restarting failing workers with a growing backoff until a slot gives up and Down() closes.
+// Manager spawns a short-lived worker child process for each RunPlaybook call,
+// bounded by a concurrency limit, and tears down the process and its temporary
+// directories as soon as the run completes or is canceled.
 type Manager struct {
 	binPath       string
 	serverConfig  string
 	projectConfig string
-	ctx           context.Context // used to spawn workers (dialing)
 	logger        *zap.SugaredLogger
 
 	mu       sync.Mutex
-	slots    []*slot
-	rr       int
 	stopping bool
-	down     chan struct{}
-	downOnce sync.Once
 	stopCh   chan struct{}
+	active   map[int]*exec.Cmd
+
+	sem    chan struct{} // bounds concurrent worker processes
+	nextID atomic.Int64
 
 	sandbox  map[string]sandbox.Manifest            // nil when sandboxing is disabled
-	projects []string                               // pinned projects; empty for a shared pool
+	projects []string                               // allowed projects; empty allows any project
 	workdir  string                                 // base for sockets, manifests, scratch and runtime dirs
 	envFor   func(project string) map[string]string // extra worker environment per project (WithWorkerEnv)
 
 	base string         // resolved workdir base (m.workdir or its default)
-	dir  string         // per-instance subdirectory holding sockets, manifests and scratch
-	wg   sync.WaitGroup // watch and supervise goroutines
+	dir  string         // per-instance subdirectory holding per-run sockets, manifests and scratch
+	wg   sync.WaitGroup // in-flight RunPlaybook calls
 }
 
-// NewManager spawns count worker child processes per project (binPath worker ...) and dials their unix sockets; the
-// socket directory is created under the workdir and removed by Stop with each slot's runtime directory.
-func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
+// NewManager prepares a worker manager that spawns up to count concurrent
+// short-lived worker processes (binPath worker ...) on demand.
+func NewManager(_ context.Context, binPath, serverConfig, projectConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
+	if count <= 0 {
+		count = 1
+	}
 	m := &Manager{
 		binPath:       binPath,
 		serverConfig:  serverConfig,
 		projectConfig: projectConfig,
-		ctx:           ctx,
 		logger:        logging.WithComponent(logger, logging.ComponentWorkerManager),
-		down:          make(chan struct{}),
 		stopCh:        make(chan struct{}),
+		active:        make(map[int]*exec.Cmd),
+		sem:           make(chan struct{}, count),
 	}
 	for _, opt := range opts {
 		opt(m)
+	}
+
+	if m.sandbox != nil && len(m.projects) > 0 {
+		for _, name := range m.projects {
+			if _, ok := m.sandbox[name]; !ok {
+				return nil, fmt.Errorf("no sandbox manifest for project %q", name)
+			}
+		}
 	}
 
 	base := m.workdir
@@ -146,102 +118,14 @@ func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string
 		return nil, fmt.Errorf("create workdir %q: %w", base, err)
 	}
 	m.base = base
-	// The instance directory holds worker sockets, sandbox manifests and scratch directories. Its name stays short:
+	// The instance directory holds per-run sockets, sandbox manifests and scratch directories. Its name stays short:
 	// unix socket paths cap at 108 bytes, and a sandboxed worker's socket sits two levels below this directory.
 	dir, err := os.MkdirTemp(base, "w-")
 	if err != nil {
 		return nil, fmt.Errorf("create socket directory: %w", err)
 	}
 	m.dir = dir
-
-	// Every worker is pinned to one project: each gets its own runtime directory under the workdir and, when sandboxed,
-	// its own manifest and scratch directory, so a playbook cannot see a sibling project's files or credentials.
-	names := m.projects
-	if names == nil && m.sandbox != nil {
-		names = make([]string, 0, len(m.sandbox))
-		for name := range m.sandbox {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		names = []string{""}
-	} else {
-		sort.Strings(names)
-	}
-	for _, name := range names {
-		for i := 0; i < count; i++ {
-			s, err := m.newSlot(name, i)
-			if err != nil {
-				_ = m.Stop()
-				return nil, err
-			}
-			if err := m.addSlot(s); err != nil {
-				_ = m.Stop()
-				return nil, err
-			}
-		}
-	}
-
 	return m, nil
-}
-
-// newSlot builds the i'th slot of project name ("" is the shared pool): socket path, per-project runtime directory
-// and, for sandboxed workers, scratch directory and sandbox manifest.
-func (m *Manager) newSlot(name string, i int) (*slot, error) {
-	s := &slot{
-		id:      len(m.slots),
-		project: name,
-		socket:  filepath.Join(m.dir, fmt.Sprintf("worker-%d.sock", len(m.slots))),
-	}
-	if name != "" {
-		// The runtime directory holds this worker's project files (embedded Ansible plugins, SSH bridge lock), under
-		// the workdir outside the instance directory.
-		runtimeDir := filepath.Join(m.base, name, fmt.Sprintf("worker-%d", i))
-		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create runtime dir %q: %w", runtimeDir, err)
-		}
-		s.runtimeDir = runtimeDir
-	}
-	if m.sandbox == nil {
-		return s, nil
-	}
-	if _, ok := m.sandbox[name]; !ok {
-		return nil, fmt.Errorf("no sandbox manifest for project %q", name)
-	}
-	scratch := filepath.Join(m.dir, "scratch-"+safeName(name)+"-"+strconv.Itoa(i))
-	s.socket = filepath.Join(scratch, "worker.sock")
-	manifest, err := m.slotManifest(name, scratch, s.runtimeDir)
-	if err != nil {
-		return nil, err
-	}
-	path := filepath.Join(m.dir, fmt.Sprintf("sandbox-%s-%d.json", safeName(name), i))
-	if err := manifest.WriteFile(path); err != nil {
-		return nil, fmt.Errorf("write sandbox manifest: %w", err)
-	}
-	s.manifest = path
-	return s, nil
-}
-
-// workerLog returns the manager's logger tagged with this slot's stable id.
-// The current pid is added to entries that refer to a live process.
-func (s *slot) workerLog(lg *zap.SugaredLogger) *zap.SugaredLogger {
-	return lg.With(zap.Int(logging.WorkerIDKey, s.id))
-}
-
-// addSlot starts one worker and its supervision goroutine.
-func (m *Manager) addSlot(s *slot) error {
-	m.slots = append(m.slots, s)
-	if err := m.start(s); err != nil {
-		return fmt.Errorf("spawn worker %d: %w", s.id, err)
-	}
-	m.mu.Lock()
-	pid := s.cmd.Process.Pid
-	m.mu.Unlock()
-	m.wg.Add(1)
-	go m.watch(s)
-	s.workerLog(m.logger).Infow("worker started",
-		"pid", pid, "socket", s.socket, "project", s.project)
-	return nil
 }
 
 // slotManifest clones the project's base policy, adding this worker's private scratch and runtime directories; the
@@ -259,7 +143,7 @@ func (m *Manager) slotManifest(name, scratch, runtimeDir string) (sandbox.Manife
 	if runtimeDir != "" {
 		rules = append(rules, sandbox.Rule{Path: runtimeDir, Mode: sandbox.ModeRW, Kind: sandbox.KindDir})
 	}
-	base.Rules = append(base.Rules, rules...)
+	base.Rules = append(append([]sandbox.Rule(nil), base.Rules...), rules...)
 	env := map[string]string{
 		"TMPDIR":              filepath.Join(scratch, "tmp"),
 		"HOME":                filepath.Join(scratch, "home"),
@@ -272,16 +156,6 @@ func (m *Manager) slotManifest(name, scratch, runtimeDir string) (sandbox.Manife
 	}
 	base.Env = env
 	return base, nil
-}
-
-func safeName(name string) string {
-	out := []rune(name)
-	for i, r := range out {
-		if r != '.' && r != '_' && r != '-' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
-			out[i] = '_'
-		}
-	}
-	return string(out)
 }
 
 // workerEnv builds the worker's environment from parent, with extra's entries
@@ -302,289 +176,185 @@ func workerEnv(parent []string, extra map[string]string) []string {
 	return out
 }
 
-// start spawns one worker process, dials its socket and publishes the pair on the slot; called by NewManager and the
-// slot's watch goroutine.
-func (m *Manager) start(s *slot) error {
-	// A killed worker leaves its socket file behind; remove it before the
-	// replacement listens on the same path.
-	_ = os.Remove(s.socket)
+func (m *Manager) projectAllowed(project string) bool {
+	if len(m.projects) == 0 {
+		return true
+	}
+	return slices.Contains(m.projects, project)
+}
 
-	args := []string{"worker", "--socket", s.socket, "--worker-id", strconv.Itoa(s.id),
-		"-s", m.serverConfig, "-p", m.projectConfig}
-	if s.manifest != "" {
-		args = append(args, "--sandbox", s.manifest)
-	}
-	if s.runtimeDir != "" {
-		args = append(args, "--runtime-dir", s.runtimeDir)
-	}
-	//nolint:gosec // G204: binPath and the arguments are built from operator configuration
-	cmd := exec.Command(m.binPath, args...)
-	// The worker's environment is the master's, with the slot's extra entries
-	// (e.g. the project's machine token) replacing any inherited value of the
-	// same key.
-	if m.envFor != nil {
-		if env := m.envFor(s.project); len(env) > 0 {
-			cmd.Env = workerEnv(os.Environ(), env)
-		}
-	}
-	// Worker logs go to the master's stderr, tagged by process.
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // kill the whole group on stop
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start process: %w", err)
-	}
-
-	cli, err := Dial(m.ctx, s.socket)
-	if err != nil {
-		// Kill the whole group: the process is ours (Setpgid) and may
-		// have started children of its own.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-		return fmt.Errorf("dial: %w", err)
+// RunPlaybook spawns a fresh worker process for this run, executes the playbook
+// over its unix socket, and terminates and cleans up the worker before returning.
+func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, env map[string]string, externalFacts bool, onEvent func(protocol.StreamEvent), args ...string) (protocol.Result, error) {
+	if !m.projectAllowed(project) {
+		return protocol.Result{}, fmt.Errorf("no worker available for project %q", project)
 	}
 
 	m.mu.Lock()
-	stopping := m.stopping
-	if !stopping {
-		s.cmd = cmd
-		s.cli = cli
-		s.lastStart = time.Now()
+	if m.stopping {
+		m.mu.Unlock()
+		return protocol.Result{}, errors.New("worker manager is stopping")
 	}
+	m.wg.Add(1)
 	m.mu.Unlock()
-
-	if stopping {
-		_ = cli.Close()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-	}
-	return nil
-}
-
-// watch reaps the worker process of one slot and restarts it on unexpected
-// exit. It runs for the life of the slot.
-func (m *Manager) watch(s *slot) {
 	defer m.wg.Done()
 
-	for {
-		m.mu.Lock()
-		cmd := s.cmd
-		m.mu.Unlock()
-		if cmd == nil {
-			return // stopping or permanently dead
-		}
-		if err := cmd.Wait(); err != nil {
-			s.workerLog(m.logger).Warnw("worker exited",
-				"pid", cmd.Process.Pid, "error", err)
-		}
-		if !m.replace(s) {
-			return
-		}
-	}
-}
-
-// replace retires the just-exited process and spawns a replacement, backing off with each consecutive failure; it
-// returns false when the slot will not restart (stopping, or it gave up after maxConsecutiveFailures failures).
-func (m *Manager) replace(s *slot) bool {
-	m.mu.Lock()
-	if s.cli != nil {
-		_ = s.cli.Close()
-		s.cli = nil
-	}
-	s.cmd = nil
-	s.restarts++
-	gaveUp := m.recordFailure(s)
-	fails := s.fails
-	m.mu.Unlock()
-	if gaveUp || !m.sleepCtx(restartDelay(fails)) {
-		return false
-	}
-
-	for {
-		m.mu.Lock()
-		stopping := m.stopping
-		m.mu.Unlock()
-		if stopping {
-			return false
-		}
-
-		if err := m.start(s); err != nil {
-			m.mu.Lock()
-			gaveUp := m.recordFailure(s)
-			stopping = m.stopping // Stop may have raced with start
-			fails := s.fails
-			m.mu.Unlock()
-			if gaveUp || stopping {
-				return false
-			}
-			s.workerLog(m.logger).Errorw("worker restart failed", "error", err)
-			if !m.sleepCtx(restartDelay(fails)) {
-				return false
-			}
-			continue
-		}
-
-		m.mu.Lock()
-		if s.cmd == nil {
-			// start bailed out while the manager was stopping.
-			m.mu.Unlock()
-			return false
-		}
-		pid := s.cmd.Process.Pid
-		m.mu.Unlock()
-		s.workerLog(m.logger).Infow("worker restarted", "pid", pid)
-		return true
-	}
-}
-
-// recordFailure counts one slot failure (unexpected exit or failed restart) and gives the slot up once
-// maxConsecutiveFailures is exceeded, closing Down; callers must hold m.mu. Returns true when the slot must not restart.
-func (m *Manager) recordFailure(s *slot) bool {
-	if m.stopping {
-		return false
-	}
-	s.fails++
-	if s.fails <= maxConsecutiveFailures {
-		return false
-	}
-	s.dead = true
-	s.workerLog(m.logger).Errorw("worker permanently down after consecutive failures",
-		"failures", s.fails)
-	m.downOnce.Do(func() { close(m.down) })
-	return true
-}
-
-// sleepCtx sleeps for d, returning false if the manager is stopping first.
-func (m *Manager) sleepCtx(d time.Duration) bool {
-	if d <= 0 {
-		select {
-		case <-m.stopCh:
-			return false
-		default:
-			return true
-		}
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
+	// Acquire a concurrency slot.
 	select {
+	case m.sem <- struct{}{}:
+		defer func() { <-m.sem }()
+	case <-ctx.Done():
+		return protocol.Result{}, ctx.Err()
 	case <-m.stopCh:
-		return false
-	case <-t.C:
-		return true
+		return protocol.Result{}, errors.New("worker manager is stopping")
 	}
-}
 
-// Start begins the supervisor: it periodically pings every worker and restarts one that stops answering, so a hung
-// process (alive but not serving) is replaced like a dead one; returns when ctx is canceled or the manager stops.
-func (m *Manager) Start(ctx context.Context) {
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		m.supervise(ctx)
+	runID := int(m.nextID.Add(1))
+	wlg := m.logger.With(zap.Int(logging.WorkerIDKey, runID))
+
+	runDir := filepath.Join(m.dir, fmt.Sprintf("r-%d", runID))
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return protocol.Result{}, fmt.Errorf("create run dir %q: %w", runDir, err)
+	}
+	defer func() {
+		//nolint:gosec // G703: runDir is under the operator-configured work directory
+		_ = os.RemoveAll(runDir)
 	}()
-}
 
-func (m *Manager) supervise(ctx context.Context) {
-	t := time.NewTicker(healthInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-m.stopCh:
-			return
-		case <-t.C:
+	var runtimeDir string
+	if project != "" {
+		runtimeDir = filepath.Join(m.base, project, fmt.Sprintf("run-%d", runID))
+		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+			return protocol.Result{}, fmt.Errorf("create runtime dir %q: %w", runtimeDir, err)
 		}
-		m.checkHealth()
+		defer func() {
+			//nolint:gosec // G703: runtimeDir is under the operator-configured work directory
+			_ = os.RemoveAll(runtimeDir)
+			//nolint:gosec // G703: remove the project directory if empty
+			_ = os.Remove(filepath.Dir(runtimeDir))
+		}()
 	}
-}
 
-// checkHealth pings every live worker; one that does not answer pingFailuresToKill times in a row is killed and
-// restarted by its watch goroutine. A ping forgives the slot's failures after failureReset of uptime.
-func (m *Manager) checkHealth() {
-	for _, s := range m.slots {
-		m.mu.Lock()
-		cli, cmd := s.cli, s.cmd
-		m.mu.Unlock()
-		if cli == nil || cmd == nil {
-			continue // dead, stopping, or (re)spawning
+	socket := filepath.Join(runDir, "worker.sock")
+	var manifestPath string
+	if m.sandbox != nil {
+		if _, ok := m.sandbox[project]; !ok {
+			return protocol.Result{}, fmt.Errorf("no sandbox manifest for project %q", project)
 		}
-
-		pctx, cancel := context.WithTimeout(m.ctx, pingTimeout)
-		err := cli.Ping(pctx)
-		cancel()
+		scratch := filepath.Join(runDir, "s")
+		socket = filepath.Join(scratch, "worker.sock")
+		manifest, err := m.slotManifest(project, scratch, runtimeDir)
 		if err != nil {
-			m.mu.Lock()
-			s.pingFails++
-			kill := s.pingFails >= pingFailuresToKill
-			if kill {
-				s.pingFails = 0
-			}
-			m.mu.Unlock()
-			if kill {
-				s.workerLog(m.logger).Errorw("worker unresponsive, killing it for restart",
-					"pid", cmd.Process.Pid, "error", err)
-				// SIGKILL: a hung worker may not answer a graceful stop.
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			} else {
-				s.workerLog(m.logger).Warnw("worker did not answer ping",
-					"pid", cmd.Process.Pid, "error", err)
-			}
-			continue
+			return protocol.Result{}, err
 		}
-
-		m.mu.Lock()
-		s.pingFails = 0
-		if s.fails > 0 && time.Since(s.lastStart) > failureReset {
-			s.fails = 0
+		manifestPath = filepath.Join(runDir, "sandbox.json")
+		if err := manifest.WriteFile(manifestPath); err != nil {
+			return protocol.Result{}, fmt.Errorf("write sandbox manifest: %w", err)
 		}
-		m.mu.Unlock()
 	}
-}
 
-// pickSlot returns the next live round-robin worker client that can serve the project, or nil when none is left.
-// Pinned workers serve only their project; shared-pool slots (no project) serve everything.
-func (m *Manager) pickSlot(project string) *Client {
+	cmdArgs := []string{"worker", "--socket", socket, "--worker-id", strconv.Itoa(runID),
+		"-s", m.serverConfig, "-p", m.projectConfig}
+	if manifestPath != "" {
+		cmdArgs = append(cmdArgs, "--sandbox", manifestPath)
+	}
+	if runtimeDir != "" {
+		cmdArgs = append(cmdArgs, "--runtime-dir", runtimeDir)
+	}
+
+	//nolint:gosec // G204: binPath and the arguments are built from operator configuration
+	cmd := exec.Command(m.binPath, cmdArgs...)
+	if m.envFor != nil {
+		if extra := m.envFor(project); len(extra) > 0 {
+			cmd.Env = workerEnv(os.Environ(), extra)
+		}
+	}
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	if err := cmd.Start(); err != nil {
+		return protocol.Result{}, fmt.Errorf("spawn worker %d: %w", runID, err)
+	}
+	pid := cmd.Process.Pid
+	wlg.Debugw("worker started", "pid", pid, "socket", socket, "project", project)
+
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stopping || len(m.slots) == 0 {
-		return nil
+	if m.stopping {
+		m.mu.Unlock()
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		_ = cmd.Wait()
+		return protocol.Result{}, errors.New("worker manager is stopping")
 	}
-	n := len(m.slots)
-	for i := 0; i < n; i++ {
-		c := m.slots[(m.rr+i)%n]
-		if c.dead || c.cli == nil {
-			continue
+	m.active[runID] = cmd
+	m.mu.Unlock()
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
+
+	defer func() {
+		m.mu.Lock()
+		delete(m.active, runID)
+		m.mu.Unlock()
+
+		// Stop the worker process group and wait for it to exit.
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		var waitErr error
+		select {
+		case waitErr = <-waitDone:
+		case <-time.After(workerShutdownTimeout):
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			waitErr = <-waitDone
 		}
-		if c.project != "" && c.project != project {
-			continue
+		wlg.Debugw("worker stopped", "pid", pid, "project", project, "err", waitErr)
+	}()
+
+	// Cancel dialing or running if the manager stops or the worker exits early.
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-m.stopCh:
+			cancelRun()
+		case <-stopWatch:
 		}
-		m.rr = (m.rr + i + 1) % n
-		return c.cli
+	}()
+
+	dialCtx, cancelDial := context.WithCancel(runCtx)
+	defer cancelDial()
+	dialStop := make(chan struct{})
+	var earlyExit atomic.Pointer[error]
+	go func() {
+		select {
+		case err := <-waitDone:
+			// Put the wait result back so the deferred cleanup doesn't block.
+			waitDone <- err
+			earlyExit.Store(&err)
+			cancelDial()
+		case <-dialStop:
+		}
+	}()
+
+	cli, err := Dial(dialCtx, socket)
+	close(dialStop)
+	if err != nil {
+		if ex := earlyExit.Load(); ex != nil {
+			return protocol.Result{}, fmt.Errorf("worker %d exited before ready: %w", runID, *ex)
+		}
+		return protocol.Result{}, fmt.Errorf("dial worker %d: %w", runID, err)
 	}
-	return nil
+	defer func() { _ = cli.Close() }()
+
+	return cli.RunPlaybook(runCtx, project, scope, workingDir, env, externalFacts, onEvent, args...)
 }
 
-func (m *Manager) RunPlaybook(ctx context.Context, project, scope, workingDir string, env map[string]string, externalFacts bool, onEvent func(protocol.StreamEvent), args ...string) (protocol.Result, error) {
-	cli := m.pickSlot(project)
-	if cli == nil {
-		if m.projects != nil {
-			return protocol.Result{}, fmt.Errorf("no worker available for project %q", project)
-		}
-		return protocol.Result{}, fmt.Errorf("no workers available")
-	}
-
-	return cli.RunPlaybook(ctx, project, scope, workingDir, env, externalFacts, onEvent, args...)
-}
-
-// Down returns a channel closed when a worker slot is permanently down (it
-// exhausted maxConsecutiveFailures consecutive restart attempts).
-func (m *Manager) Down() <-chan struct{} {
-	return m.down
-}
-
-// Stop terminates every worker child process, closes the client connections
-// and removes the socket directory. It is safe to call more than once.
+// Stop signals all active worker processes to terminate, waits for in-flight
+// runs to finish cleanup, and removes the manager's temporary directory.
+// It is safe to call more than once.
 func (m *Manager) Stop() error {
 	m.mu.Lock()
 	if m.stopping {
@@ -593,41 +363,19 @@ func (m *Manager) Stop() error {
 	}
 	m.stopping = true
 	close(m.stopCh)
-	var clients []*Client
-	var procs []*exec.Cmd
-	for _, s := range m.slots {
-		if s.cli != nil {
-			clients = append(clients, s.cli)
-			s.cli = nil
-		}
-		if s.cmd != nil {
-			procs = append(procs, s.cmd)
-			s.cmd = nil
-		}
+	procs := make([]*exec.Cmd, 0, len(m.active))
+	for _, cmd := range m.active {
+		procs = append(procs, cmd)
 	}
 	m.mu.Unlock()
 
-	for _, cli := range clients {
-		_ = cli.Close()
-	}
 	for _, cmd := range procs {
-		// Kill the whole process group: the worker spawns no children of
-		// its own today, but this keeps it so if it ever does.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
 	}
 	m.wg.Wait()
 	//nolint:gosec // G703: m.dir is the operator-configured work directory
 	_ = os.RemoveAll(m.dir)
-	// Remove the per-project runtime directories of this instance's slots;
-	// a project directory left empty is removed as well.
-	for _, s := range m.slots {
-		if s.runtimeDir == "" {
-			continue
-		}
-		//nolint:gosec // G703: runtimeDir was built from operator configuration
-		_ = os.RemoveAll(s.runtimeDir)
-		//nolint:gosec // G703: the parent project directory is likewise operator-controlled
-		_ = os.Remove(filepath.Dir(s.runtimeDir))
-	}
 	return nil
 }
