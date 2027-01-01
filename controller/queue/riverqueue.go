@@ -138,14 +138,20 @@ type BackoffStore interface {
 type OpenOption func(*openConfig)
 
 type openConfig struct {
-	backoff  BackoffStore
-	testOnly bool
+	backoff    BackoffStore
+	jobTimeout time.Duration
+	testOnly   bool
 }
 
 // WithBackoffStore persists SSH failure backoff state in store instead of
 // process memory so multiple servers share backoff decisions.
 func WithBackoffStore(store BackoffStore) OpenOption {
 	return func(c *openConfig) { c.backoff = store }
+}
+
+// WithJobTimeout overrides the default per-run job timeout.
+func WithJobTimeout(timeout time.Duration) OpenOption {
+	return func(c *openConfig) { c.jobTimeout = timeout }
 }
 
 // withTestOnly configures River's TestOnly mode so unit tests do not wait for
@@ -263,8 +269,12 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		ctx = playbook.WithCheck(playbook.WithRunID(ctx, runID), check)
 		return runWithResult(ctx, project, pb, runID, check)
 	}})
+	timeout := jobTimeout
+	if ocfg.jobTimeout > 0 {
+		timeout = ocfg.jobTimeout
+	}
 	conf := &river.Config{
-		JobTimeout:   jobTimeout,
+		JobTimeout:   timeout,
 		MaxAttempts:  maxAttempts,
 		Queues:       map[string]river.QueueConfig{QueueName: {MaxWorkers: workers}},
 		Workers:      riverWorkers,
@@ -313,11 +323,12 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 }
 
 // sshConnectionErrorHandler stops River from retrying a playbook that failed at
-// the SSH connection (the scheduler retries after its backoff).
+// the SSH connection (the scheduler retries after its backoff) or exceeded its
+// job timeout.
 type sshConnectionErrorHandler struct{}
 
 func (*sshConnectionErrorHandler) HandleError(_ context.Context, _ *rivertype.JobRow, err error) *river.ErrorHandlerResult {
-	if errors.Is(err, playbook.ErrSSHConnection) {
+	if errors.Is(err, playbook.ErrSSHConnection) || errors.Is(err, context.DeadlineExceeded) {
 		return &river.ErrorHandlerResult{SetCancelled: true}
 	}
 	return nil

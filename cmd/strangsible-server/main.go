@@ -249,6 +249,7 @@ func run(cmd *cobra.Command, args []string) error {
 	var sessions auth.SessionStore = d.Sessions()
 
 	apr := playbook.New(projectMgr.Projects(), mgr, st, lg)
+	apr.SetMaxForks(conf.Server.MaxForks)
 	refreshProjects := func(rctx context.Context) error {
 		dctx, cancel := context.WithTimeout(rctx, 15*time.Second)
 		defer cancel()
@@ -263,7 +264,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// runID, jobID and check to ctx before invoking this callback.
 	jobQueue, err = queue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, _ uuid.UUID, _ bool) error {
 		return apr.Trigger(ctx, project, playbook)
-	}, riverLG, queue.WithBackoffStore(d.SSHBackoffs()))
+	}, riverLG, queue.WithBackoffStore(d.SSHBackoffs()), queue.WithJobTimeout(conf.Server.JobTimeout))
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}

@@ -82,6 +82,7 @@ func checkFrom(ctx context.Context) bool {
 type Applier struct {
 	mu       sync.RWMutex
 	projects map[string]cfg.ProjectConfig
+	maxForks int
 	exec     Executor
 	store    *store.DB
 	logger   *zap.SugaredLogger
@@ -93,6 +94,7 @@ type Applier struct {
 func New(projects []cfg.ProjectConfig, exec Executor, st *store.DB, logger *zap.Logger) *Applier {
 	a := &Applier{
 		projects: map[string]cfg.ProjectConfig{},
+		maxForks: cfg.DefaultMaxForks,
 		exec:     exec,
 		store:    st,
 		logger:   logging.WithComponent(logger, logging.ComponentAnsibleRunner),
@@ -102,6 +104,17 @@ func New(projects []cfg.ProjectConfig, exec Executor, st *store.DB, logger *zap.
 		a.projects[t.Name] = t
 	}
 	return a
+}
+
+// SetMaxForks sets the maximum Ansible --forks value allowed for any playbook run.
+// Values <= 0 fall back to cfg.DefaultMaxForks.
+func (a *Applier) SetMaxForks(maxForks int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if maxForks <= 0 {
+		maxForks = cfg.DefaultMaxForks
+	}
+	a.maxForks = maxForks
 }
 
 // UpdateProjects updates the configured projects, e.g. after a git sync has
@@ -265,7 +278,14 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		}
 	}
 
-	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Env, pb.ExternalFacts, onEvent, pb.ArgsWithLimit(check, limit)...)
+	a.mu.RLock()
+	maxForks := a.maxForks
+	a.mu.RUnlock()
+	pbRun := pb
+	if maxForks > 0 && pbRun.Options.Forks > maxForks {
+		pbRun.Options.Forks = maxForks
+	}
+	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Env, pb.ExternalFacts, onEvent, pbRun.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	summaries, tasks := result.Hosts, result.Tasks
@@ -278,7 +298,7 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 
 	state := store.RunStateCompleted
 	canceled := false
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		state = store.RunStateCancelled
 		canceled = true
 	}
@@ -564,6 +584,10 @@ func (a *Applier) prepareRun(ctx context.Context, project, pb string, id uuid.UU
 	record.State = store.RunStateRunning
 	record.CurrentTask = ""
 	record.StartedAt = started
+	record.FinishedAt = time.Time{}
+	record.DurationMS = 0
+	record.ErrorMessage = ""
+	record.Canceled = false
 	if record.JobID == "" {
 		record.JobID = jobIDFrom(ctx)
 	}

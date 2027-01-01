@@ -2578,6 +2578,34 @@ playbooks:
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("options.forks must be >= 1"))
 	})
+
+	It("defaults and validates server max_forks and job_timeout", func() {
+		serverPath, projectPath, err := writeTree("", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		c, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Server.MaxForks).To(Equal(DefaultMaxForks))
+		Expect(c.Server.JobTimeout).To(Equal(DefaultJobTimeout))
+
+		serverPath, projectPath, err = writeTree("max_forks: 50\njob_timeout: 45m\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		c, err = Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Server.MaxForks).To(Equal(50))
+		Expect(c.Server.JobTimeout).To(Equal(45 * time.Minute))
+
+		serverPath, projectPath, err = writeTree("max_forks: -1\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("max_forks"))
+
+		serverPath, projectPath, err = writeTree("job_timeout: -5s\n", projectOne, strangsibleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("job_timeout"))
+	})
 })
 
 // Args builds the ansible-playbook argument list for this job. --diff is

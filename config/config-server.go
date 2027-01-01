@@ -14,6 +14,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	// DefaultMaxForks is the default upper bound on Ansible --forks per playbook run.
+	DefaultMaxForks = 25
+
+	// DefaultJobTimeout is the default maximum duration for a single playbook run.
+	DefaultJobTimeout = 30 * time.Minute
+)
+
 // ServerConfig is the content of server.yml.
 type ServerConfig struct {
 	ListenAddr     string            `yaml:"listen_addr,omitempty"`
@@ -24,6 +32,8 @@ type ServerConfig struct {
 	ScheduleJitter *time.Duration    `yaml:"schedule_jitter,omitempty" validate:"omitempty,gte=0"`
 	Database       DatabaseConfig    `yaml:"database,omitempty"`
 	Workers        int               `yaml:"workers,omitempty"`
+	MaxForks       int               `yaml:"max_forks,omitempty"`
+	JobTimeout     time.Duration     `yaml:"job_timeout,omitempty"`
 	Workdir        string            `yaml:"workdir,omitempty"`
 	ProblemDocsURL string            `yaml:"problem_docs_url,omitempty" validate:"httpurl"`
 	WebhookURL     string            `yaml:"webhook_url,omitempty" validate:"omitempty,httpurl"`
@@ -212,6 +222,18 @@ func (s *ServerConfig) validate() error {
 	s.Encryption.Key = strings.TrimSpace(s.Encryption.Key)
 	if s.Workers <= 0 {
 		s.Workers = 1
+	}
+	if s.MaxForks < 0 {
+		return fmt.Errorf("server: max_forks must be >= 1 (got %d)", s.MaxForks)
+	}
+	if s.MaxForks == 0 {
+		s.MaxForks = DefaultMaxForks
+	}
+	if s.JobTimeout < 0 {
+		return fmt.Errorf("server: job_timeout must be > 0 (got %s)", s.JobTimeout)
+	}
+	if s.JobTimeout == 0 {
+		s.JobTimeout = DefaultJobTimeout
 	}
 	if err := validateStruct("server", s); err != nil {
 		return err
