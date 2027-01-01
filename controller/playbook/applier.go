@@ -189,7 +189,7 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 
 	id := runIDFrom(ctx)
 	started := time.Now().UTC()
-	check := checkFrom(ctx)
+	check := checkFrom(ctx) || pb.Options.Check
 	id, limit := a.prepareRun(ctx, pb.ProjectName, pb.Name, id, started, check)
 
 	var (

@@ -2452,6 +2452,134 @@ playbooks:
 	})
 })
 
+var _ = Describe("TestPlaybookCLIOptions", func() {
+	It("loads, merges, and passes ansible-playbook options to ArgsWithLimit", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+options:
+  force_handlers: true
+  check: true
+  forks: 10
+  limit: webservers
+  start_at_task: "Install packages"
+  vault_ids:
+    - "dev@/run/secrets/dev"
+  tags:
+    - deploy
+    - config
+  skip_tags:
+    - slow
+  extra_vars:
+    - "env=prod"
+  module_path:
+    - "./library"
+playbooks:
+  - name: inherited
+    playbook: site.yml
+    inventory: inventory
+  - name: overridden
+    playbook: app.yml
+    inventory: inventory
+    options:
+      force_handlers: false
+      check: false
+      forks: 20
+      limit: dbservers
+      start_at_task: "Start service"
+      vault_ids:
+        - "prod@/run/secrets/prod"
+        - "shared@/run/secrets/shared"
+      tags: []
+      skip_tags:
+        - debug
+        - lint
+      extra_vars:
+        - "tier=db"
+        - "@vars/db.yml"
+      module_path:
+        - "./custom_modules"
+        - "./extra_modules"
+`)).To(Succeed())
+
+		proj, err := LoadProject(ProjectSpec{Name: "demo", Path: dir}, dir, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(proj.Playbooks).To(HaveLen(2))
+
+		inherited := proj.Playbooks[0]
+		Expect(inherited.Options.ForceHandlers).To(BeTrue())
+		Expect(inherited.Options.Check).To(BeTrue())
+		Expect(inherited.Options.Forks).To(Equal(10))
+		Expect(inherited.Options.Limit).To(Equal("webservers"))
+		Expect(inherited.Options.StartAtTask).To(Equal("Install packages"))
+		Expect(inherited.Options.VaultIDs).To(Equal([]string{"dev@/run/secrets/dev"}))
+		Expect(inherited.Options.Tags).To(Equal([]string{"deploy", "config"}))
+		Expect(inherited.Options.SkipTags).To(Equal([]string{"slow"}))
+		Expect(inherited.Options.ExtraVars).To(Equal([]string{"env=prod"}))
+		Expect(inherited.Options.ModulePath).To(Equal([]string{"./library"}))
+
+		Expect(inherited.ArgsWithLimit(false, "")).To(Equal([]string{
+			"--diff", "-i", "inventory",
+			"--check",
+			"--limit", "webservers",
+			"--connection", "strangsible_ssh",
+			"--vault-id", "dev@/run/secrets/dev",
+			"--force-handlers",
+			"--forks", "10",
+			"--start-at-task", "Install packages",
+			"--tags", "deploy", "--tags", "config",
+			"--skip-tags", "slow",
+			"--extra-vars", "env=prod",
+			"--module-path", "./library",
+			"site.yml",
+		}))
+
+		// Runtime limit overrides configured options.limit.
+		Expect(inherited.ArgsWithLimit(false, "web1")).To(ContainElements("--limit", "web1"))
+		Expect(inherited.ArgsWithLimit(false, "web1")).NotTo(ContainElement("webservers"))
+
+		overridden := proj.Playbooks[1]
+		Expect(overridden.Options.ForceHandlers).To(BeFalse())
+		Expect(overridden.Options.Check).To(BeFalse())
+		Expect(overridden.Options.Forks).To(Equal(20))
+		Expect(overridden.Options.Limit).To(Equal("dbservers"))
+		Expect(overridden.Options.StartAtTask).To(Equal("Start service"))
+		Expect(overridden.Options.VaultIDs).To(Equal([]string{"prod@/run/secrets/prod", "shared@/run/secrets/shared"}))
+		Expect(overridden.Options.Tags).To(BeEmpty())
+		Expect(overridden.Options.SkipTags).To(Equal([]string{"debug", "lint"}))
+		Expect(overridden.Options.ExtraVars).To(Equal([]string{"tier=db", "@vars/db.yml"}))
+		Expect(overridden.Options.ModulePath).To(Equal([]string{"./custom_modules", "./extra_modules"}))
+
+		Expect(overridden.ArgsWithLimit(false, "")).To(Equal([]string{
+			"--diff", "-i", "inventory",
+			"--limit", "dbservers",
+			"--connection", "strangsible_ssh",
+			"--vault-id", "prod@/run/secrets/prod", "--vault-id", "shared@/run/secrets/shared",
+			"--forks", "20",
+			"--start-at-task", "Start service",
+			"--skip-tags", "debug", "--skip-tags", "lint",
+			"--extra-vars", "tier=db", "--extra-vars", "@vars/db.yml",
+			"--module-path", "./custom_modules", "--module-path", "./extra_modules",
+			"app.yml",
+		}))
+	})
+
+	It("rejects non-positive forks", func() {
+		dir := GinkgoT().TempDir()
+		Expect(writeFile(filepath.Join(dir, ".strangsible.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    options:
+      forks: 0
+`)).To(Succeed())
+
+		_, err := LoadProject(ProjectSpec{Name: "demo", Path: dir}, dir, nil, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("options.forks must be >= 1"))
+	})
+})
+
 // Args builds the ansible-playbook argument list for this job. --diff is
 // always included; an optional first argument enables check mode.
 func (p PlaybookConfig) Args(check ...bool) []string {

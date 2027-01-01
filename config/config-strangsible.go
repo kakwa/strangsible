@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -70,6 +71,16 @@ type OptionsSpec struct {
 	BecomePasswordFile     string   `yaml:"become_password_file,omitempty"`
 	ConnectionPasswordFile string   `yaml:"connection_password_file,omitempty"`
 	VaultPasswordFile      string   `yaml:"vault_password_file,omitempty"`
+	VaultIDs               []string `yaml:"vault_ids,omitempty"`
+	ForceHandlers          *bool    `yaml:"force_handlers,omitempty"`
+	Check                  *bool    `yaml:"check,omitempty"`
+	Forks                  *int     `yaml:"forks,omitempty"`
+	Limit                  string   `yaml:"limit,omitempty"`
+	StartAtTask            string   `yaml:"start_at_task,omitempty"`
+	Tags                   []string `yaml:"tags,omitempty"`
+	SkipTags               []string `yaml:"skip_tags,omitempty"`
+	ExtraVars              []string `yaml:"extra_vars,omitempty"`
+	ModulePath             []string `yaml:"module_path,omitempty"`
 	SSH                    *SSHSpec `yaml:"ssh,omitempty"`
 }
 
@@ -96,6 +107,16 @@ type PlaybookOptions struct {
 	BecomePasswordFile     string
 	ConnectionPasswordFile string
 	VaultPasswordFile      string
+	VaultIDs               []string
+	ForceHandlers          bool
+	Check                  bool
+	Forks                  int
+	Limit                  string
+	StartAtTask            string
+	Tags                   []string
+	SkipTags               []string
+	ExtraVars              []string
+	ModulePath             []string
 	SSH                    SSHConfig
 }
 
@@ -129,13 +150,16 @@ func (p PlaybookConfig) InventoryPath() string { return resolveAbsPath(p.Working
 // --limit.
 func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	args := []string{"--diff", "-i", p.Inventory}
-	if check {
+	if check || p.Options.Check {
 		args = append(args, "--check")
 	}
 	appendOpt := func(flag, val string) {
 		if val != "" {
 			args = append(args, flag, val)
 		}
+	}
+	if limit == "" {
+		limit = p.Options.Limit
 	}
 	appendOpt("--limit", limit)
 	appendOpt("--connection", p.Options.Connection)
@@ -148,6 +172,28 @@ func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	}
 	appendOpt("--connection-password-file", p.Options.ConnectionPasswordFile)
 	appendOpt("--vault-password-file", p.Options.VaultPasswordFile)
+	for _, id := range p.Options.VaultIDs {
+		appendOpt("--vault-id", id)
+	}
+	if p.Options.ForceHandlers {
+		args = append(args, "--force-handlers")
+	}
+	if p.Options.Forks > 0 {
+		args = append(args, "--forks", strconv.Itoa(p.Options.Forks))
+	}
+	appendOpt("--start-at-task", p.Options.StartAtTask)
+	for _, tag := range p.Options.Tags {
+		appendOpt("--tags", tag)
+	}
+	for _, tag := range p.Options.SkipTags {
+		appendOpt("--skip-tags", tag)
+	}
+	for _, ev := range p.Options.ExtraVars {
+		appendOpt("--extra-vars", ev)
+	}
+	for _, mp := range p.Options.ModulePath {
+		appendOpt("--module-path", mp)
+	}
 	return append(args, p.Playbook)
 }
 
@@ -478,6 +524,13 @@ func setIfNotNil[T any](dst **T, src *T) {
 	}
 }
 
+// setIfSliceNotNil copies src into *dst when src is non-nil (allowing an explicit empty slice to override).
+func setIfSliceNotNil[T any](dst *[]T, src []T) {
+	if src != nil {
+		*dst = src
+	}
+}
+
 // mergeOptions overlays a project-level options block on the file-level one.
 func mergeOptions(base, over OptionsSpec) OptionsSpec {
 	out := base
@@ -489,6 +542,16 @@ func mergeOptions(base, over OptionsSpec) OptionsSpec {
 	setIfNonEmpty(&out.BecomePasswordFile, over.BecomePasswordFile)
 	setIfNonEmpty(&out.ConnectionPasswordFile, over.ConnectionPasswordFile)
 	setIfNonEmpty(&out.VaultPasswordFile, over.VaultPasswordFile)
+	setIfSliceNotNil(&out.VaultIDs, over.VaultIDs)
+	setIfNotNil(&out.ForceHandlers, over.ForceHandlers)
+	setIfNotNil(&out.Check, over.Check)
+	setIfNotNil(&out.Forks, over.Forks)
+	setIfNonEmpty(&out.Limit, over.Limit)
+	setIfNonEmpty(&out.StartAtTask, over.StartAtTask)
+	setIfSliceNotNil(&out.Tags, over.Tags)
+	setIfSliceNotNil(&out.SkipTags, over.SkipTags)
+	setIfSliceNotNil(&out.ExtraVars, over.ExtraVars)
+	setIfSliceNotNil(&out.ModulePath, over.ModulePath)
 	if over.SSH != nil {
 		if out.SSH == nil {
 			out.SSH = over.SSH
@@ -519,6 +582,9 @@ const DefaultConnection = "strangsible_ssh"
 
 // resolveOptions turns a YAML options block into concrete values.
 func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
+	if spec.Forks != nil && *spec.Forks <= 0 {
+		return PlaybookOptions{}, fmt.Errorf("options.forks must be >= 1 (got %d)", *spec.Forks)
+	}
 	o := PlaybookOptions{
 		User:                   spec.User,
 		Connection:             spec.Connection,
@@ -528,6 +594,16 @@ func resolveOptions(spec OptionsSpec, ps ProjectSpec) (PlaybookOptions, error) {
 		BecomePasswordFile:     spec.BecomePasswordFile,
 		ConnectionPasswordFile: spec.ConnectionPasswordFile,
 		VaultPasswordFile:      spec.VaultPasswordFile,
+		VaultIDs:               append([]string(nil), spec.VaultIDs...),
+		ForceHandlers:          or(spec.ForceHandlers, false),
+		Check:                  or(spec.Check, false),
+		Forks:                  or(spec.Forks, 0),
+		Limit:                  spec.Limit,
+		StartAtTask:            spec.StartAtTask,
+		Tags:                   append([]string(nil), spec.Tags...),
+		SkipTags:               append([]string(nil), spec.SkipTags...),
+		ExtraVars:              append([]string(nil), spec.ExtraVars...),
+		ModulePath:             append([]string(nil), spec.ModulePath...),
 	}
 	if o.Connection == "" {
 		o.Connection = DefaultConnection
