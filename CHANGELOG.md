@@ -1,3 +1,14 @@
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- Add a manual git sync action in the web UI so a project checkout can be refreshed on demand.
+- Expose project git configuration and last sync information through the API.
+
+### Changed
+
+- Replace the pooled worker processes with a short-lived worker spawned for each playbook run, simplifying worker lifecycle management and cleanup.
+
 ## [0.1.1] - 2027-01-01
 
 ### Added
