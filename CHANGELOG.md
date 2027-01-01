@@ -1,3 +1,19 @@
+## [0.1.1] - 2027-01-01
+
+### Added
+
+- Add follow mode to the run detail view, automatically scrolling and refreshing the live task output as a run progresses.
+- Expose additional `ansible-playbook` command-line options through server and project configuration.
+- Add configuration options for status polling timeouts and forking limits.
+
+### Changed
+
+- Fix status handling and timeouts during run status updates.
+
+### Fixed
+
+- Improve documentation with a demo link and updated reference for server and project configuration files.
+
 ## [0.1.0]
 
 ### Added
