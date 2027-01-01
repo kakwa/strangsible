@@ -62,15 +62,25 @@ are fine as long as their existing parents stay inside the checkout.
 Project and job options merge field by field; a nested block replaces only
 the fields it names.
 
-| Parameter                                                                 | Default           | Example                  | Description                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------- | ----------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user`                                                                    | —                 | `deploy`                 | Remote user (`-u`); also the SSH fallback user.                                                                                                                                                                                                      |
-| `connection`                                                              | `strangsible_ssh` | `local`                  | Ansible connection plugin, passed through as-is.                                                                                                                                                                                                     |
-| `become`                                                                  | `false`           | `true`                   | Privilege escalation (`-b`).                                                                                                                                                                                                                         |
-| `become_method`                                                           | Ansible default   | `sudo`                   | Escalation method.                                                                                                                                                                                                                                   |
-| `become_user`                                                             | remote user       | `root`                   | Account to escalate to.                                                                                                                                                                                                                              |
-| `become_password_file`, `connection_password_file`, `vault_password_file` | —                 | `/run/secrets/become_pw` | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                                                                                                       |
-| `ssh`                                                                     | see below         |                          | SSH transport options: user, port (`22`), agent, host-key policy (`api`), and **labels** (`private_key`, `certificate`, `host_key`) naming mechanisms declared in `project.yml` — never file paths. See the [SSH reference](./205-reference-ssh.md). |
+| Parameter                                                                 | Default             | Example                       | Description                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------- | ------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`                                                                    | —                   | `deploy`                      | Remote user (`-u`); also the SSH fallback user.                                                                                                                                                                                                      |
+| `connection`                                                              | `strangsible_ssh`   | `local`                       | Ansible connection plugin, passed through as-is.                                                                                                                                                                                                     |
+| `become`                                                                  | `false`             | `true`                        | Privilege escalation (`-b`).                                                                                                                                                                                                                         |
+| `become_method`                                                           | Ansible default     | `sudo`                        | Escalation method.                                                                                                                                                                                                                                   |
+| `become_user`                                                             | remote user         | `root`                        | Account to escalate to.                                                                                                                                                                                                                              |
+| `become_password_file`, `connection_password_file`, `vault_password_file` | —                   | `/run/secrets/become_pw`      | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                                                                                                       |
+| `vault_ids`                                                               | —                   | `['prod@/run/secrets/vault']` | Vault identities (`--vault-id`), may be specified multiple times.                                                                                                                                                                                    |
+| `force_handlers`                                                          | `false`             | `true`                        | Run handlers even if a task fails (`--force-handlers`).                                                                                                                                                                                              |
+| `check`                                                                   | `false`             | `true`                        | Always run in check (dry-run) mode (`--check`).                                                                                                                                                                                                      |
+| `forks`                                                                   | Ansible default (5) | `10`                          | Number of parallel processes to use (`--forks`, must be `>= 1`).                                                                                                                                                                                     |
+| `limit`                                                                   | —                   | `webservers`                  | Further limit selected hosts to an additional pattern (`--limit`); overridden by per-run API/UI limits.                                                                                                                                              |
+| `start_at_task`                                                           | —                   | `Install packages`            | Start the playbook at the task matching this name (`--start-at-task`).                                                                                                                                                                               |
+| `tags`                                                                    | —                   | `['deploy', 'config']`        | Only run plays and tasks tagged with these values (`--tags`).                                                                                                                                                                                        |
+| `skip_tags`                                                               | —                   | `['slow']`                    | Only run plays and tasks whose tags do not match these values (`--skip-tags`).                                                                                                                                                                       |
+| `extra_vars`                                                              | —                   | `['env=prod', '@vars.yml']`   | Additional variables as `key=value`, YAML/JSON, or `@file` (`--extra-vars`).                                                                                                                                                                         |
+| `module_path`                                                             | —                   | `['./library']`               | Prepend colon-separated path(s) to module library (`--module-path`).                                                                                                                                                                                 |
+| `ssh`                                                                     | see below           |                               | SSH transport options: user, port (`22`), agent, host-key policy (`api`), and **labels** (`private_key`, `certificate`, `host_key`) naming mechanisms declared in `project.yml` — never file paths. See the [SSH reference](./205-reference-ssh.md). |
 
 `--diff` is always passed to Ansible.
 
@@ -147,6 +157,24 @@ options:
   # become_password_file: /run/secrets/strangsible/become_pw
   # connection_password_file: /run/secrets/strangsible/conn_pw
   # vault_password_file: /run/secrets/strangsible/vault_pw
+  # vault_ids:
+  #   - prod@/run/secrets/strangsible/vault_pw
+
+  # Additional Ansible playbook options.
+  # force_handlers: true
+  # check: false
+  # forks: 10
+  # limit: webservers
+  # start_at_task: Install packages
+  # tags:
+  #   - deploy
+  # skip_tags:
+  #   - slow
+  # extra_vars:
+  #   - env=prod
+  #   - '@vars/extra.yml'
+  # module_path:
+  #   - ./library
 
   # SSH transport options. Labels only: they name mechanisms declared in
   # project.yml (static_keys, user_cas, host_cas) — never file
