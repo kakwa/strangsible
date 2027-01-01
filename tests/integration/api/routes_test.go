@@ -41,16 +41,28 @@ type fakeSyncer struct {
 	rev      string
 	changed  bool
 	syncErr  error
+	lastSync map[string]time.Time
 }
 
 func (f *fakeSyncer) Sync(_ context.Context, project, branch string) (string, bool, error) {
 	f.called++
 	f.lastTgt = project
 	f.lastBr = branch
+	if f.syncErr == nil {
+		if f.lastSync == nil {
+			f.lastSync = map[string]time.Time{}
+		}
+		f.lastSync[project] = time.Now()
+	}
 	return f.rev, f.changed, f.syncErr
 }
 
 func (f *fakeSyncer) Projects() []cfg.ProjectConfig { return f.projects }
+
+func (f *fakeSyncer) LastSync(project string) (time.Time, bool) {
+	ts, ok := f.lastSync[project]
+	return ts, ok
+}
 
 func newSyncTestServer(t GinkgoTInterface, syncer projects.Syncer) (*api.Server, *playbook.Applier) {
 	t.Helper()
@@ -104,6 +116,47 @@ var _ = Describe("Project Hook Success", func() {
 		Expect(ok).To(BeTrue())
 		Expect(proj.Playbooks).To(HaveLen(2))
 		Expect(proj.Playbooks[1].Name).To(Equal("newjob"))
+	})
+})
+
+var _ = Describe("Project Detail Git Fields", func() {
+	It("reports git and last_sync once a hook synced a git-backed project", func() {
+		fake := &fakeSyncer{projects: []cfg.ProjectConfig{{
+			Name: "home",
+			Git:  cfg.GitConfig{URL: "https://example.com/home.git"},
+			Playbooks: []cfg.PlaybookConfig{
+				{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
+			},
+		}}, rev: "abc123", changed: true}
+		s, _ := newSyncTestServer(GinkgoT(), fake)
+
+		rec := postHook(GinkgoT(), s, homeHook, `{}`, nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+
+		rec = doGet(GinkgoT(), s, "/api/v1/projects/home")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		var out struct {
+			Name     string     `json:"name"`
+			Git      bool       `json:"git"`
+			LastSync *time.Time `json:"last_sync"`
+		}
+		Expect(json.NewDecoder(rec.Body).Decode(&out)).To(Succeed())
+		Expect(out.Name).To(Equal("home"))
+		Expect(out.Git).To(BeTrue())
+		Expect(out.LastSync).ToNot(BeNil())
+	})
+
+	It("omits last_sync for a project that never synced", func() {
+		s, _ := newSyncTestServer(GinkgoT(), &fakeSyncer{projects: testTargets})
+		rec := doGet(GinkgoT(), s, "/api/v1/projects/home")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		var out struct {
+			Git      bool       `json:"git"`
+			LastSync *time.Time `json:"last_sync"`
+		}
+		Expect(json.NewDecoder(rec.Body).Decode(&out)).To(Succeed())
+		Expect(out.Git).To(BeFalse())
+		Expect(out.LastSync).To(BeNil())
 	})
 })
 

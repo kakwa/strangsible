@@ -115,6 +115,7 @@ type fakeProjectSyncer struct {
 	mu       sync.Mutex
 	projects []cfg.ProjectConfig
 	syncs    map[string]int32
+	lastSync map[string]time.Time
 	err      error
 	changed  bool
 }
@@ -132,7 +133,20 @@ func (f *fakeProjectSyncer) Sync(_ context.Context, project, _ string) (string, 
 		f.syncs = map[string]int32{}
 	}
 	f.syncs[project]++
+	if f.err == nil {
+		if f.lastSync == nil {
+			f.lastSync = map[string]time.Time{}
+		}
+		f.lastSync[project] = time.Now()
+	}
 	return "rev", f.changed, f.err
+}
+
+func (f *fakeProjectSyncer) LastSync(project string) (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ts, ok := f.lastSync[project]
+	return ts, ok
 }
 
 func (f *fakeProjectSyncer) count(project string) int32 {

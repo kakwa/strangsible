@@ -181,6 +181,21 @@ var _ = Describe("Sync", func() {
 		Expect(st.URL).To(Equal(origin))
 	})
 
+	It("records the last sync timestamp only after a successful sync", func() {
+		m, _, _ := newFixture(GinkgoT())
+
+		_, ok := m.LastSync("one")
+		Expect(ok).To(BeFalse())
+		_, ok = m.LastSync("ghost")
+		Expect(ok).To(BeFalse())
+
+		_, _, err := m.Sync(context.Background(), "one", "")
+		Expect(err).ToNot(HaveOccurred())
+		ts, ok := m.LastSync("one")
+		Expect(ok).To(BeTrue())
+		Expect(ts).To(BeTemporally("~", time.Now(), time.Minute))
+	})
+
 	It("returns ErrUnknownTarget for an unknown project", func() {
 		m, _, _ := newFixture(GinkgoT())
 		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil, nil)

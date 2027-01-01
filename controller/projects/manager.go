@@ -43,7 +43,8 @@ type Manager struct {
 	mu       sync.RWMutex
 	projects map[string]cfg.ProjectConfig
 	repos    map[string]*git.Repo
-	refs     map[string]string // effective tracked ref per git project
+	refs     map[string]string    // effective tracked ref per git project
+	lastSync map[string]time.Time // time of the last successful checkout sync
 	locks    map[string]*sync.Mutex
 	secrets  SecretsStore
 	logger   *zap.SugaredLogger
@@ -56,6 +57,7 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore, se
 		projects: map[string]cfg.ProjectConfig{},
 		repos:    map[string]*git.Repo{},
 		refs:     map[string]string{},
+		lastSync: map[string]time.Time{},
 		locks:    map[string]*sync.Mutex{},
 		secrets:  secrets,
 		logger:   logging.Sugar(logger),
@@ -104,6 +106,16 @@ func (m *Manager) Project(name string) (cfg.ProjectConfig, bool) {
 	return t, ok
 }
 
+// LastSync reports when a project's checkout was last synced from its git
+// upstream. ok is false when the project is not git-backed or has never
+// synced; the timestamp is in-memory and resets with the server.
+func (m *Manager) LastSync(name string) (time.Time, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ts, ok := m.lastSync[name]
+	return ts, ok
+}
+
 // gitNames returns the names of the git-backed projects, sorted.
 func (m *Manager) gitNames() []string {
 	names := make([]string, 0, len(m.repos))
@@ -143,6 +155,9 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	if err != nil {
 		return "", false, err
 	}
+	m.mu.Lock()
+	m.lastSync[name] = time.Now()
+	m.mu.Unlock()
 
 	// Reload .strangsible.yml from the fresh checkout. A broken file does not roll
 	// back: the old playbook list is kept, so a bad push cannot empty the project.

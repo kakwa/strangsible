@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"time"
 
 	"github.com/kakwa/strangsible/config"
 )
@@ -13,4 +14,7 @@ type Syncer interface {
 	// Projects reports the resolved project configs, so the applier's view
 	// can be refreshed after a hook.
 	Projects() []cfg.ProjectConfig
+	// LastSync reports when a project's checkout was last synced; ok is false
+	// when the project is not git-backed or has never synced.
+	LastSync(project string) (time.Time, bool)
 }

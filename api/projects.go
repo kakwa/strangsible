@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kakwa/strangsible/config"
 	"github.com/kakwa/strangsible/model"
@@ -18,6 +19,8 @@ type projectInfo struct {
 
 type projectDetailResponse struct {
 	Name       string            `json:"name"`
+	Git        bool              `json:"git"`
+	LastSync   *time.Time        `json:"last_sync,omitempty"`
 	Playbooks  []playbookInfo    `json:"playbooks"`
 	Links      map[string]string `json:"links"`
 	WebhookURL string            `json:"webhook_url,omitempty"`
@@ -116,8 +119,16 @@ func (s *Server) GetProject(c *echo.Context) error {
 	if s.cfg != nil && strings.TrimSpace(s.cfg.WebhookURL) != "" {
 		webhookURL = strings.TrimRight(strings.TrimSpace(s.cfg.WebhookURL), "/") + "/api/v1/projects/" + url.PathEscape(t.Name) + "/hook"
 	}
+	var lastSync *time.Time
+	if s.ctl.Syncer != nil {
+		if ts, ok := s.ctl.Syncer.LastSync(t.Name); ok {
+			lastSync = &ts
+		}
+	}
 	return c.JSON(http.StatusOK, projectDetailResponse{
 		Name:       t.Name,
+		Git:        t.Git.IsSet(),
+		LastSync:   lastSync,
 		Playbooks:  playbookInfos(t.Playbooks),
 		WebhookURL: webhookURL,
 		Links: map[string]string{ //nolint:gosec // G101: keys are link labels, not credentials
