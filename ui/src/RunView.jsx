@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Badge,
@@ -13,7 +13,7 @@ import {
   Text,
   Title,
 } from '@mantine/core'
-import { IconDownload } from '@tabler/icons-react'
+import { IconArrowDown, IconDownload } from '@tabler/icons-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   apiJSON,
@@ -68,8 +68,11 @@ export function RunView({ project, playbooks, loading, onBack }) {
   const [expandedID, setExpandedID] = useState(null)
   const [rawLogsOpen, setRawLogsOpen] = useState(false)
   const [streaming, setStreaming] = useState(false)
+  const [follow, setFollow] = useState(true)
   const [canceling, setCanceling] = useState(false)
   const [cancelError, setCancelError] = useState(null)
+  const tasksContainerRef = useRef(null)
+  const programmaticScrollRef = useRef(false)
 
   useEffect(() => {
     setRun(null)
@@ -80,6 +83,7 @@ export function RunView({ project, playbooks, loading, onBack }) {
     setExpandedID(null)
     setRawLogsOpen(false)
     setStreaming(false)
+    setFollow(true)
     setCanceling(false)
     setCancelError(null)
     if (loading || !project || !scope || !runID) return undefined
@@ -186,6 +190,20 @@ export function RunView({ project, playbooks, loading, onBack }) {
     }
   }, [project, scope, host, runID, loading])
 
+  const state = run ? runState(run) : ''
+  const isLive = Boolean(run && (streaming || isActiveRunState(state)))
+  const visibleTasksCount = allMode
+    ? tasks.length
+    : tasks.filter((task) => statusFilter.has(task.status || 'unknown')).length
+
+  useEffect(() => {
+    if (!isLive || !follow) return
+    const el = tasksContainerRef.current
+    if (!el) return
+    programmaticScrollRef.current = true
+    el.scrollTop = el.scrollHeight
+  }, [isLive, follow, visibleTasksCount, run?.current_task, state])
+
   if (loading)
     return (
       <Center py="xl">
@@ -206,7 +224,6 @@ export function RunView({ project, playbooks, loading, onBack }) {
       </Center>
     )
 
-  const state = runState(run)
   const okHosts =
     Number(run.hosts || 0) -
     Number(run.failed_hosts || 0) -
@@ -425,11 +442,35 @@ export function RunView({ project, playbooks, loading, onBack }) {
       >
         <Group justify="space-between" mb="xs">
           <Title order={5}>Tasks</Title>
-          <Text size="xs" c="dimmed">
-            {visibleTasks.length === tasks.length
-              ? `${tasks.length} shown`
-              : `${visibleTasks.length} of ${tasks.length} shown`}
-          </Text>
+          <Group gap="xs">
+            {isLive && (
+              <Button
+                size="compact-xs"
+                variant={follow ? 'filled' : 'light'}
+                color={follow ? 'blue' : 'gray'}
+                leftSection={<IconArrowDown size={14} />}
+                aria-pressed={follow}
+                onClick={() => {
+                  setFollow((prev) => {
+                    const next = !prev
+                    if (next && tasksContainerRef.current) {
+                      programmaticScrollRef.current = true
+                      tasksContainerRef.current.scrollTop =
+                        tasksContainerRef.current.scrollHeight
+                    }
+                    return next
+                  })
+                }}
+              >
+                {follow ? 'Following' : 'Follow'}
+              </Button>
+            )}
+            <Text size="xs" c="dimmed">
+              {visibleTasks.length === tasks.length
+                ? `${tasks.length} shown`
+                : `${visibleTasks.length} of ${tasks.length} shown`}
+            </Text>
+          </Group>
         </Group>
         <Group gap="xs" mb="sm">
           <Button
@@ -461,6 +502,18 @@ export function RunView({ project, playbooks, loading, onBack }) {
           ))}
         </Group>
         <div
+          ref={tasksContainerRef}
+          onScroll={(event) => {
+            if (!isLive) return
+            if (programmaticScrollRef.current) {
+              programmaticScrollRef.current = false
+              return
+            }
+            const el = event.currentTarget
+            const nearBottom =
+              el.scrollHeight - el.scrollTop - el.clientHeight <= 24
+            setFollow((prev) => (prev === nearBottom ? prev : nearBottom))
+          }}
           style={{
             flex: 1,
             minHeight: 0,
