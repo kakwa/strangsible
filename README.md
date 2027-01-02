@@ -22,9 +22,9 @@ A live demo is available at [strangsible-demo.kakwalab.ovh](https://strangsible-
   <a href="docs/website/static/img/screenshots/02-playbooks.png"><img src="docs/website/static/img/screenshots/02-playbooks.png" alt="Playbooks" width="25%" /></a>
 </p>
 <p align="center">
-  <a href="docs/website/static/img/screenshots/03-hosts.png"><img src="docs/website/static/img/screenshots/03-hosts.png" alt="Hosts" width="25%" /></a>
-  <a href="docs/website/static/img/screenshots/04-host-detail.png"><img src="docs/website/static/img/screenshots/04-host-detail.png" alt="Host detail" width="25%" /></a>
-  <a href="docs/website/static/img/screenshots/05-run-detail.png"><img src="docs/website/static/img/screenshots/05-run-detail.png" alt="Run detail" width="25%" /></a>
+  <a href="docs/website/static/img/screenshots/04-hosts.png"><img src="docs/website/static/img/screenshots/04-hosts.png" alt="Hosts" width="25%" /></a>
+  <a href="docs/website/static/img/screenshots/05-host-detail.png"><img src="docs/website/static/img/screenshots/05-host-detail.png" alt="Host detail" width="25%" /></a>
+  <a href="docs/website/static/img/screenshots/06-run-detail.png"><img src="docs/website/static/img/screenshots/06-run-detail.png" alt="Run detail" width="25%" /></a>
 </p>
 
 ## Build
