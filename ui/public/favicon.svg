@@ -20,15 +20,15 @@
      inkscape:pageopacity="0.0"
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
-     inkscape:zoom="0.52539062"
-     inkscape:cx="256"
-     inkscape:cy="255.04833"
-     inkscape:window-width="1078"
+     inkscape:zoom="0.50883248"
+     inkscape:cx="258.43476"
+     inkscape:cy="442.18875"
+     inkscape:window-width="1916"
      inkscape:window-height="1053"
      inkscape:window-x="0"
      inkscape:window-y="0"
      inkscape:window-maximized="0"
-     inkscape:current-layer="svg4" />
+     inkscape:current-layer="g3" />
   <title
      id="title1">BodySketch icon</title>
   <defs
@@ -76,7 +76,8 @@
          stroke-linecap="round"
          stroke-linejoin="miter"
          stroke-miterlimit="8.7"
-         id="path2" />
+         id="path2"
+         style="stroke-width:2.33342634;stroke-dasharray:none;stroke-miterlimit:30.5" />
     </g>
   </g>
 </svg>
