@@ -41,6 +41,7 @@ import {
   normalizePlaybooks,
   projectPath,
 } from './api'
+import { shortRunId } from './format'
 import { usePagedList } from './usePagedList'
 import { useAction } from './useAction'
 import { ColorSchemeToggle } from './ColorSchemeToggle'
@@ -95,7 +96,10 @@ function sectionFromPath(pathname) {
   }
   const runMatch = pathname.match(/^\/runs\/([^/]+)$/)
   if (runMatch) {
-    return { section: `Run #${safeDecode(runMatch[1])}`, selectedHost: null }
+    return {
+      section: `Run #${shortRunId(safeDecode(runMatch[1]))}`,
+      selectedHost: null,
+    }
   }
   // /playbooks/:playbook stays on the Playbooks section so the navbar keeps
   // its highlight while the run history of one playbook is displayed.
@@ -439,7 +443,7 @@ function AppInner({ me, onLogout }) {
     <AppShell
       header={{ height: 56 }}
       navbar={{
-        width: navCollapsed ? 72 : 300,
+        width: navCollapsed ? 72 : 250,
         breakpoint: 'sm',
         collapsed: { mobile: !mobileOpened },
       }}

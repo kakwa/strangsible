@@ -16,7 +16,7 @@ import {
 import { useParams, useSearchParams } from 'react-router-dom'
 import { apiJSON, asArray, playbookHostPath, triggerRun } from './api'
 import { CodeView } from './CodeView'
-import { fmtAgo, fmtTime, parseFacts } from './format'
+import { fmtAgo, fmtTime, parseFacts, shortRunId } from './format'
 import { RefreshButton } from './RefreshButton'
 import { ResourceTable } from './ResourceTable'
 import { StatusBadge } from './StatusBadge'
@@ -160,8 +160,16 @@ export function HostView({
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
       <Card withBorder>
-        <Group justify="space-between">
-          <Group gap="sm" align="center">
+        <Stack gap="xs">
+          <Text
+            size="xs"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer', alignSelf: 'flex-start' }}
+          >
+            ← back to hosts
+          </Text>
+          <Group gap="sm" align="center" wrap="wrap">
             <Text fw="bold">{host}</Text>
             <Text size="xs" c="dimmed">
               {project}
@@ -175,15 +183,7 @@ export function HostView({
               </>
             )}
           </Group>
-          <Text
-            size="sm"
-            c="dimmed"
-            onClick={onBack}
-            style={{ cursor: 'pointer' }}
-          >
-            ← back to hosts
-          </Text>
-        </Group>
+        </Stack>
       </Card>
 
       <Tabs
@@ -242,15 +242,16 @@ export function HostView({
               </Alert>
             )}
             <ResourceTable
+              minWidth={680}
               columns={[
                 'Run',
                 'Started',
                 'Status',
-                'ok',
-                'changed',
-                'failed',
-                'unreachable',
-                'skipped',
+                'OK',
+                'Changed',
+                'Failed',
+                'Unreachable',
+                'Skipped',
               ]}
               items={runs}
               empty={
@@ -263,9 +264,9 @@ export function HostView({
                   <Table.Td>
                     <TextLink
                       to={runHref(r.run_id, { playbook, host })}
-                      title="View tasks for this run"
+                      title={`Run #${r.run_id}`}
                     >
-                      #{r.run_id}
+                      #{shortRunId(r.run_id)}
                     </TextLink>
                   </Table.Td>
                   <Table.Td>{fmtTime(r.started_at)}</Table.Td>

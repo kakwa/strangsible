@@ -13,23 +13,32 @@ import { fmtAgo, playbookNames } from './format'
 import { RefreshButton } from './RefreshButton'
 import { ResourceTable } from './ResourceTable'
 
-function Stat({ label, value, icon: Icon, children }) {
+function Stat({ label, value, icon: Icon, color = 'blue', subtitle }) {
   return (
     <Card withBorder>
-      <Group gap="sm" align="center">
-        <ThemeIcon size={40} variant="light" color="blue">
+      <Group gap="sm" align="center" wrap="nowrap">
+        <ThemeIcon
+          size={40}
+          variant="light"
+          color={color}
+          style={{ flexShrink: 0 }}
+        >
           <Icon size={20} stroke={1.5} />
         </ThemeIcon>
-        <div>
-          <Text size="xs" c="dimmed" fw={700} tt="uppercase">
+        <div style={{ minWidth: 0 }}>
+          <Text size="xs" c="dimmed" fw={700} tt="uppercase" truncate="end">
             {label}
           </Text>
-          <Text size="xl" fw={700}>
+          <Text size="xl" fw={700} c={color === 'red' ? 'red' : undefined}>
             {value}
           </Text>
         </div>
       </Group>
-      {children}
+      {subtitle && (
+        <Text size="xs" c="dimmed" mt="xs" truncate="end">
+          {subtitle}
+        </Text>
+      )}
     </Card>
   )
 }
@@ -55,28 +64,36 @@ export function Dashboard({ data, onRefresh }) {
       ? fromDetail
       : (entry.playbooks || []).map((pb) => pb.name).filter(Boolean)
   }
-  const names = entries.flatMap(namesOf)
 
   return (
     <Stack gap="md">
       <div id="dash-overview">
         <SimpleGrid cols={{ base: 2, md: 4 }} gap="md">
-          <Stat label="Hosts" value={allHosts.length} icon={IconServer} />
-          <Stat label="Playbooks" value={allPlaybooks.length} icon={IconBook}>
-            <Text size="xs" c="dimmed" mt="xs">
-              {names.join(', ') || '—'}
-            </Text>
-          </Stat>
-          <Stat label="Projects" value={entries.length} icon={IconServer}>
-            <Text size="xs" c="dimmed" mt="xs">
-              {entries.map((e) => e.project).join(', ') || '—'}
-            </Text>
-          </Stat>
-          <Stat label="Failed playbooks" value={failed} icon={IconActivity}>
-            <Text size="xs" c="dimmed" mt="xs">
-              last run {fmtAgo(lastRuns[lastRuns.length - 1])}
-            </Text>
-          </Stat>
+          <Stat
+            label="Hosts"
+            value={allHosts.length}
+            icon={IconServer}
+            subtitle={`across ${entries.length} ${entries.length === 1 ? 'project' : 'projects'}`}
+          />
+          <Stat
+            label="Playbooks"
+            value={allPlaybooks.length}
+            icon={IconBook}
+            subtitle={`${allPlaybooks.length - failed} healthy`}
+          />
+          <Stat
+            label="Projects"
+            value={entries.length}
+            icon={IconServer}
+            subtitle="configured"
+          />
+          <Stat
+            label="Failed playbooks"
+            value={failed}
+            icon={IconActivity}
+            color={failed > 0 ? 'red' : 'teal'}
+            subtitle={`last run ${fmtAgo(lastRuns[lastRuns.length - 1])}`}
+          />
         </SimpleGrid>
       </div>
 

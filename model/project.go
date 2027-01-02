@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kakwa/strangsible/config"
 	"gorm.io/gorm"
@@ -12,12 +13,13 @@ import (
 // Project is the database counterpart of one project.yml entry, replaced from
 // the YAML at startup; the file stays the source of truth. Names are unique.
 type Project struct {
-	ID         uint64     `gorm:"primaryKey"`
-	Name       string     `gorm:"size:255;not null;uniqueIndex"`
-	Path       string     `gorm:"size:1024"`
-	Options    []byte     `gorm:"type:jsonb"`
-	Settings   []byte     `gorm:"type:jsonb"`
-	Schedule   string     `gorm:"size:255"`
+	ID         uint64 `gorm:"primaryKey"`
+	Name       string `gorm:"size:255;not null;uniqueIndex"`
+	Path       string `gorm:"size:1024"`
+	Options    []byte `gorm:"type:jsonb"`
+	Settings   []byte `gorm:"type:jsonb"`
+	Schedule   string `gorm:"size:255"`
+	LastSyncAt *time.Time
 	FromConfig bool       `gorm:"not null;default:false"`
 	Playbooks  []Playbook `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
@@ -113,4 +115,29 @@ func deleteStalePlaybooks(tx *gorm.DB, projectID uint64, playbooks []cfg.Playboo
 func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
 	project, err := firstWhere[Project](d.gdb.WithContext(ctx), fmt.Errorf("project %q: %w", name, ErrNotFound), "name = ?", name)
 	return project.ID, err
+}
+
+// SetProjectLastSync records when a project's git checkout was last synced.
+func (d *DB) SetProjectLastSync(ctx context.Context, name string, ts time.Time) error {
+	t := ts.UTC()
+	return d.gdb.WithContext(ctx).Model(&Project{}).
+		Where("name = ?", name).
+		Update("last_sync_at", t).Error
+}
+
+// ProjectLastSync returns when a project's git checkout was last synced.
+// ok is false when the project is unknown or has never been synced.
+func (d *DB) ProjectLastSync(ctx context.Context, name string) (time.Time, bool, error) {
+	var project Project
+	err := d.gdb.WithContext(ctx).Select("last_sync_at").Where("name = ?", name).First(&project).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if project.LastSyncAt == nil || project.LastSyncAt.IsZero() {
+		return time.Time{}, false, nil
+	}
+	return *project.LastSyncAt, true, nil
 }

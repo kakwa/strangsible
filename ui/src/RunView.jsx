@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
+  ActionIcon,
   Alert,
   Badge,
   Button,
   Card,
   Center,
+  CopyButton,
   Group,
   Loader,
   Modal,
@@ -12,8 +14,14 @@ import {
   Table,
   Text,
   Title,
+  Tooltip,
 } from '@mantine/core'
-import { IconArrowDown, IconDownload } from '@tabler/icons-react'
+import {
+  IconArrowDown,
+  IconCheck,
+  IconCopy,
+  IconDownload,
+} from '@tabler/icons-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import {
   apiJSON,
@@ -25,7 +33,7 @@ import {
   runStreamPath,
 } from './api'
 import { CodeView } from './CodeView'
-import { fmtDuration, fmtTime } from './format'
+import { fmtDuration, fmtTime, shortRunId } from './format'
 import {
   STATUS_COLORS,
   StatusBadge,
@@ -310,61 +318,87 @@ export function RunView({ project, playbooks, loading, onBack }) {
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
       <Card withBorder>
-        <Group justify="space-between" wrap="wrap">
-          <Group gap="sm" wrap="wrap">
-            <Title order={4}>Run #{run.id}</Title>
-            <StatusBadge status={state} />
-            {streaming && (
-              <Badge variant="dot" color="blue">
-                live
-              </Badge>
-            )}
-            <Badge variant="light">{run.playbook || scope}</Badge>
-            {host && <Badge variant="subtle">{host}</Badge>}
-            {run.check && (
-              <Badge variant="light" color="blue">
-                check
-              </Badge>
-            )}
+        <Stack gap="xs">
+          <Text
+            size="xs"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer', alignSelf: 'flex-start' }}
+          >
+            {host ? '← back to host' : '← back to playbooks'}
+          </Text>
+          <Group justify="space-between" wrap="wrap">
+            <Group gap="sm" wrap="wrap">
+              <Title order={4} title={run.id}>
+                Run #{shortRunId(run.id)}
+              </Title>
+              <CopyButton value={String(run.id)}>
+                {({ copied, copy }) => (
+                  <Tooltip
+                    label={copied ? 'Copied run ID' : 'Copy full run ID'}
+                  >
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color={copied ? 'teal' : 'gray'}
+                      aria-label="Copy full run ID"
+                      onClick={copy}
+                    >
+                      {copied ? (
+                        <IconCheck size={14} />
+                      ) : (
+                        <IconCopy size={14} />
+                      )}
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+              </CopyButton>
+              <StatusBadge status={state} />
+              {streaming && (
+                <Badge variant="dot" color="blue">
+                  live
+                </Badge>
+              )}
+              <Badge variant="light">{run.playbook || scope}</Badge>
+              {host && <Badge variant="subtle">{host}</Badge>}
+              {run.check && (
+                <Badge variant="light" color="blue">
+                  check
+                </Badge>
+              )}
+            </Group>
+            <Group gap="sm">
+              {run.error && (
+                <Button
+                  size="xs"
+                  variant="light"
+                  leftSection={<IconDownload size={14} />}
+                  onClick={downloadRawLogs}
+                >
+                  Download raw logs
+                </Button>
+              )}
+              {isActiveRunState(state) && (
+                <Button
+                  size="xs"
+                  color="red"
+                  variant="light"
+                  loading={canceling}
+                  onClick={cancelRun}
+                >
+                  Cancel run
+                </Button>
+              )}
+            </Group>
           </Group>
-          <Group gap="sm">
-            {run.error && (
-              <Button
-                size="xs"
-                variant="light"
-                leftSection={<IconDownload size={14} />}
-                onClick={downloadRawLogs}
-              >
-                Download raw logs
-              </Button>
-            )}
-            {isActiveRunState(state) && (
-              <Button
-                size="xs"
-                color="red"
-                variant="light"
-                loading={canceling}
-                onClick={cancelRun}
-              >
-                Cancel run
-              </Button>
-            )}
-            <Text
-              size="sm"
-              c="dimmed"
-              onClick={onBack}
-              style={{ cursor: 'pointer' }}
-            >
-              {host ? '← back to host' : '← back to playbooks'}
-            </Text>
-          </Group>
-        </Group>
+        </Stack>
         <Group gap="xl" mt="md" wrap="wrap">
           <Text size="sm">Started: {fmtTime(run.started_at)}</Text>
           <Text size="sm">Duration: {fmtDuration(run.duration_ms)}</Text>
           <Text size="sm">Exit code: {run.exit_code ?? '—'}</Text>
           <Text size="sm">
-            Hosts OK: {okHosts} / {run.hosts || 0}
+            Hosts OK:{' '}
+            {Number(run.hosts || 0) > 0 ? `${okHosts} / ${run.hosts}` : '—'}
           </Text>
           {run.comment && <Text size="sm">Comment: {run.comment}</Text>}
           {run.limit && <Text size="sm">Limit: {run.limit}</Text>}

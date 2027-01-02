@@ -6,11 +6,11 @@ import {
   Card,
   Code,
   Group,
-  Input,
   PasswordInput,
   Stack,
   Table,
   Text,
+  TextInput,
   Textarea,
   Title,
   Tooltip,
@@ -67,6 +67,60 @@ export function SSHKeysList({ project }) {
     <Stack gap="md">
       <Card withBorder>
         <Title order={5} mb="sm">
+          Store a key
+        </Title>
+        <form onSubmit={create}>
+          <Stack gap="sm">
+            {formError && (
+              <Alert color="red" title="Could not store or delete the key">
+                {formError}
+              </Alert>
+            )}
+            <Group align="flex-end" gap="md" wrap="wrap">
+              <TextInput
+                aria-label="Key name"
+                label="Name"
+                placeholder="deploy"
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
+                autoComplete="off"
+                name="ssh-key-name"
+                style={{ minWidth: 200 }}
+              />
+              <PasswordInput
+                aria-label="Key passphrase"
+                label="Passphrase (optional)"
+                value={passphrase}
+                onChange={(event) => setPassphrase(event.currentTarget.value)}
+                autoComplete="new-password"
+                name="ssh-key-passphrase"
+                style={{ minWidth: 200 }}
+              />
+            </Group>
+            <Textarea
+              aria-label="Private key material"
+              label="Private key"
+              placeholder={'-----BEGIN OPENSSH PRIVATE KEY-----'}
+              value={material}
+              onChange={(event) => setMaterial(event.currentTarget.value)}
+              autosize
+              minRows={4}
+              ff="monospace"
+            />
+            <Group>
+              <Button
+                type="submit"
+                loading={busy === 'create'}
+                disabled={!name.trim() || !material.trim()}
+              >
+                Store key
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Card>
+      <Card withBorder>
+        <Title order={5} mb="sm">
           Stored keys
         </Title>
         {error && (
@@ -120,60 +174,6 @@ export function SSHKeysList({ project }) {
             </Table.Tr>
           )}
         />
-      </Card>
-      <Card withBorder>
-        <Title order={5} mb="sm">
-          Store a key
-        </Title>
-        <form onSubmit={create}>
-          <Stack gap="sm">
-            {formError && (
-              <Alert color="red" title="Could not store or delete the key">
-                {formError}
-              </Alert>
-            )}
-            <Group align="flex-end" gap="md" wrap="wrap">
-              <Input
-                aria-label="Key name"
-                label="Name"
-                placeholder="deploy"
-                value={name}
-                onChange={(event) => setName(event.currentTarget.value)}
-                autoComplete="off"
-                name="ssh-key-name"
-                style={{ minWidth: 200 }}
-              />
-              <PasswordInput
-                aria-label="Key passphrase"
-                label="Passphrase (optional)"
-                value={passphrase}
-                onChange={(event) => setPassphrase(event.currentTarget.value)}
-                autoComplete="new-password"
-                name="ssh-key-passphrase"
-                style={{ minWidth: 200 }}
-              />
-            </Group>
-            <Textarea
-              aria-label="Private key material"
-              label="Private key"
-              placeholder={'-----BEGIN OPENSSH PRIVATE KEY-----'}
-              value={material}
-              onChange={(event) => setMaterial(event.currentTarget.value)}
-              autosize
-              minRows={4}
-              ff="monospace"
-            />
-            <Group>
-              <Button
-                type="submit"
-                loading={busy === 'create'}
-                disabled={!name.trim() || !material.trim()}
-              >
-                Store key
-              </Button>
-            </Group>
-          </Stack>
-        </form>
       </Card>
     </Stack>
   )

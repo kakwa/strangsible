@@ -294,6 +294,13 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		tasks = streamedTasks
 		result.Tasks = streamedTasks
 	}
+	synthesizedSummaries := false
+	if len(summaries) == 0 && len(tasks) > 0 {
+		// Synthesize host summaries from streamed tasks when the run ended
+		// before Ansible emitted a play recap (e.g. mid-run worker failure).
+		summaries = synthesizeHostSummaries(tasks)
+		synthesizedSummaries = true
+	}
 	a.logTaskEvents(pb, id, tasks, result.Errors)
 
 	state := store.RunStateCompleted
@@ -307,6 +314,9 @@ func (a *Applier) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	hostRuns := make([]store.HostRunRecord, 0, len(summaries))
 	for _, s := range summaries {
 		status := hostStatus(s)
+		if synthesizedSummaries && runErr != nil && !canceled && status != "failed" && status != "unreachable" {
+			status = "failed"
+		}
 		switch status {
 		case "changed":
 			changedHosts++
@@ -608,4 +618,44 @@ func hostStatus(s HostSummary) string {
 		return "changed"
 	}
 	return "ok"
+}
+
+// synthesizeHostSummaries builds per-host summaries from streamed task results
+// when a run ends before Ansible emits a play recap (e.g. a mid-run worker
+// crash or cancellation).
+func synthesizeHostSummaries(tasks []TaskResult) []HostSummary {
+	byHost := make(map[string]*HostSummary)
+	order := make([]string, 0)
+	for _, t := range tasks {
+		if t.Host == "" {
+			continue
+		}
+		s, ok := byHost[t.Host]
+		if !ok {
+			s = &HostSummary{Host: t.Host}
+			byHost[t.Host] = s
+			order = append(order, t.Host)
+		}
+		switch t.Status {
+		case "ok":
+			s.Ok++
+		case "changed":
+			s.Changed++
+		case "failed":
+			s.Failed++
+		case "unreachable":
+			s.Unreachable++
+		case "skipped":
+			s.Skipped++
+		case "rescued":
+			s.Rescued++
+		case "ignored":
+			s.Ignored++
+		}
+	}
+	out := make([]HostSummary, 0, len(order))
+	for _, host := range order {
+		out = append(out, *byHost[host])
+	}
+	return out
 }

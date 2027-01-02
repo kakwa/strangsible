@@ -35,7 +35,11 @@ export function defaultTaskStatuses() {
 export function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
   return (
-    <Badge color={color} variant="light">
+    <Badge
+      color={color}
+      variant="light"
+      style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+    >
       {status || 'unknown'}
     </Badge>
   )

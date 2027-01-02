@@ -20,7 +20,7 @@ import {
   triggerRun,
 } from './api'
 import { CodeView } from './CodeView'
-import { fmtAgo, fmtTime } from './format'
+import { fmtAgo, fmtTime, shortRunId } from './format'
 import { PagedListCard } from './PagedListCard'
 import { ResourceTable } from './ResourceTable'
 import { hostStatusColor } from './StatusBadge'
@@ -186,6 +186,7 @@ export function PlaybooksList({
       }
     >
       <ResourceTable
+        minWidth={720}
         columns={[
           'Playbook',
           'Path',
@@ -203,17 +204,37 @@ export function PlaybooksList({
               : 'No playbooks configured for this project'
         }
         renderRow={(pb) => {
-          const okHosts = pb.hosts - pb.failed_hosts - pb.unreachable_hosts
+          const totalHosts = Number(pb.hosts || 0)
+          const okHosts = totalHosts - pb.failed_hosts - pb.unreachable_hosts
           const unreachable = pb.last_status === 'unreachable'
           const failed = pb.failed_hosts > 0 || unreachable
-          const color = unreachable ? 'red' : hostStatusColor(okHosts, pb.hosts)
-          const hostUnit = pb.hosts === 1 ? 'Host' : 'Hosts'
-          const statusLabel = failed
-            ? `${okHosts} / ${pb.hosts} ${hostUnit}`
-            : `${okHosts} / ${pb.hosts} ${hostUnit} OK`
-          const statusTitle = unreachable
-            ? `${okHosts} of ${pb.hosts} hosts reachable`
-            : `${okHosts} of ${pb.hosts} hosts OK`
+          const color =
+            totalHosts === 0
+              ? pb.last_status === 'failed' || unreachable
+                ? 'red'
+                : 'gray'
+              : unreachable
+                ? 'red'
+                : hostStatusColor(okHosts, totalHosts)
+          const hostUnit = totalHosts === 1 ? 'Host' : 'Hosts'
+          const statusLabel =
+            totalHosts === 0
+              ? pb.last_status === 'failed'
+                ? 'Failed'
+                : unreachable
+                  ? 'Unreachable'
+                  : '—'
+              : failed
+                ? `${okHosts} / ${totalHosts} ${hostUnit}`
+                : `${okHosts} / ${totalHosts} ${hostUnit} OK`
+          const statusTitle =
+            totalHosts === 0
+              ? pb.last_status === 'failed'
+                ? 'Run failed before host recap'
+                : 'No host recap'
+              : unreachable
+                ? `${okHosts} of ${totalHosts} hosts reachable`
+                : `${okHosts} of ${totalHosts} hosts OK`
 
           return (
             <Table.Tr key={pb.name}>
@@ -246,7 +267,12 @@ export function PlaybooksList({
               </Table.Td>
               <Table.Td>
                 {pb.last_run_at ? (
-                  <Badge color={color} variant="light" title={statusTitle}>
+                  <Badge
+                    color={color}
+                    variant="light"
+                    title={statusTitle}
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
                     {statusLabel}
                   </Badge>
                 ) : (
@@ -262,9 +288,9 @@ export function PlaybooksList({
                       <TextLink
                         to={runHref(pb.last_run_id, { playbook: pb.name })}
                         onClick={onNavigate}
-                        title="View task details"
+                        title={`Run #${pb.last_run_id}`}
                       >
-                        #{pb.last_run_id}
+                        #{shortRunId(pb.last_run_id)}
                       </TextLink>
                     )}
                     <Text size="xs" c="dimmed" title={fmtTime(pb.last_run_at)}>

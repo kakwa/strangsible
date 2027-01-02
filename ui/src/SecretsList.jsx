@@ -7,11 +7,11 @@ import {
   Card,
   Code,
   Group,
-  Input,
   PasswordInput,
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
   Tooltip,
 } from '@mantine/core'
@@ -99,7 +99,7 @@ export function SecretsList({ project }) {
               </Alert>
             )}
             <Group align="flex-end" gap="md" wrap="wrap">
-              <Input
+              <TextInput
                 aria-label="Secret name"
                 label="Name"
                 placeholder="db_creds"

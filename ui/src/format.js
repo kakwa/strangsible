@@ -31,6 +31,14 @@ export function fmtDuration(ms) {
   return `${(value / 1000).toFixed(2)} s`
 }
 
+export function shortRunId(id) {
+  if (!id) return ''
+  const s = String(id)
+  const parts = s.split('-')
+  if (parts.length >= 2) return `${parts[0]}-${parts[1]}`
+  return s.length > 12 ? s.slice(0, 8) : s
+}
+
 export function parseFacts(facts) {
   if (facts === null || facts === undefined || facts === '') return null
   if (typeof facts === 'string') {

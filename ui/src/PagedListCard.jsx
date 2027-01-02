@@ -54,7 +54,7 @@ export function PagedListCard({
               setSearch(value)
               onMatchChange(value)
             }}
-            style={{ width: 220 }}
+            style={{ width: 250, maxWidth: '100%' }}
           />
         </Group>
       </Group>

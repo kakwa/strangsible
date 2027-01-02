@@ -61,13 +61,16 @@ describe('Host detail', () => {
     cy.wait('@bigIDRuns')
 
     cy.get('table')
-      .contains('a', '#1795986394852385654')
-      .should(
+      .contains('a', '#17959863')
+      .should('have.attr', 'title', 'Run #1795986394852385654')
+      .and(
         'have.attr',
         'href',
         '/runs/1795986394852385654?project=alpha&playbook=web&host=web-01',
       )
-    cy.get('table').contains('a', '#1795986394852385500').should('not.exist')
+    cy.get('table')
+      .find('a[href*="/runs/1795986394852385500"]')
+      .should('not.exist')
   })
 
   it('triggers a run restricted to this host', () => {

@@ -150,6 +150,7 @@ export function HostsList({
       }
     >
       <ResourceTable
+        minWidth={680}
         columns={[
           'Host',
           'IP',

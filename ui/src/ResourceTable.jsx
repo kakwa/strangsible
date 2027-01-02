@@ -10,7 +10,7 @@ export function ResourceTable({
   empty,
   hideEmpty = false,
   prefixRows = null,
-  minWidth,
+  minWidth = 520,
   emptyProps,
   ...tableProps
 }) {

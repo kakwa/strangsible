@@ -1,5 +1,11 @@
 import { useState } from 'react'
-import { IconKey, IconTrash, IconWebhook } from '@tabler/icons-react'
+import {
+  IconCheck,
+  IconCopy,
+  IconKey,
+  IconTrash,
+  IconWebhook,
+} from '@tabler/icons-react'
 import {
   ActionIcon,
   Alert,
@@ -7,6 +13,7 @@ import {
   Button,
   Card,
   Code,
+  CopyButton,
   Group,
   Stack,
   Table,
@@ -121,15 +128,49 @@ export function WebhookPage({ project }) {
             <Code>X-Strangsible-Token</Code> header.
           </Text>
           <div>
-            <Text size="xs" fw={600} mb={4}>
-              Webhook URL
-            </Text>
+            <Group justify="space-between" mb={4}>
+              <Text size="xs" fw={600}>
+                Webhook URL
+              </Text>
+              <CopyButton value={hookUrl}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    color={copied ? 'teal' : 'gray'}
+                    leftSection={
+                      copied ? <IconCheck size={12} /> : <IconCopy size={12} />
+                    }
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                )}
+              </CopyButton>
+            </Group>
             <Code block>{hookUrl}</Code>
           </div>
           <div>
-            <Text size="xs" fw={600} mb={4}>
-              Example request (curl)
-            </Text>
+            <Group justify="space-between" mb={4}>
+              <Text size="xs" fw={600}>
+                Example request (curl)
+              </Text>
+              <CopyButton value={curlExample}>
+                {({ copied, copy }) => (
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    color={copied ? 'teal' : 'gray'}
+                    leftSection={
+                      copied ? <IconCheck size={12} /> : <IconCopy size={12} />
+                    }
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                )}
+              </CopyButton>
+            </Group>
             <Code block>{curlExample}</Code>
           </div>
         </Stack>

@@ -6,9 +6,15 @@ const slideData = [
   {src: '/img/screenshots/00-login.png', alt: 'Login screen', caption: 'Sign in with local or OIDC authentication'},
   {src: '/img/screenshots/01-dashboard.png', alt: 'Dashboard', caption: 'Dashboard with project status at a glance'},
   {src: '/img/screenshots/02-playbooks.png', alt: 'Playbooks', caption: 'Playbooks, schedules, and run history'},
-  {src: '/img/screenshots/03-hosts.png', alt: 'Hosts', caption: 'Host inventory discovered from playbook runs'},
-  {src: '/img/screenshots/04-host-detail.png', alt: 'Host detail', caption: 'Host details and per-host run history'},
-  {src: '/img/screenshots/05-run-detail.png', alt: 'Run detail', caption: 'Run results with per-task output and diffs'},
+  {src: '/img/screenshots/03-playbook-detail.png', alt: 'Playbook detail', caption: 'Playbook run history and trigger controls'},
+  {src: '/img/screenshots/04-hosts.png', alt: 'Hosts', caption: 'Host inventory discovered from playbook runs'},
+  {src: '/img/screenshots/05-host-detail.png', alt: 'Host detail', caption: 'Host details, Ansible facts, and per-host run history'},
+  {src: '/img/screenshots/06-run-detail.png', alt: 'Run detail', caption: 'Run results with per-task output and expanded diffs'},
+  {src: '/img/screenshots/07-ssh-keys.png', alt: 'SSH keys', caption: 'Per-project SSH deploy keys'},
+  {src: '/img/screenshots/08-host-keys.png', alt: 'SSH host keys', caption: 'SSH host key verification and approval'},
+  {src: '/img/screenshots/09-secrets.png', alt: 'Secrets', caption: 'Encrypted per-project secrets'},
+  {src: '/img/screenshots/10-webhooks.png', alt: 'Webhooks', caption: 'Inbound webhook triggers for git push events'},
+  {src: '/img/screenshots/11-tokens.png', alt: 'API tokens', caption: 'Personal API tokens and CLI env snippets'},
 ];
 
 export default function ScreenshotCarousel() {
@@ -29,6 +35,12 @@ export default function ScreenshotCarousel() {
     {...slideData[4], url: useBaseUrl(slideData[4].src)},
     {...slideData[5], url: useBaseUrl(slideData[5].src)},
     {...slideData[6], url: useBaseUrl(slideData[6].src)},
+    {...slideData[7], url: useBaseUrl(slideData[7].src)},
+    {...slideData[8], url: useBaseUrl(slideData[8].src)},
+    {...slideData[9], url: useBaseUrl(slideData[9].src)},
+    {...slideData[10], url: useBaseUrl(slideData[10].src)},
+    {...slideData[11], url: useBaseUrl(slideData[11].src)},
+    {...slideData[12], url: useBaseUrl(slideData[12].src)},
   ];
   const current = slides[index];
 

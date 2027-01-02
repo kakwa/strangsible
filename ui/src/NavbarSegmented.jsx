@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import {
   IconApi,
   IconBook,
+  IconBook2,
   IconFingerprint,
   IconGauge,
   IconKey,
@@ -13,6 +14,7 @@ import {
 } from '@tabler/icons-react'
 import {
   Button,
+  Divider,
   Group,
   NativeSelect,
   Stack,
@@ -87,6 +89,7 @@ export function NavbarSegmented({
                 </Tooltip>
               </Group>
             )}
+            <Divider mt="xs" />
           </Stack>
         )}
       </div>
@@ -116,6 +119,18 @@ export function NavbarSegmented({
       </div>
 
       <div className={classes.footer}>
+        <a
+          href="https://kakwa.github.io/strangsible/docs"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={classes.link}
+          aria-label="Documentation"
+          title={collapsed ? 'Documentation' : undefined}
+        >
+          <IconBook2 className={classes.linkIcon} stroke={1.5} />
+          {!collapsed && <span>Documentation</span>}
+        </a>
+        <Divider my="xs" />
         <a
           href="#"
           className={classes.link}

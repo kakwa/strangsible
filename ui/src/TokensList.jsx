@@ -12,10 +12,11 @@ import {
   Code,
   CopyButton,
   Group,
-  Input,
+  Modal,
   Stack,
   Table,
   Text,
+  TextInput,
   Title,
 } from '@mantine/core'
 import { createToken, fetchTokens, removeToken } from './auth'
@@ -58,7 +59,7 @@ export function TokensList() {
   const [name, setName] = useState('')
   const [ttlHours, setTtlHours] = useState('')
   const [created, setCreated] = useState(null)
-  const [snippetCopied, setSnippetCopied] = useState(false)
+  const [snippetModal, setSnippetModal] = useState(null)
   const { busy, error, run } = useAction()
 
   const {
@@ -73,7 +74,6 @@ export function TokensList() {
     const trimmed = name.trim()
     if (!trimmed) return
     run('create', async () => {
-      setSnippetCopied(false)
       setCreated(await createToken(trimmed, Number(ttlHours) || 0))
       setName('')
       setTtlHours('')
@@ -81,27 +81,16 @@ export function TokensList() {
     })
   }
 
-  const generateAndCopySnippet = () => {
+  const generateSnippet = () => {
     const tokenName = name.trim() || defaultSnippetTokenName()
     const ttl = Number(ttlHours) > 0 ? Number(ttlHours) : 12
     run('snippet', async () => {
-      setSnippetCopied(false)
       setCreated(null)
       const res = await createToken(tokenName, ttl)
       setName('')
       setTtlHours('')
       reload()
-      const snippet = buildEnvSnippet(res.raw)
-      if (navigator.clipboard?.writeText) {
-        try {
-          await navigator.clipboard.writeText(snippet)
-          setSnippetCopied(true)
-          return
-        } catch {
-          // Clipboard permission may be denied; fall back to displaying the token below.
-        }
-      }
-      setCreated(res)
+      setSnippetModal(res)
     })
   }
 
@@ -122,6 +111,41 @@ export function TokensList() {
 
   return (
     <Stack gap="md">
+      <Modal
+        opened={Boolean(snippetModal)}
+        onClose={() => setSnippetModal(null)}
+        title={`Token ${snippetModal?.token?.name || ''} generated`}
+        size="lg"
+      >
+        {snippetModal && (
+          <Stack gap="sm">
+            <Text size="sm" c="dimmed">
+              Copy this shell snippet now — the token is shown exactly once and
+              can never be recovered.
+            </Text>
+            <Code block>{buildEnvSnippet(snippetModal.raw)}</Code>
+            <Group justify="flex-end" gap="sm">
+              <CopyButton value={buildEnvSnippet(snippetModal.raw)}>
+                {({ copied, copy }) => (
+                  <Button
+                    color={copied ? 'teal' : undefined}
+                    leftSection={
+                      copied ? <IconCheck size={14} /> : <IconCopy size={14} />
+                    }
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied' : 'Copy to clipboard'}
+                  </Button>
+                )}
+              </CopyButton>
+              <Button variant="default" onClick={() => setSnippetModal(null)}>
+                Close
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+
       <Card withBorder>
         <Title order={4} mb="xs">
           Your API tokens
@@ -132,22 +156,22 @@ export function TokensList() {
           or as an <Code>X-Strangsible-Token</Code> header.
         </Text>
         <form onSubmit={create}>
-          <Group align="flex-end" gap="sm">
-            <Input
+          <Group align="flex-end" gap="sm" wrap="wrap">
+            <TextInput
               label="Name"
               placeholder="e.g. ci, laptop"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              style={{ maxWidth: 260 }}
+              style={{ minWidth: 200, maxWidth: 260 }}
             />
-            <Input
+            <TextInput
               label="Lifetime (hours, optional)"
               type="number"
               min="0"
               placeholder="no expiry"
               value={ttlHours}
               onChange={(e) => setTtlHours(e.target.value)}
-              style={{ maxWidth: 200 }}
+              style={{ minWidth: 180, maxWidth: 200 }}
             />
             <Button
               type="submit"
@@ -159,22 +183,13 @@ export function TokensList() {
             <Button
               type="button"
               variant="light"
-              color={snippetCopied ? 'teal' : undefined}
-              leftSection={
-                snippetCopied ? (
-                  <IconCheck size={14} />
-                ) : (
-                  <IconTerminal2 size={14} />
-                )
-              }
+              leftSection={<IconTerminal2 size={14} />}
               disabled={Boolean(busy)}
-              onClick={generateAndCopySnippet}
+              onClick={generateSnippet}
             >
               {busy === 'snippet'
                 ? 'Generating…'
-                : snippetCopied
-                  ? 'Env snippet copied'
-                  : 'Generate & copy env snippet (12h)'}
+                : 'Generate env snippet (12h)'}
             </Button>
           </Group>
         </form>
@@ -231,9 +246,51 @@ export function TokensList() {
         </Alert>
       )}
 
+      <Modal
+        opened={Boolean(snippetModal)}
+        onClose={() => setSnippetModal(null)}
+        title={`Token ${snippetModal?.token?.name || ''} generated`}
+        size="lg"
+      >
+        {snippetModal && (
+          <Stack gap="sm">
+            <Text size="sm" c="dimmed">
+              Copy this shell snippet now — the token is shown exactly once and
+              can never be recovered.
+            </Text>
+            <Code block>{buildEnvSnippet(snippetModal.raw)}</Code>
+            <Group justify="flex-end" gap="sm">
+              <CopyButton value={buildEnvSnippet(snippetModal.raw)}>
+                {({ copied, copy }) => (
+                  <Button
+                    color={copied ? 'teal' : undefined}
+                    leftSection={
+                      copied ? <IconCheck size={14} /> : <IconCopy size={14} />
+                    }
+                    onClick={copy}
+                  >
+                    {copied ? 'Copied' : 'Copy to clipboard'}
+                  </Button>
+                )}
+              </CopyButton>
+              <Button variant="default" onClick={() => setSnippetModal(null)}>
+                Close
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+
       <Card withBorder>
         <ResourceTable
-          columns={['Name', 'Prefix', 'Created', 'Expires', 'Last used', '']}
+          columns={[
+            'Name',
+            'Prefix',
+            'Created',
+            'Expires',
+            'Last used',
+            'Actions',
+          ]}
           items={tokens}
           loading={loading}
           empty={

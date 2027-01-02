@@ -11,14 +11,15 @@ describe('Dashboard', () => {
   it('renders overview cards from project data', () => {
     // 2 alpha hosts + 2 beta hosts.
     cy.contains('p', 'Hosts').parent().contains('4')
+    cy.contains('across 2 projects')
 
-    // 2 alpha playbooks + 2 beta playbooks, named from project details.
+    // 2 alpha playbooks + 2 beta playbooks, 1 failed -> 3 healthy.
     cy.contains('p', 'Playbooks').parent().contains('4')
-    cy.contains('web, common, databases, bootstrap')
+    cy.contains('3 healthy')
 
     // Two projects under default and lab.
     cy.contains('p', 'Projects').parent().contains('2')
-    cy.contains('alpha, beta')
+    cy.contains('configured')
 
     // The failed-status count comes from the playbooks lists.
     cy.contains('p', 'Failed playbooks').parent().contains('1')

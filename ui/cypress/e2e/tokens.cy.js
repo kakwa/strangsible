@@ -51,4 +51,24 @@ describe('Tokens', () => {
     cy.contains('Token request failed')
     cy.contains('token "dup" already exists')
   })
+
+  it('generates a 12h token and shows the env snippet in a modal', () => {
+    cy.intercept('POST', '/api/v1/tokens').as('generateToken')
+    cy.contains('button', 'Generate env snippet (12h)').click()
+    cy.wait('@generateToken')
+      .its('request.body')
+      .should((body) => {
+        expect(body.name).to.match(/^cli-\d{8}-\d{6}$/)
+        expect(body.ttl_hours).to.equal(12)
+      })
+
+    cy.contains('.mantine-Modal-content', 'generated').within(() => {
+      cy.get('pre')
+        .should('contain.text', 'export STRANGSIBLE_URL=')
+        .and('contain.text', 'export STRANGSIBLE_TOKEN=')
+      cy.contains('button', 'Copy to clipboard').should('be.visible')
+      cy.contains('button', 'Close').click({ force: true })
+    })
+    cy.contains('.mantine-Modal-content', 'generated').should('not.exist')
+  })
 })

@@ -125,6 +125,11 @@ func (s *Server) GetProject(c *echo.Context) error {
 			lastSync = &ts
 		}
 	}
+	if lastSync == nil && s.ctl.Store != nil {
+		if ts, ok, err := s.ctl.Store.ProjectLastSync(c.Request().Context(), t.Name); err == nil && ok {
+			lastSync = &ts
+		}
+	}
 	return c.JSON(http.StatusOK, projectDetailResponse{
 		Name:       t.Name,
 		Git:        t.Git.IsSet(),

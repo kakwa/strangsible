@@ -15,7 +15,7 @@ import {
   Title,
 } from '@mantine/core'
 import { apiJSON, asArray, buildHref, playbookPath, triggerRun } from './api'
-import { fmtDuration, fmtTime } from './format'
+import { fmtDuration, fmtTime, shortRunId } from './format'
 import { RefreshButton } from './RefreshButton'
 import { ResourceTable } from './ResourceTable'
 import { StatusBadge, runState } from './StatusBadge'
@@ -101,7 +101,15 @@ export function PlaybookView({ runHref, onBack }) {
     <Stack gap="md">
       {/* Header card: which playbook these runs belong to. */}
       <Card withBorder padding="lg">
-        <Group justify="space-between">
+        <Stack gap="xs">
+          <Text
+            size="xs"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer', alignSelf: 'flex-start' }}
+          >
+            ← back to playbooks
+          </Text>
           <div>
             <Title order={4}>
               {playbook}
@@ -114,15 +122,7 @@ export function PlaybookView({ runHref, onBack }) {
               playbook
             </Text>
           </div>
-          <Text
-            size="sm"
-            c="dimmed"
-            onClick={onBack}
-            style={{ cursor: 'pointer' }}
-          >
-            ← back to playbooks
-          </Text>
-        </Group>
+        </Stack>
       </Card>
 
       {runError ? (
@@ -202,8 +202,11 @@ export function PlaybookView({ runHref, onBack }) {
                 renderRow={(r) => (
                   <Table.Tr key={r.id}>
                     <Table.Td>
-                      <TextLink to={runHref(r.id, { playbook })}>
-                        #{r.id}
+                      <TextLink
+                        to={runHref(r.id, { playbook })}
+                        title={`Run #${r.id}`}
+                      >
+                        #{shortRunId(r.id)}
                       </TextLink>
                     </Table.Td>
                     <Table.Td>

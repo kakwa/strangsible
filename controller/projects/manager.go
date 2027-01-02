@@ -37,6 +37,13 @@ type SecretsStore interface {
 	ListSecrets(ctx context.Context, projectID uint64) ([]store.SecretRecord, error)
 }
 
+// syncTimeStore is optionally implemented by the store passed to New to
+// persist per-project last_sync_at timestamps across restarts and workers.
+type syncTimeStore interface {
+	SetProjectLastSync(ctx context.Context, name string, ts time.Time) error
+	ProjectLastSync(ctx context.Context, name string) (time.Time, bool, error)
+}
+
 // Manager owns the resolved project configs and the git checkouts of the
 // projects that have an upstream repository.
 type Manager struct {
@@ -108,8 +115,17 @@ func (m *Manager) Project(name string) (cfg.ProjectConfig, bool) {
 
 // LastSync reports when a project's checkout was last synced from its git
 // upstream. ok is false when the project is not git-backed or has never
-// synced; the timestamp is in-memory and resets with the server.
+// synced. When backed by a database store, the persisted timestamp is read so
+// auto-syncs from workers and previous server runs are reflected.
 func (m *Manager) LastSync(name string) (time.Time, bool) {
+	if st, ok := m.secrets.(syncTimeStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), secretResolveTimeout)
+		ts, found, err := st.ProjectLastSync(ctx, name)
+		cancel()
+		if err == nil && found {
+			return ts, true
+		}
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	ts, ok := m.lastSync[name]
@@ -155,9 +171,15 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	if err != nil {
 		return "", false, err
 	}
+	now := time.Now().UTC()
 	m.mu.Lock()
-	m.lastSync[name] = time.Now()
+	m.lastSync[name] = now
 	m.mu.Unlock()
+	if st, ok := m.secrets.(syncTimeStore); ok {
+		if err := st.SetProjectLastSync(ctx, name, now); err != nil {
+			m.logger.Warnw("persist project last_sync_at failed", "project", name, "error", err)
+		}
+	}
 
 	// Reload .strangsible.yml from the fresh checkout. A broken file does not roll
 	// back: the old playbook list is kept, so a bad push cannot empty the project.
