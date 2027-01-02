@@ -1,3 +1,9 @@
+## [0.3.1] - 2027-01-02
+
+### Changed
+
+- Refine the favicon/logo artwork for better clarity.
+
 ## [0.3.0] - 2027-01-02
 
 ### Changed
